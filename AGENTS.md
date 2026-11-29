@@ -471,6 +471,7 @@ feature area, the corresponding skill **must** be updated in the same PR.
 | Tool definitions, CLI commands, grant categories, search_tools, scheduling tools | `netclaw-operations` |
 | Search tool behavior, citation policy, web_search/web_fetch usage guidance | `search-citation` |
 | Workspaces, project creation/discovery | `netclaw-projects` |
+| NerdGram MCP server guidance (diagram tools, setup, token scopes) | `nerdgram` |
 
 **Workflow:**
 1. Edit the skill at `feeds/skills/.system/files/{name}/SKILL.md`

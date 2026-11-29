@@ -2009,6 +2009,11 @@ assert_skill_activation_subagent_authoring() {
         && stdout_no_skill_file_read_called
 }
 
+assert_skill_activation_nerdgram() {
+    daemon_log_skill_loaded_via_skill_tool 'nerdgram' \
+        && stdout_no_skill_file_read_called
+}
+
 # User skills (non-system, from eval fixtures)
 assert_skill_activation_user_coding() {
     daemon_log_skill_loaded_via_skill_tool 'modern-csharp-coding-standards' \
@@ -4159,6 +4164,11 @@ run_all() {
         "How do I create a custom subagent in Netclaw?" \
         "Walk me through authoring a new file-based subagent." \
         "What goes in a Netclaw agent definition file?"
+
+    run_case skill_activation_nerdgram "skill loaded" \
+        "Draw a NerdGram topology diagram from this LLDP neighbor output." \
+        "How do I connect Netclaw to my NerdGram server?" \
+        "Link the Atlanta site diagram to the WAN overview in NerdGram."
 
     # User skills (non-system, loaded from eval fixtures)
     run_case skill_activation_user_coding "skill loaded" \
