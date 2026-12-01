@@ -52,12 +52,16 @@ internal static class ConfigCommand
     private static int WriteHelp(TextWriter writer)
     {
         writer.WriteLine("Usage: netclaw config");
+        writer.WriteLine("       netclaw config show [--json]");
+        writer.WriteLine("       netclaw config get <key> [--json]");
         writer.WriteLine("       netclaw config retention [--logs-days <days>]");
         writer.WriteLine();
         writer.WriteLine("Launch the main post-install settings dashboard.");
         writer.WriteLine("Use `netclaw init` for bootstrap setup on a new install.");
         writer.WriteLine();
         writer.WriteLine("Subcommands:");
+        writer.WriteLine("  show        List each key the daemon uses and the layer that sets it. The daemon must run.");
+        writer.WriteLine("  get         Show one key and the layer that sets it. The daemon must run.");
         writer.WriteLine("  retention   Show or set how long the daemon keeps data (`netclaw config retention --help`).");
         return 0;
     }
