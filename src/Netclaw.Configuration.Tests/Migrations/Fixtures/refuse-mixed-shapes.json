@@ -1,0 +1,8 @@
+{
+  "configVersion": 1,
+  "Slack": {
+    "Enabled": true,
+    "AllowedChannelIds": ["C1"],
+    "Channels": { "C2": { "Audience": "team" } }
+  }
+}

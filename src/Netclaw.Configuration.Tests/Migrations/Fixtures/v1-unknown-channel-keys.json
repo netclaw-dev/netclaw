@@ -1,0 +1,16 @@
+{
+  "configVersion": 1,
+  "Slack": {
+    "Enabled": true,
+    "DefaultChannelName": "general",
+    "AllowedChannelIds": ["C9", "D3"],
+    "ChannelAudiences": { "D3": "personal" },
+    "FutureSetting": { "Nested": [1, 2] },
+    "LegacyNote": "keep me"
+  },
+  "Mattermost": {
+    "Enabled": false,
+    "allowedChannelIds": ["lower-case-key"],
+    "UnknownFlag": true
+  }
+}
