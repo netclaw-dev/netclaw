@@ -129,6 +129,30 @@ public sealed record SessionConfig
         };
     }
 
+    /// <summary>
+    /// The <see cref="SessionTuning"/> keys that <see cref="BindTuning"/> also
+    /// reads from the root of the <c>Session</c> section. A key in
+    /// <c>Session.Tuning</c> wins over the root alias. The configVersion 1 → 2
+    /// migration moves these aliases into <c>Session.Tuning</c>. Keep this list
+    /// equal to the keys that <see cref="BindTuning"/> resolves.
+    /// </summary>
+    public static readonly IReadOnlyList<string> LegacyRootTuningAliases =
+    [
+        nameof(SessionTuning.CompactionThreshold),
+        nameof(SessionTuning.SnapshotInterval),
+        nameof(SessionTuning.KeepRecentToolResults),
+        nameof(SessionTuning.MaxInlineToolResultChars),
+        nameof(SessionTuning.DiscoveredToolRetentionTurns),
+        nameof(SessionTuning.DiscoveredToolMaxCount),
+        nameof(SessionTuning.KeepRecentMessages),
+        nameof(SessionTuning.TitleGenerationInterval),
+        nameof(SessionTuning.DeterministicRetrievalEnabled),
+        nameof(SessionTuning.MemoryDistillationTurnInterval),
+        nameof(SessionTuning.MaxToolDescriptionChars),
+        nameof(SessionTuning.MaxToolSchemaWarnChars),
+        nameof(SessionTuning.MinimumRecallCompositeScore),
+    ];
+
     private static SessionTuning BindTuning(IConfigurationSection section)
     {
         var tuningSection = section.GetSection("Tuning");
