@@ -37,6 +37,23 @@ To read or change the setting, run `netclaw config retention` or
 `netclaw config retention --logs-days <days>`. A running daemon applies the change
 automatically.
 
+To find where the daemon gets a configuration value, ask the daemon. Do not read
+`netclaw.json` for this. A value in `secrets.json` or in a `NETCLAW_*` variable of the
+daemon (systemd `daemon.env`, Docker environment) wins over the file:
+
+- `netclaw config show` prints each key, its value, and its source: `netclaw.json`,
+  `secrets.json`, or `env (NETCLAW_...)` with the variable name. A `*` marks a key that a
+  lower layer also sets. Add `--json` for the report as JSON.
+- `netclaw config get <key>` prints one key, for example `netclaw config get Slack:Enabled`.
+  Keys use `:` separators. The command exits 1 when no layer sets the key; the daemon then
+  uses the code default, if one exists.
+- A secret shows as `<secret>`. The report never contains a secret value. The source of a
+  secret is still shown.
+- An environment variable makes a key read-only for file edits. Change or remove the
+  variable in the daemon environment instead.
+- Both commands need a running daemon and Operator authority. When the daemon does not
+  answer, they exit 1 and do not read local files.
+
 If a config editor reports `The new netclaw.json would not load`, the original file remains intact.
 Inspect the reported duplicate key and correct the file before another save attempt.
 

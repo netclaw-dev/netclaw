@@ -3,7 +3,7 @@ name: netclaw-operations
 description: "REQUIRED when the user asks about scheduling, reminders, cron jobs, timers, background jobs, diagnostics, troubleshooting, MCP tools, daemon health, identity updates, or Netclaw capabilities and self-maintenance."
 metadata:
   author: netclaw
-  version: "2.146.0"
+  version: "2.147.0"
 ---
 
 # Netclaw Operations
@@ -1058,6 +1058,8 @@ add to it. This applies to `AllowedTools`, `ReadFiles`/`WriteFiles`/`AttachFiles
   moves the date to `secrets.json` and removes the key after a backup.
   `netclaw doctor`, `netclaw mcp permissions`, `netclaw mcp tools`, and the
   `netclaw config` screens read only `netclaw.json`, so they can show a different value.
+  To see the value that the daemon uses and the layer that sets it, run
+  `netclaw config show` or `netclaw config get <key>`. The daemon must run.
 - `netclaw init` writes only the posture (`Security.DeploymentPosture`,
   `Security.ShellExecutionMode`, `Security.StrictDefaults`) and `Tools.ShellMode`. It does
   not write `Tools.AudienceProfiles`. The daemon computes the profiles from the posture. An
