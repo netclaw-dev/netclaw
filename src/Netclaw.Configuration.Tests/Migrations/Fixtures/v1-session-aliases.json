@@ -1,0 +1,10 @@
+{
+  "configVersion": 1,
+  "Session": {
+    "CompactionThreshold": 0.5,
+    "SnapshotInterval": 7,
+    "DeterministicRetrievalEnabled": false,
+    "MinimumRecallCompositeScore": 0.4,
+    "MaxToolSchemaWarnChars": 9000
+  }
+}

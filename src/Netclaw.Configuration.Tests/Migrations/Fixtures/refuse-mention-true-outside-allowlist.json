@@ -1,0 +1,8 @@
+{
+  "configVersion": 1,
+  "Mattermost": {
+    "Enabled": true,
+    "AllowedChannelIds": ["mm-a"],
+    "MentionRequiredInThreadByChannel": { "mm-dm": true }
+  }
+}
