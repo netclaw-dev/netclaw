@@ -38,14 +38,18 @@ internal sealed record ConfigReloadBaseline(
     internal static string? HashNetclawJson(byte[]? bytes) =>
         bytes is null ? null : Convert.ToHexString(SHA256.HashData(bytes));
 
+    /// <summary>
+    /// Adds the Netclaw sources to <paramref name="configuration"/> and records their providers in
+    /// <paramref name="layers"/>. The source report uses the layers to name the origin of each value.
+    /// </summary>
     internal static ConfigReloadBaseline Load(
-        IConfigurationManager configuration, NetclawPaths paths, byte[]? netclawJson)
+        IConfigurationManager configuration, NetclawPaths paths, byte[]? netclawJson, NetclawConfigurationLayers layers)
     {
         var lowerPriority = configuration.AsEnumerable()
             .ToDictionary(entry => entry.Key, entry => entry.Value, StringComparer.OrdinalIgnoreCase);
         // ConfigurationManager consumes this stream during Add, before its disposal.
         using var stream = netclawJson is null ? null : new MemoryStream(netclawJson, writable: false);
-        configuration.AddNetclawDaemonSources(paths, stream);
+        configuration.AddNetclawDaemonSources(paths, stream, layers);
         return new ConfigReloadBaseline(HashNetclawJson(netclawJson), lowerPriority);
     }
 }
