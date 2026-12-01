@@ -32,7 +32,7 @@ jobs:
     name: Test-${{matrix.os}}
     # The 3-OS matrix is the PR gate. A post-merge push runs Post-merge Verify
     # instead, so the expensive cross-platform legs stay off the merge path.
-    if: github.event_name != 'push'
+    if: github.event_name != 'push' && github.repository == 'netclaw-dev/netclaw'
     runs-on: ${{matrix.os}}
     timeout-minutes: 30
 
@@ -161,7 +161,7 @@ jobs:
     # one checkout, SDK install, and tool restore. The session readiness gate
     # has its own group because the existing groups run near the Windows test.
     name: Mutation Gates (${{ matrix.group }})
-    if: github.event_name != 'push'
+    if: github.event_name != 'push' && github.repository == 'netclaw-dev/netclaw'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     strategy:
@@ -246,6 +246,7 @@ jobs:
 
   copyright-headers:
     name: Copyright Headers
+    if: github.repository == 'netclaw-dev/netclaw'
     runs-on: ubuntu-latest
     timeout-minutes: 5
 
@@ -261,6 +262,7 @@ jobs:
 
   no-bom:
     name: No UTF-8 BOM
+    if: github.repository == 'netclaw-dev/netclaw'
     runs-on: ubuntu-latest
     timeout-minutes: 5
 
@@ -276,6 +278,7 @@ jobs:
 
   slopwatch:
     name: Slopwatch
+    if: github.repository == 'netclaw-dev/netclaw'
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
@@ -298,7 +301,7 @@ jobs:
 
   install-smoke:
     name: Install Script Smoke-${{ matrix.os }}
-    if: github.event_name != 'push'
+    if: github.event_name != 'push' && github.repository == 'netclaw-dev/netclaw'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
 
@@ -334,6 +337,7 @@ jobs:
 
   eval-oracles:
     name: Eval Oracle Tests
+    if: github.repository == 'netclaw-dev/netclaw'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -349,6 +353,7 @@ jobs:
 
   approval-outcome-direction:
     name: Approval Outcome Direction
+    if: github.repository == 'netclaw-dev/netclaw'
     runs-on: ubuntu-latest
     timeout-minutes: 5
 
@@ -397,6 +402,7 @@ jobs:
 
   semver-conformance:
     name: SemVer Conformance
+    if: github.repository == 'netclaw-dev/netclaw'
     runs-on: ubuntu-latest
     timeout-minutes: 5
 
@@ -417,7 +423,7 @@ jobs:
     # run for such a commit, so confirm the merged tree with a build and the
     # unit tests on ubuntu. The PR run remains the full cross-platform gate.
     name: Post-merge Verify
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' && github.repository == 'netclaw-dev/netclaw'
     runs-on: ubuntu-latest
     timeout-minutes: 30
 

@@ -31,9 +31,12 @@ concurrency:
   group: demo-smoke-${{ github.ref }}
   cancel-in-progress: true
 
+# Fork guard: the job below is gated on github.repository, so a dispatch run in a
+# contributor's fork does not consume runner minutes.
 jobs:
   smoke:
     name: Demo AppHost smoke (Linux)
+    if: github.repository == 'netclaw-dev/netclaw'
     runs-on: ubuntu-latest
     timeout-minutes: 30
 

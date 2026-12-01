@@ -14,8 +14,11 @@ on:
 permissions:
   contents: read
 
+# Fork guard: the job below is gated on github.repository, so a dispatch run in a
+# contributor's fork cannot trigger a website rebuild.
 jobs:
   rebuild:
+    if: github.repository == 'netclaw-dev/netclaw'
     runs-on: ubuntu-latest
     steps:
       - name: Dispatch netclaw-website deploy workflow
