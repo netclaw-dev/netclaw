@@ -40,9 +40,15 @@ concurrency:
 permissions:
   contents: read
 
+# Fork guard: every job below is gated on github.repository, so scheduled, push,
+# and dispatch runs never execute inside a contributor's fork. Fork pull requests
+# still run here, because github.repository is the base repo for pull_request
+# events. Without this guard, the nightly cron runs in every fork that has
+# Actions enabled, and the fork owner pays for the macOS minutes.
 jobs:
   publish:
     name: Publish native binaries (${{ matrix.rid }})
+    if: github.repository == 'netclaw-dev/netclaw'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
 
@@ -102,6 +108,7 @@ jobs:
   smoke-linux:
     name: Native Smoke (Linux)
     needs: publish
+    if: github.repository == 'netclaw-dev/netclaw'
     runs-on: ubuntu-latest
     timeout-minutes: 45
 
@@ -141,6 +148,7 @@ jobs:
   smoke-macos:
     name: Native Smoke (macOS)
     needs: publish
+    if: github.repository == 'netclaw-dev/netclaw'
     runs-on: macos-26
     timeout-minutes: 45
 
@@ -182,6 +190,7 @@ jobs:
   screenshots:
     name: Screenshot Regression (Linux)
     needs: publish
+    if: github.repository == 'netclaw-dev/netclaw'
     runs-on: ubuntu-latest
     timeout-minutes: 45
 

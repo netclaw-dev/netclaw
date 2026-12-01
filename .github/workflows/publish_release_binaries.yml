@@ -12,12 +12,15 @@ concurrency:
 permissions:
   contents: write
 
+# Fork guard: every job below is gated on github.repository, so a tag push in a
+# contributor's fork cannot create releases, publish images, or move the feed.
 jobs:
   # ────────────────────────────────────────────────────────────────────
   # Job 1: Create the GitHub Release
   # ────────────────────────────────────────────────────────────────────
   create-release:
     name: Create GitHub Release
+    if: github.repository == 'netclaw-dev/netclaw'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -105,6 +108,7 @@ jobs:
   publish-binaries:
     name: Build ${{ matrix.rid }}
     needs: create-release
+    if: github.repository == 'netclaw-dev/netclaw'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
@@ -284,6 +288,7 @@ jobs:
   publish-docker:
     name: Publish Docker Image (multi-arch)
     needs: publish-binaries
+    if: github.repository == 'netclaw-dev/netclaw'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -398,6 +403,7 @@ jobs:
   publish-binary-manifest:
     name: Publish Binary Manifest
     needs: publish-binaries
+    if: github.repository == 'netclaw-dev/netclaw'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
@@ -619,6 +625,7 @@ jobs:
   update-docker-beta-tag:
     name: Update Docker :beta tag
     needs: [publish-docker, publish-binary-manifest]
+    if: github.repository == 'netclaw-dev/netclaw'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -661,6 +668,7 @@ jobs:
   rebuild-website:
     name: Trigger netclaw.dev rebuild
     needs: create-release
+    if: github.repository == 'netclaw-dev/netclaw'
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:

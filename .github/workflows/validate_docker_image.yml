@@ -49,9 +49,13 @@ concurrency:
   group: validate-docker-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
+# Fork guard: the job below is gated on github.repository, so push and dispatch
+# runs never execute inside a contributor's fork. Fork pull requests still run
+# here, because github.repository is the base repo for pull_request events.
 jobs:
   validate-docker-build:
     name: Validate Docker Build
+    if: github.repository == 'netclaw-dev/netclaw'
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
