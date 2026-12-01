@@ -43,17 +43,7 @@ internal static class DoctorJsonConfigReader
     public static bool HasEnvironmentConfig(System.Collections.IDictionary? environment = null)
     {
         environment ??= Environment.GetEnvironmentVariables();
-        foreach (var key in environment.Keys)
-        {
-            if (key is string name
-                && name.StartsWith("NETCLAW_", StringComparison.Ordinal)
-                && name.Contains("__", StringComparison.Ordinal))
-            {
-                return true;
-            }
-        }
-
-        return false;
+        return environment.Keys.OfType<string>().Any(NetclawEnvironmentVariables.IsConfigVariable);
     }
 
     /// <summary>
