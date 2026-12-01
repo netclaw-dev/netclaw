@@ -44,15 +44,11 @@ internal static class RetentionConfigStore
     /// </summary>
     public static string? EnvironmentOverrideWarning(RetentionSetting setting)
     {
-        var environment = new ConfigurationBuilder().AddEnvironmentVariables("NETCLAW_").Build();
+        var environment = new ConfigurationBuilder().AddEnvironmentVariables(NetclawEnvironmentVariables.Prefix).Build();
         if (!HasKey(environment, setting.ConfigKey))
             return null;
 
-        // The provider matches the prefix and the key without case, and reads "__" as ":".
-        var name = Environment.GetEnvironmentVariables().Keys.Cast<string>()
-            .FirstOrDefault(variable => variable.StartsWith("NETCLAW_", StringComparison.OrdinalIgnoreCase)
-                && string.Equals(variable["NETCLAW_".Length..].Replace("__", ":", StringComparison.Ordinal), setting.ConfigKey, StringComparison.OrdinalIgnoreCase))
-            ?? "NETCLAW_" + setting.ConfigKey.Replace(":", "__", StringComparison.Ordinal);
+        var name = NetclawEnvironmentVariables.VariableNameFor(setting.ConfigKey, Environment.GetEnvironmentVariables());
         return $"{name} is set and overrides netclaw.json for the daemon.";
     }
 
