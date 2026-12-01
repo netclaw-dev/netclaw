@@ -291,6 +291,50 @@ public sealed class DaemonApi
         return await JsonSerializer.DeserializeAsync<SkillSyncResult.Response>(stream, JsonDefaults.Api, ct);
     }
 
+    // ── Configuration source report ───────────────────────────────────
+
+    /// <summary>
+    /// Fetches the daemon configuration source report. The daemon builds it from its own
+    /// environment. Throws <see cref="HttpRequestException"/> (or a timeout) when the daemon is
+    /// unreachable; callers report that and never read netclaw.json instead.
+    /// </summary>
+    public async Task<ConfigSourceReport.Response?> GetConfigSourceReportAsync(CancellationToken ct = default)
+    {
+        using var cts = CreateTimeoutCts(DefaultTimeout, ct);
+        var client = CreateHttpClient();
+        using var response = await client.GetAsync($"{_endpoint}/api/config", cts.Token);
+        response.EnsureSuccessStatusCode();
+        var stream = await response.Content.ReadAsStreamAsync(cts.Token);
+        return await JsonSerializer.DeserializeAsync<ConfigSourceReport.Response>(stream, JsonDefaults.Api, cts.Token);
+    }
+
+    /// <summary>
+    /// Fetches one entry of the configuration source report. Returns null when no layer sets
+    /// <paramref name="key"/>. Throws <see cref="HttpRequestException"/> when the daemon is
+    /// unreachable or does not serve the route.
+    /// </summary>
+    public async Task<ConfigSourceReport.Entry?> GetConfigSourceEntryAsync(string key, CancellationToken ct = default)
+    {
+        using var cts = CreateTimeoutCts(DefaultTimeout, ct);
+        var client = CreateHttpClient();
+        using var response = await client.GetAsync($"{_endpoint}/api/config/{Uri.EscapeDataString(key)}", cts.Token);
+
+        if (response.StatusCode == HttpStatusCode.NotFound)
+        {
+            // A daemon that predates this route returns an empty 404. The route answers an
+            // unset key with a KeyNotFound body. "Not set" for a missing route is a false answer.
+            var body = await response.Content.ReadAsStringAsync(cts.Token);
+            if (string.IsNullOrWhiteSpace(body))
+                throw new HttpRequestException("the daemon does not serve /api/config/{key} yet", inner: null, response.StatusCode);
+
+            return null;
+        }
+
+        response.EnsureSuccessStatusCode();
+        var stream = await response.Content.ReadAsStreamAsync(cts.Token);
+        return await JsonSerializer.DeserializeAsync<ConfigSourceReport.Entry>(stream, JsonDefaults.Api, cts.Token);
+    }
+
     // ── Reminders ─────────────────────────────────────────────────────
 
     public async Task<HttpResponseMessage> ListRemindersAsync(CancellationToken ct = default)
