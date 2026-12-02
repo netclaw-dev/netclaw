@@ -20,12 +20,6 @@
         "SocketMode": {
           "type": "boolean"
         },
-        "DefaultChannelName": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
         "MentionOnly": {
           "type": "boolean"
         },
@@ -1744,11 +1738,18 @@
         "team",
         "public"
       ],
-      "description": "Trust audience. The runtime accepts the values in any letter case; the migration writes lower case."
+      "description": "Trust audience of a version 2 channel entry. Lower case only."
     },
     "RemoteChatChannels": {
       "type": "object",
-      "description": "Admitted channels, keyed by channel ID. Each entry admits the channel and sets its audience.",
+      "description": "Version 2 channel shape: admitted channels, keyed by channel ID. Each entry admits the channel and sets its audience. A section cannot mix it with AllowedChannelIds, ChannelAudiences, MentionRequiredInThreadByChannel, or DefaultChannelId.",
+      "propertyNames": {
+        "pattern": "\\S",
+        "not": {
+          "pattern": "^[dD][mM]$"
+        },
+        "description": "A channel ID: not blank, and not the reserved direct-message key 'dm' in any letter case."
+      },
       "additionalProperties": {
         "type": "object",
         "required": [
@@ -1768,13 +1769,20 @@
     },
     "RemoteChatDirectMessages": {
       "type": "object",
-      "description": "Direct-message audience settings. A conversation entry is an audience override and never admits a channel.",
+      "description": "Version 2 channel shape: direct-message audience settings. A conversation entry is an audience override and never admits a channel.",
       "properties": {
         "Audience": {
           "$ref": "#/$defs/RemoteChatAudience"
         },
         "Conversations": {
           "type": "object",
+          "propertyNames": {
+            "pattern": "\\S",
+            "not": {
+              "pattern": "^[dD][mM]$"
+            },
+            "description": "A channel ID: not blank, and not the reserved direct-message key 'dm' in any letter case."
+          },
           "additionalProperties": {
             "type": "object",
             "required": [

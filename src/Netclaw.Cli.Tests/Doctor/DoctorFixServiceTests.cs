@@ -194,6 +194,59 @@ public sealed class DoctorFixServiceTests : IDisposable
         Assert.Contains("stdio", plan.Fixes[0].UpdatedText, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// The runtime reads the version 2 channel keys in any file. Before the v1
+    /// schema listed them, the schema fix removed DirectMessages and the DM
+    /// audience rose from Public to Team. The fix must also not add a version 1
+    /// key to a version 2 section, because the runtime rejects a mixed section.
+    /// </summary>
+    [Fact]
+    public async Task KeepsVersion2ChannelKeysInAVersion1File()
+    {
+        var paths = NewPaths();
+        const string original = """
+            {"configVersion":1,"Slack":{"Enabled":true,"AllowDirectMessages":true,"AllowedUserIds":["U1"],"DirectMessages":{"Audience":"public"}}}
+            """;
+        await File.WriteAllTextAsync(paths.NetclawConfigPath, original, TestContext.Current.CancellationToken);
+
+        var plan = await ConfigOnlyService(paths).BuildPlanAsync(TestContext.Current.CancellationToken);
+
+        var after = JsonNode.Parse(plan.Fixes.FirstOrDefault()?.UpdatedText ?? original)!["Slack"]!.AsObject();
+        Assert.Equal("public", after["DirectMessages"]!["Audience"]!.GetValue<string>());
+        Assert.False(after.ContainsKey("AllowedChannelIds"));
+    }
+
+    [Fact]
+    public async Task SchemaFixKeepsVersion2ChannelKeysWhenRemovingStaleProperty()
+    {
+        var paths = NewPaths();
+        await File.WriteAllTextAsync(paths.NetclawConfigPath,
+            """
+            {
+              "configVersion": 1,
+              "Slack": {
+                "Enabled": true,
+                "Channels": { "C1": { "Audience": "personal", "MentionRequiredInThread": true } },
+                "DirectMessages": { "Audience": "public", "Conversations": { "D1": { "Audience": "team" } } }
+              },
+              "McpServers": {
+                "memorizer": { "Transport": "stdio", "Command": "uvx", "Enabled": true, "CapabilityClass": "MemorySafe" }
+              }
+            }
+            """, TestContext.Current.CancellationToken);
+
+        var plan = await ConfigOnlyService(paths).BuildPlanAsync(TestContext.Current.CancellationToken);
+
+        Assert.True(plan.HasChanges);
+        var after = JsonNode.Parse(plan.Fixes[0].UpdatedText)!;
+        Assert.DoesNotContain("CapabilityClass", plan.Fixes[0].UpdatedText, StringComparison.Ordinal);
+        var slack = after["Slack"]!.AsObject();
+        Assert.Equal("personal", slack["Channels"]!["C1"]!["Audience"]!.GetValue<string>());
+        Assert.True(slack["Channels"]!["C1"]!["MentionRequiredInThread"]!.GetValue<bool>());
+        Assert.Equal("team", slack["DirectMessages"]!["Conversations"]!["D1"]!["Audience"]!.GetValue<string>());
+        Assert.False(slack.ContainsKey("AllowedChannelIds"));
+    }
+
     [Fact]
     public async Task SchemaFixPreservesNamedModelsWhenRemovingStaleProperty()
     {
