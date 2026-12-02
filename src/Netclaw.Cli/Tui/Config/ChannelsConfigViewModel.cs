@@ -5,10 +5,12 @@
 // -----------------------------------------------------------------------
 using System.Diagnostics;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Netclaw.Actors.Channels;
 using Netclaw.Channels.Slack;
 using Netclaw.Cli.Config;
 using Netclaw.Cli.Discord;
+using Netclaw.Cli.Doctor;
 using Netclaw.Cli.Mattermost;
 using Netclaw.Cli.Tui.Sections;
 using Netclaw.Cli.Tui.Wizard;
@@ -86,6 +88,25 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
         _knownProviders = [.. draft.KnownProviders];
         LoadAudienceDrafts(draft);
         _mapper.ApplyToStep(Step, draft);
+
+        if (Version2ShapeMessage() is { } readOnlyMessage)
+            Status.Value = new ConfigStatusMessage(readOnlyMessage, ConfigStatusTone.Warning);
+    }
+
+    /// <summary>
+    /// This editor reads and writes only the version 1 channel keys. A save over
+    /// a section with the version 2 shape (Channels/DirectMessages) would write
+    /// version 1 keys beside it, and the daemon refuses a mixed section. So the
+    /// editor is read-only while any chat channel section uses version 2.
+    /// Returns the message to show, or null when the editor can save.
+    /// </summary>
+    internal string? Version2ShapeMessage()
+    {
+        var sections = ChannelsConfigPersistenceMapper.LoadVersion2Sections(_paths);
+        return sections.Count == 0
+            ? null
+            : $"{string.Join(", ", sections)} uses the version 2 channel shape. Edit netclaw.json directly. "
+              + "This editor does not save channel settings while a section uses that shape.";
     }
 
     public ChannelPickerStepViewModel Step { get; }
@@ -178,6 +199,13 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
         // validate, write, or reset adapter state so it cannot race this save.
         await CancelAndAwaitLabelRefreshAsync();
 
+        if (Version2ShapeMessage() is { } readOnlyMessage)
+        {
+            Status.Value = new ConfigStatusMessage(readOnlyMessage, ConfigStatusTone.Error);
+            RequestRedraw();
+            return false;
+        }
+
         var validation = ValidateCurrentStep();
         if (validation.HasErrors)
         {
@@ -233,6 +261,11 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
     // touch the persisted shape (e.g. label normalization) keep their live resolution state.
     private void WriteChannelConfigToDisk()
     {
+        // Every write path (save, autosave, label normalization) stops here
+        // for a version 2 section. SaveAsync already showed the reason.
+        if (Version2ShapeMessage() is not null)
+            return;
+
         var session = new ConfigEditorSession(_paths);
         session.Apply(_mapper.BuildContribution(
             Step,
@@ -1472,6 +1505,13 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
 
         var resetType = _activeAdapterType;
         var resetName = ActiveAdapterName;
+        if (Version2ShapeMessage() is { } readOnlyMessage)
+        {
+            Status.Value = new ConfigStatusMessage(readOnlyMessage, ConfigStatusTone.Error);
+            NotifyContentChanged();
+            return;
+        }
+
         try
         {
             var session = new ConfigEditorSession(_paths);
@@ -2053,6 +2093,30 @@ internal sealed class ChannelsConfigPersistenceMapper
             [ChannelType.Discord] = new ChannelPersistenceSpec("Discord", ["Discord.BotToken"]),
             [ChannelType.Mattermost] = new ChannelPersistenceSpec("Mattermost", ["Mattermost.BotToken"])
         };
+
+    /// <summary>
+    /// The chat channel sections of netclaw.json that use the version 2 channel
+    /// shape (a non-empty Channels or DirectMessages object).
+    /// </summary>
+    internal static IReadOnlyList<string> LoadVersion2Sections(NetclawPaths paths)
+    {
+        if (!File.Exists(paths.NetclawConfigPath))
+            return [];
+
+        if (JsonNode.Parse(File.ReadAllText(paths.NetclawConfigPath), documentOptions: new JsonDocumentOptions
+            {
+                CommentHandling = JsonCommentHandling.Skip,
+                AllowTrailingCommas = true,
+            }) is not JsonObject root)
+        {
+            return [];
+        }
+
+        return ChannelSpecs.Values
+            .Select(spec => spec.ConfigSection)
+            .Where(section => root[section] is JsonObject obj && DoctorJsonConfigReader.HasVersion2ChannelShape(obj))
+            .ToArray();
+    }
 
     internal ChannelsConfigDraft Load(NetclawPaths paths)
     {

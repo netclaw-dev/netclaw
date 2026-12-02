@@ -1697,6 +1697,43 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
         Assert.Equal(secretsBefore, File.ReadAllText(_paths.SecretsPath));
     }
 
+    /// <summary>
+    /// The editor writes only version 1 channel keys. A save beside a version 2
+    /// section would make a mixed section, and the daemon would not start. So
+    /// the editor shows the section as read-only, and a save changes nothing.
+    /// </summary>
+    [Fact]
+    public async Task Save_does_not_write_while_a_section_uses_the_version_2_shape()
+    {
+        const string original = """
+            {
+              "configVersion": 2,
+              "Slack": {
+                "Enabled": true,
+                "AllowedUserIds": ["U1"],
+                "Channels": { "C1": { "Audience": "team" } },
+                "DirectMessages": { "Audience": "public" }
+              }
+            }
+            """;
+        File.WriteAllText(_paths.NetclawConfigPath, original);
+        using var vm = CreateViewModel();
+
+        Assert.Equal(ConfigStatusTone.Warning, vm.Status.Value.Tone);
+        Assert.Contains("Slack uses the version 2 channel shape. Edit netclaw.json directly.", vm.Status.Value.Text, StringComparison.Ordinal);
+
+        var slack = vm.Step.GetAdapterViewModel<SlackStepViewModel>(ChannelType.Slack);
+        slack.ChannelNamesInput = "C09";
+        slack.AllowedUserIdsInput = "U09";
+
+        Assert.False(await vm.SaveAsync(TestContext.Current.CancellationToken));
+        Assert.False(await vm.SaveFromInputAsync(TestContext.Current.CancellationToken));
+
+        Assert.Equal(original, File.ReadAllText(_paths.NetclawConfigPath));
+        Assert.False(File.Exists(_paths.SecretsPath));
+        Assert.Equal(ConfigStatusTone.Error, vm.Status.Value.Tone);
+    }
+
     private ChannelsConfigViewModel CreateViewModel(
         FakeSlackProbe? slackProbe = null,
         FakeDiscordProbe? discordProbe = null,

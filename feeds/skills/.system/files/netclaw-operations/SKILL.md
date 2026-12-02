@@ -3,7 +3,7 @@ name: netclaw-operations
 description: "REQUIRED when the user asks about scheduling, reminders, cron jobs, timers, background jobs, diagnostics, troubleshooting, MCP tools, daemon health, identity updates, or Netclaw capabilities and self-maintenance."
 metadata:
   author: netclaw
-  version: "2.148.0"
+  version: "2.149.0"
 ---
 
 # Netclaw Operations
@@ -1101,6 +1101,11 @@ The `Slack`, `Discord`, and `Mattermost` sections accept two channel shapes.
 - A version 2 entry with an unknown key, a missing `Audience`, or a channel ID that
   differs from another only in letter case stops the daemon.
 - When you edit a section, keep the shape that it already uses.
+- The `netclaw config` channel editor reads and writes only version 1. While any
+  chat channel section uses version 2, the editor is read-only and saves nothing. Edit
+  `netclaw.json` directly.
+- `netclaw doctor` runs the same shape rules over all layers (check name
+  `Channel Config Shape`). The daemon also refuses a config reload that breaks them.
 
 ## Diagnostics, Kill Switches & Self-Maintenance
 
