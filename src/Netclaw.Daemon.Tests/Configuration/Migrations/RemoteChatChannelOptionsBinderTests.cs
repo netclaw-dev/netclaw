@@ -1,0 +1,206 @@
+// -----------------------------------------------------------------------
+// <copyright file="RemoteChatChannelOptionsBinderTests.cs" company="Petabridge, LLC">
+//      Copyright (C) 2026 - 2026 Petabridge, LLC <https://petabridge.com>
+// </copyright>
+// -----------------------------------------------------------------------
+using System.Text;
+using Microsoft.Extensions.Configuration;
+using Netclaw.Channels;
+using Netclaw.Channels.Discord;
+using Netclaw.Channels.Mattermost;
+using Netclaw.Channels.Slack;
+using Xunit;
+
+namespace Netclaw.Daemon.Tests.Configuration.Migrations;
+
+/// <summary>
+/// The binder is the one point that reads both channel shapes. These tests
+/// assert the effective values that runtime code (ACL policies, resolvers,
+/// routing) reads.
+/// </summary>
+public sealed class RemoteChatChannelOptionsBinderTests
+{
+    private const string Version1Slack = """
+        {
+          "Slack": {
+            "Enabled": true,
+            "DefaultChannelId": "C9",
+            "DefaultChannelName": "general",
+            "AllowedChannelIds": ["C1", "C2"],
+            "AllowDirectMessages": true,
+            "AllowedUserIds": ["U1"],
+            "ChannelAudiences": { "C1": "personal", "C9": "public", "dm": "personal", "D7": "team" },
+            "MentionRequiredInThreadByChannel": { "C2": true }
+          }
+        }
+        """;
+
+    private const string Version2Slack = """
+        {
+          "Slack": {
+            "Enabled": true,
+            "DefaultChannelName": "general",
+            "AllowDirectMessages": true,
+            "AllowedUserIds": ["U1"],
+            "Channels": {
+              "C1": { "Audience": "personal" },
+              "C2": { "Audience": "team", "MentionRequiredInThread": true },
+              "C9": { "Audience": "public" }
+            },
+            "DirectMessages": {
+              "Audience": "personal",
+              "Conversations": { "D7": { "Audience": "team" } }
+            }
+          }
+        }
+        """;
+
+    [Fact]
+    public void Version_1_section_binds_exactly_as_the_plain_binder()
+    {
+        var configuration = Json(Version1Slack);
+
+        var bound = RemoteChatChannelOptionsBinder.Bind<SlackChannelOptions>(configuration.GetSection("Slack"));
+        var plain = configuration.GetSection("Slack").Get<SlackChannelOptions>()!;
+
+        Assert.Equal(plain.DefaultChannelId, bound.DefaultChannelId);
+        Assert.Equal(plain.DefaultChannelName, bound.DefaultChannelName);
+        Assert.Equal(plain.AllowedChannelIds, bound.AllowedChannelIds);
+        Assert.Equal(plain.AllowedUserIds, bound.AllowedUserIds);
+        Assert.Equal(plain.ChannelAudiences.OrderBy(kv => kv.Key, StringComparer.Ordinal), bound.ChannelAudiences.OrderBy(kv => kv.Key, StringComparer.Ordinal));
+        Assert.Equal(plain.MentionRequiredInThreadByChannel, bound.MentionRequiredInThreadByChannel);
+        Assert.Empty(bound.Channels);
+        Assert.Empty(bound.DirectMessages.Conversations);
+    }
+
+    [Fact]
+    public void Version_2_section_gives_the_effective_values_of_its_version_1_equivalent()
+    {
+        var v1 = RemoteChatChannelOptionsBinder.Bind<SlackChannelOptions>(Json(Version1Slack).GetSection("Slack"));
+        var v2 = RemoteChatChannelOptionsBinder.Bind<SlackChannelOptions>(Json(Version2Slack).GetSection("Slack"));
+
+        // Version 2 has no DefaultChannelId: the default channel is an
+        // ordinary admitted channel with an explicit audience.
+        Assert.Null(v2.DefaultChannelId);
+        Assert.Equal(
+            v1.AllowedChannelIds.Append(v1.DefaultChannelId!).Order(StringComparer.Ordinal),
+            v2.AllowedChannelIds.Order(StringComparer.Ordinal));
+        Assert.Equal(
+            new Dictionary<string, string> { ["C1"] = "personal", ["C2"] = "team", ["C9"] = "public", ["dm"] = "personal", ["D7"] = "team" }
+                .OrderBy(kv => kv.Key, StringComparer.Ordinal),
+            v2.ChannelAudiences.OrderBy(kv => kv.Key, StringComparer.Ordinal));
+        Assert.True(v2.MentionRequiredInThreadFor("C2"));
+        Assert.False(v2.MentionRequiredInThreadFor("C1"));
+        Assert.Equal(v1.AllowedUserIds, v2.AllowedUserIds);
+        Assert.Equal(v1.DefaultChannelName, v2.DefaultChannelName);
+        Assert.Equal(v1.AllowDirectMessages, v2.AllowDirectMessages);
+
+        // A conversation override never admits the conversation as a channel.
+        Assert.DoesNotContain("D7", v2.AllowedChannelIds);
+        Assert.False(SlackAclPolicy.IsAllowedChannel(new SlackChannelId("D7"), v2, null));
+    }
+
+    [Theory]
+    [InlineData("\"AllowedChannelIds\": [\"C1\"], \"Channels\": { \"C2\": { \"Audience\": \"team\" } }", "AllowedChannelIds", "Channels")]
+    [InlineData("\"DefaultChannelId\": \"C1\", \"DirectMessages\": { \"Audience\": \"team\" }", "DefaultChannelId", "DirectMessages")]
+    [InlineData("\"ChannelAudiences\": { \"dm\": \"team\" }, \"Channels\": { \"C2\": { \"Audience\": \"team\" } }", "ChannelAudiences", "Channels")]
+    [InlineData("\"MentionRequiredInThreadByChannel\": { \"C2\": true }, \"Channels\": { \"C2\": { \"Audience\": \"team\" } }", "MentionRequiredInThreadByChannel", "Channels")]
+    public void Mixed_shapes_in_one_section_fail_and_name_the_keys(string body, string v1Key, string v2Key)
+    {
+        var configuration = Json($$"""{ "Discord": { "Enabled": true, {{body}} } }""");
+
+        var ex = Assert.Throws<RemoteChatChannelConfigurationException>(
+            () => RemoteChatChannelOptionsBinder.Bind<DiscordChannelOptions>(configuration.GetSection("Discord")));
+
+        Assert.Contains(v1Key, ex.Message, StringComparison.Ordinal);
+        Assert.Contains(v2Key, ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Mixed_shapes_across_layers_fail()
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddJsonStream(Stream(Version2Slack))
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["Slack:ChannelAudiences:dm"] = "team" })
+            .Build();
+
+        Assert.Throws<RemoteChatChannelConfigurationException>(
+            () => RemoteChatChannelOptionsBinder.Bind<SlackChannelOptions>(configuration.GetSection("Slack")));
+    }
+
+    [Fact]
+    public void Environment_layer_version_1_keys_still_bind_over_a_version_1_file()
+    {
+        const string prefix = "NETCLAW_BINDER_TEST_";
+        Environment.SetEnvironmentVariable(prefix + "Mattermost__AllowedChannelIds__1", "env-channel");
+        Environment.SetEnvironmentVariable(prefix + "Mattermost__ChannelAudiences__env-channel", "personal");
+        try
+        {
+            var configuration = new ConfigurationBuilder()
+                .AddJsonStream(Stream("""
+                    { "Mattermost": { "Enabled": true, "AllowedChannelIds": ["file-channel"], "ChannelAudiences": { "dm": "team" } } }
+                    """))
+                .AddEnvironmentVariables(prefix)
+                .Build();
+
+            var options = RemoteChatChannelOptionsBinder.Bind<MattermostChannelOptions>(configuration.GetSection("Mattermost"));
+
+            Assert.Equal(["file-channel", "env-channel"], options.AllowedChannelIds);
+            Assert.Equal("personal", options.ChannelAudiences["env-channel"]);
+            Assert.Equal("team", options.ChannelAudiences["dm"]);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(prefix + "Mattermost__AllowedChannelIds__1", null);
+            Environment.SetEnvironmentVariable(prefix + "Mattermost__ChannelAudiences__env-channel", null);
+        }
+    }
+
+    [Fact]
+    public void Environment_layer_can_override_one_version_2_channel()
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddJsonStream(Stream(Version2Slack))
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["Slack:Channels:C2:Audience"] = "personal" })
+            .Build();
+
+        var options = RemoteChatChannelOptionsBinder.Bind<SlackChannelOptions>(configuration.GetSection("Slack"));
+
+        Assert.Equal("personal", options.ChannelAudiences["C2"]);
+        Assert.True(options.MentionRequiredInThreadFor("C2"));
+    }
+
+    [Theory]
+    [InlineData("\"Channels\": { \"C1\": { \"MentionRequiredInThread\": true } }", "has no Audience")]
+    [InlineData("\"Channels\": { \"C1\": { \"Audience\": \"everyone\" } }", "'everyone'")]
+    [InlineData("\"Channels\": { \"C1\": { \"Audience\": \"team\", \"MentionRequiredInThread\": \"maybe\" } }", "'maybe'")]
+    [InlineData("\"DirectMessages\": { \"Audience\": \"nobody\" }", "'nobody'")]
+    [InlineData("\"DirectMessages\": { \"Conversations\": { \"D1\": { } } }", "has no Audience")]
+    [InlineData("\"Channels\": { \"C1\": { \"Audience\": \"team\" } }, \"DirectMessages\": { \"Conversations\": { \"c1\": { \"Audience\": \"team\" } } }", "more than once")]
+    [InlineData("\"Channels\": { \"C1\": { \"Audience\": \"team\" } }, \"DirectMessages\": { \"Conversations\": { \"C1\": { \"Audience\": \"personal\" } } }", "more than once")]
+    [InlineData("\"Channels\": { \"DM\": { \"Audience\": \"team\" } }", "reserved for the direct-message audience")]
+    public void Invalid_version_2_section_fails(string body, string messageFragment)
+    {
+        var configuration = Json($$"""{ "Slack": { "Enabled": true, {{body}} } }""");
+
+        var ex = Assert.Throws<RemoteChatChannelConfigurationException>(
+            () => RemoteChatChannelOptionsBinder.Bind<SlackChannelOptions>(configuration.GetSection("Slack")));
+
+        Assert.Contains(messageFragment, ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Absent_section_binds_defaults()
+    {
+        var options = RemoteChatChannelOptionsBinder.Bind<SlackChannelOptions>(Json("{}").GetSection("Slack"));
+
+        Assert.False(options.Enabled);
+        Assert.True(options.SocketMode);
+        Assert.Empty(options.AllowedChannelIds);
+    }
+
+    private static IConfiguration Json(string json)
+        => new ConfigurationBuilder().AddJsonStream(Stream(json)).Build();
+
+    private static MemoryStream Stream(string json) => new(Encoding.UTF8.GetBytes(json));
+}
