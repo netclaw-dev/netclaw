@@ -187,6 +187,20 @@ public sealed class ConfigSourceReportTests : IDisposable
         Assert.Equal(ConfigValueSource.Secrets, Single(report, "SrcRpt:Token").Source);
     }
 
+    [Theory]
+    [InlineData("Models:Definitions:main:MaxOutputTokens", "32000", false)]
+    [InlineData("Slack:Enabled", "true", false)]
+    [InlineData("Slack:BotToken", "xoxb-not-a-number", true)]
+    [InlineData("Search:BraveApiKey", "true", true)]
+    [InlineData("Custom:AccessToken", "abc123", true)]
+    [InlineData("Custom:AccessToken", "1234567890", true)]
+    public void A_count_or_a_switch_under_a_credential_word_is_not_secret(string key, string value, bool expected)
+    {
+        // "MaxOutputTokens" has the word "token" in it, but its value is a count. A property of
+        // the SensitiveString type stays secret, whatever its value looks like.
+        Assert.Equal(expected, ConfigSourceReportBuilder.IsSecret(key, value));
+    }
+
     [Fact]
     public void Serialized_report_never_contains_a_secret_value()
     {

@@ -131,7 +131,13 @@ public static class ConfigSourceReportBuilder
             if (IsIndex(segment))
                 continue;
 
-            if (ConfigCredentialRules.IsCredentialName(segment) || SensitivePropertyNames.Contains(segment))
+            // The type marks the value as secret, whatever the value looks like.
+            if (SensitivePropertyNames.Contains(segment))
+                return true;
+
+            // A name such as "MaxOutputTokens" has a credential word in it, but its value is a
+            // count. A short integer or a switch is not a credential, so the report shows it.
+            if (ConfigCredentialRules.IsCredentialName(segment) && !IsCountOrSwitch(value))
                 return true;
 
             lastName = segment;
@@ -176,6 +182,12 @@ public static class ConfigSourceReportBuilder
         var separator = key.IndexOf(':', StringComparison.Ordinal);
         return separator < 0 ? key : key[..separator];
     }
+
+    // At most nine digits: a longer run of digits can be an account id or a numeric key.
+    private static bool IsCountOrSwitch(string? value)
+        => value is not null
+           && (bool.TryParse(value, out _)
+               || (value.Length <= 9 && int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out _)));
 
     private static bool IsIndex(string segment)
         => int.TryParse(segment, NumberStyles.None, CultureInfo.InvariantCulture, out _);
