@@ -211,6 +211,83 @@ public sealed class RemoteChatChannelOptionsBinderTests
         Assert.True(string.IsNullOrEmpty(options.DefaultChannelId));
     }
 
+    /// <summary>
+    /// A value of the wrong type must fail. The .NET binder ignores it, so a
+    /// dropped <c>dm</c> audience would raise a listed sender from Public to
+    /// Team, and a dropped mention rule would turn the rule off.
+    /// </summary>
+    [Theory]
+    [InlineData("\"Channels\": \"C1\"", "'Slack:Channels' must be an object")]
+    [InlineData("\"Channels\": { \"C1\": \"team\" }", "'Slack:Channels:C1' must be an object")]
+    [InlineData("\"Channels\": { \"C1\": { \"Audience\": { \"Value\": \"team\" } } }", "'Slack:Channels:C1:Audience' must be a value")]
+    [InlineData("\"Channels\": { \"C1\": { \"Audience\": \"team\", \"MentionRequiredInThread\": { \"On\": true } } }", "'Slack:Channels:C1:MentionRequiredInThread' must be a value")]
+    [InlineData("\"Channels\": { \"C1\": { \"Audience\": \"team\", \"MentionRequiredInThread\": 1 } }", "is '1'. Set it to true or false")]
+    [InlineData("\"DirectMessages\": \"public\"", "'Slack:DirectMessages' must be an object")]
+    [InlineData("\"DirectMessages\": { \"Audience\": { \"Value\": \"public\" } }", "'Slack:DirectMessages:Audience' must be a value")]
+    [InlineData("\"DirectMessages\": { \"Conversations\": \"D1\" }", "'Slack:DirectMessages:Conversations' must be an object")]
+    [InlineData("\"DirectMessages\": { \"Conversations\": { \"D1\": \"team\" } }", "'Slack:DirectMessages:Conversations:D1' must be an object")]
+    public void Version_2_value_of_the_wrong_type_fails(string body, string messageFragment)
+    {
+        var configuration = Json($$"""{ "Slack": { "Enabled": true, "AllowedUserIds": ["U1"], {{body}} } }""");
+
+        var ex = Assert.Throws<RemoteChatChannelConfigurationException>(
+            () => RemoteChatChannelOptionsBinder.Bind<SlackChannelOptions>(configuration.GetSection("Slack")));
+
+        Assert.Contains(messageFragment, ex.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// The same type errors through an environment-style layer over a JSON
+    /// layer, for example <c>NETCLAW_Slack__DirectMessages=public</c>.
+    /// </summary>
+    [Theory]
+    [InlineData("Slack:DirectMessages", "public", "'Slack:DirectMessages' must be an object")]
+    [InlineData("Slack:Channels:C1", "personal", "'Slack:Channels:C1' must be an object")]
+    [InlineData("Slack:DirectMessages:Conversations", "D1", "'Slack:DirectMessages:Conversations' must be an object")]
+    [InlineData("Slack:Channels", "C2", "'Slack:Channels' must be an object")]
+    public void Scalar_from_an_upper_layer_over_a_version_2_object_fails(string key, string value, string messageFragment)
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddJsonStream(Stream("""
+                { "Slack": { "Enabled": true, "AllowDirectMessages": true, "AllowedUserIds": ["U1"],
+                  "Channels": { "C1": { "Audience": "team" } },
+                  "DirectMessages": { "Audience": "public", "Conversations": { "D1": { "Audience": "team" } } } } }
+                """))
+            .AddInMemoryCollection(new Dictionary<string, string?> { [key] = value })
+            .Build();
+
+        var ex = Assert.Throws<RemoteChatChannelConfigurationException>(
+            () => RemoteChatChannelOptionsBinder.Bind<SlackChannelOptions>(configuration.GetSection("Slack")));
+
+        Assert.Contains(messageFragment, ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Scalar_direct_messages_from_an_upper_layer_alone_fails()
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddJsonStream(Stream("""{ "Slack": { "Enabled": true, "AllowDirectMessages": true, "AllowedUserIds": ["U1"] } }"""))
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["Slack:DirectMessages"] = "public" })
+            .Build();
+
+        Assert.Throws<RemoteChatChannelConfigurationException>(
+            () => RemoteChatChannelOptionsBinder.Bind<SlackChannelOptions>(configuration.GetSection("Slack")));
+    }
+
+    [Theory]
+    [InlineData("\"DefaultChannelName\": \" \"")]
+    [InlineData("\"DefaultChannelName\": \"\"")]
+    [InlineData("\"DefaultChannelName\": null")]
+    public void Blank_default_channel_name_in_a_version_2_section_is_ignored(string name)
+    {
+        var configuration = Json($$"""{ "Slack": { "Enabled": true, {{name}}, "Channels": { "C1": { "Audience": "team" } } } }""");
+
+        var options = RemoteChatChannelOptionsBinder.Bind<SlackChannelOptions>(configuration.GetSection("Slack"));
+
+        Assert.Equal(["C1"], options.AllowedChannelIds);
+        Assert.True(string.IsNullOrWhiteSpace(options.DefaultChannelName));
+    }
+
     [Fact]
     public void Absent_section_binds_defaults()
     {
