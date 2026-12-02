@@ -3,6 +3,7 @@
 //      Copyright (C) 2026 - 2026 Petabridge, LLC <https://petabridge.com>
 // </copyright>
 // -----------------------------------------------------------------------
+using System.Globalization;
 using Microsoft.Extensions.Configuration;
 using Netclaw.Configuration;
 using K = Netclaw.Configuration.RemoteChatChannelConfigKeys;
@@ -133,6 +134,20 @@ public static class RemoteChatChannelOptionsBinder
         return errors.Count == 0 ? null : string.Join(" ", errors);
     }
 
+    /// <summary>
+    /// The chat channel sections that hold a version 2 key (<c>Channels</c> or
+    /// <c>DirectMessages</c> with a value) in any layer of
+    /// <paramref name="configuration"/>. Configuration keys ignore letter case,
+    /// so a lower-case key counts too.
+    /// </summary>
+    public static IReadOnlyList<string> Version2Sections(IConfiguration configuration)
+    {
+        ArgumentNullException.ThrowIfNull(configuration);
+        return K.SectionNames
+            .Where(name => K.Version2ChannelKeys.Any(key => HasValue(configuration.GetSection(name).GetSection(key))))
+            .ToArray();
+    }
+
     private sealed class ShapeOnlyOptions : IRemoteChatChannelOptions
     {
         public bool Enabled { get; init; }
@@ -168,6 +183,7 @@ public static class RemoteChatChannelOptionsBinder
 
         var channelsSection = section.GetSection(K.Channels);
         RequireObject(channelsSection);
+        RejectArray(channelsSection);
         var channels = new List<(string Id, string Audience, bool? MentionRequired)>();
         foreach (var child in channelsSection.GetChildren())
         {
@@ -188,6 +204,7 @@ public static class RemoteChatChannelOptionsBinder
 
         var conversationsSection = directMessages.GetSection(K.Conversations);
         RequireObject(conversationsSection);
+        RejectArray(conversationsSection);
         var conversations = new List<(string Id, string Audience)>();
         foreach (var child in conversationsSection.GetChildren())
         {
@@ -250,6 +267,33 @@ public static class RemoteChatChannelOptionsBinder
         {
             throw new RemoteChatChannelConfigurationException(
                 $"Configuration key '{section.Path}' must be an object, but it holds the value '{section.Value}'.");
+        }
+    }
+
+    /// <summary>
+    /// The JSON provider flattens an array to the keys "0", "1", and so on, so
+    /// <c>"Channels": [{ "Audience": "public" }]</c> would bind as channel ID
+    /// "0". A child set whose keys are exactly 0..n-1 came from an array.
+    /// Reject it: the value must be an object keyed by channel ID.
+    /// </summary>
+    private static void RejectArray(IConfigurationSection section)
+    {
+        var keys = section.GetChildren().Select(child => child.Key).ToArray();
+        if (keys.Length == 0)
+            return;
+
+        var indexes = keys
+            .Select(key => int.TryParse(key, NumberStyles.None, CultureInfo.InvariantCulture, out var index)
+                           && string.Equals(index.ToString(CultureInfo.InvariantCulture), key, StringComparison.Ordinal)
+                ? index
+                : -1)
+            .Order()
+            .ToArray();
+        if (indexes.Select((index, position) => index == position).All(match => match))
+        {
+            throw new RemoteChatChannelConfigurationException(
+                $"Configuration key '{section.Path}' holds an array. It must be an object keyed by channel ID, "
+                + "for example { \"C123\": { \"Audience\": \"team\" } }.");
         }
     }
 

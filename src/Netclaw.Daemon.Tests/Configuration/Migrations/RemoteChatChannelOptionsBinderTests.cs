@@ -226,6 +226,8 @@ public sealed class RemoteChatChannelOptionsBinderTests
     [InlineData("\"DirectMessages\": { \"Audience\": { \"Value\": \"public\" } }", "'Slack:DirectMessages:Audience' must be a value")]
     [InlineData("\"DirectMessages\": { \"Conversations\": \"D1\" }", "'Slack:DirectMessages:Conversations' must be an object")]
     [InlineData("\"DirectMessages\": { \"Conversations\": { \"D1\": \"team\" } }", "'Slack:DirectMessages:Conversations:D1' must be an object")]
+    [InlineData("\"Channels\": [{ \"Audience\": \"public\" }]", "'Slack:Channels' holds an array")]
+    [InlineData("\"DirectMessages\": { \"Conversations\": [{ \"Audience\": \"team\" }, { \"Audience\": \"public\" }] }", "'Slack:DirectMessages:Conversations' holds an array")]
     public void Version_2_value_of_the_wrong_type_fails(string body, string messageFragment)
     {
         var configuration = Json($$"""{ "Slack": { "Enabled": true, "AllowedUserIds": ["U1"], {{body}} } }""");
@@ -286,6 +288,28 @@ public sealed class RemoteChatChannelOptionsBinderTests
 
         Assert.Equal(["C1"], options.AllowedChannelIds);
         Assert.True(string.IsNullOrWhiteSpace(options.DefaultChannelName));
+    }
+
+    /// <summary>
+    /// Discord channel IDs are numbers, so an object with numeric keys is valid.
+    /// Only keys that are exactly 0..n-1 came from an array.
+    /// </summary>
+    [Fact]
+    public void Numeric_channel_ids_are_not_an_array()
+    {
+        var configuration = Json("""{ "Discord": { "Channels": { "123": { "Audience": "team" }, "456": { "Audience": "public" } } } }""");
+
+        var options = RemoteChatChannelOptionsBinder.Bind<DiscordChannelOptions>(configuration.GetSection("Discord"));
+
+        Assert.Equal(["123", "456"], options.AllowedChannelIds.Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public void Check_shape_reports_an_array_of_channels()
+    {
+        var error = RemoteChatChannelOptionsBinder.CheckShape(Json("""{ "Mattermost": { "Channels": [{ "Audience": "public" }] } }"""));
+
+        Assert.Contains("'Mattermost:Channels' holds an array", error, StringComparison.Ordinal);
     }
 
     [Fact]
