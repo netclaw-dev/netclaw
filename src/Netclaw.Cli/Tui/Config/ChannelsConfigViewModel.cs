@@ -5,12 +5,12 @@
 // -----------------------------------------------------------------------
 using System.Diagnostics;
 using System.Text.Json;
-using System.Text.Json.Nodes;
+using Microsoft.Extensions.Configuration;
 using Netclaw.Actors.Channels;
+using Netclaw.Channels;
 using Netclaw.Channels.Slack;
 using Netclaw.Cli.Config;
 using Netclaw.Cli.Discord;
-using Netclaw.Cli.Doctor;
 using Netclaw.Cli.Mattermost;
 using Netclaw.Cli.Tui.Sections;
 using Netclaw.Cli.Tui.Wizard;
@@ -51,14 +51,21 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
     // FromInput entry points; cancelled and drained in Dispose.
     private readonly CancellationTokenSource _lifetimeCts = new();
 
+    // The layered configuration of the CLI host (netclaw.json, secrets.json,
+    // NETCLAW_* variables). The version 2 shape guard reads it, so a version 2
+    // key from secrets or the environment also makes the editor read-only.
+    private readonly IConfiguration _configuration;
+
     public ChannelsConfigViewModel(
         NetclawPaths paths,
         ISlackProbe slackProbe,
         IDiscordProbe discordProbe,
         IMattermostProbe mattermostProbe,
+        IConfiguration configuration,
         TuiNavigation? navigation = null)
     {
         _paths = paths;
+        _configuration = configuration;
         _slackProbe = slackProbe;
         _discordProbe = discordProbe;
         _mattermostProbe = mattermostProbe;
@@ -102,8 +109,14 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
     /// </summary>
     internal string? Version2ShapeMessage()
     {
-        var sections = ChannelsConfigPersistenceMapper.LoadVersion2Sections(_paths);
-        return sections.Count == 0
+        // The host configuration covers secrets.json and NETCLAW_* variables. A
+        // fresh read of netclaw.json covers an edit made while the editor is
+        // open. Both use the binder rule, which ignores letter case.
+        var current = new ConfigurationBuilder().AddNetclawJsonFile(_paths.NetclawConfigPath).Build();
+        var sections = RemoteChatChannelOptionsBinder.Version2Sections(_configuration)
+            .Union(RemoteChatChannelOptionsBinder.Version2Sections(current), StringComparer.Ordinal)
+            .ToArray();
+        return sections.Length == 0
             ? null
             : $"{string.Join(", ", sections)} uses the version 2 channel shape. Edit netclaw.json directly. "
               + "This editor does not save channel settings while a section uses that shape.";
@@ -240,7 +253,8 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
             unresolved = dynamicValidation.Unresolved;
         }
 
-        WriteChannelConfigToDisk();
+        if (!WriteChannelConfigToDisk())
+            return false;
 
         var savedDraft = _mapper.Load(_paths);
         _knownProviders.Clear();
@@ -259,12 +273,15 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
     // Writes the current in-memory Step (tokens + channels + audiences) to disk. The reload
     // that SaveAsync performs afterward is deliberately NOT done here so callers that only
     // touch the persisted shape (e.g. label normalization) keep their live resolution state.
-    private void WriteChannelConfigToDisk()
+    private bool WriteChannelConfigToDisk()
     {
         // Every write path (save, autosave, label normalization) stops here
-        // for a version 2 section. SaveAsync already showed the reason.
-        if (Version2ShapeMessage() is not null)
-            return;
+        // for a version 2 section. Returns false when it wrote nothing.
+        if (Version2ShapeMessage() is { } readOnlyMessage)
+        {
+            Status.Value = new ConfigStatusMessage(readOnlyMessage, ConfigStatusTone.Error);
+            return false;
+        }
 
         var session = new ConfigEditorSession(_paths);
         session.Apply(_mapper.BuildContribution(
@@ -274,6 +291,7 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
             _channelMentionRequired,
             _context.SelectedPosture ?? DeploymentPosture.Personal));
         session.Save();
+        return true;
     }
 
     // The probe succeeded but some channel names/ids did not resolve. We saved the
@@ -1322,8 +1340,9 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
             RemapChannelAudiences(type, remap);
             RemapChannelMentionRequired(type, remap);
             UpdateAdapterPickerSummary(type);
-            WriteChannelConfigToDisk();
-            IsSaved.Value = true;
+            // Claim a save only when the write happened.
+            if (WriteChannelConfigToDisk())
+                IsSaved.Value = true;
         }
 
         // Fail loud only when something is actually lost. A drop is the meaningful failure: name the
@@ -2093,30 +2112,6 @@ internal sealed class ChannelsConfigPersistenceMapper
             [ChannelType.Discord] = new ChannelPersistenceSpec("Discord", ["Discord.BotToken"]),
             [ChannelType.Mattermost] = new ChannelPersistenceSpec("Mattermost", ["Mattermost.BotToken"])
         };
-
-    /// <summary>
-    /// The chat channel sections of netclaw.json that use the version 2 channel
-    /// shape (a non-empty Channels or DirectMessages object).
-    /// </summary>
-    internal static IReadOnlyList<string> LoadVersion2Sections(NetclawPaths paths)
-    {
-        if (!File.Exists(paths.NetclawConfigPath))
-            return [];
-
-        if (JsonNode.Parse(File.ReadAllText(paths.NetclawConfigPath), documentOptions: new JsonDocumentOptions
-            {
-                CommentHandling = JsonCommentHandling.Skip,
-                AllowTrailingCommas = true,
-            }) is not JsonObject root)
-        {
-            return [];
-        }
-
-        return ChannelSpecs.Values
-            .Select(spec => spec.ConfigSection)
-            .Where(section => root[section] is JsonObject obj && DoctorJsonConfigReader.HasVersion2ChannelShape(obj))
-            .ToArray();
-    }
 
     internal ChannelsConfigDraft Load(NetclawPaths paths)
     {

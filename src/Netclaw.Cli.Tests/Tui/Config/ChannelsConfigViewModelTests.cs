@@ -13,6 +13,7 @@ using Netclaw.Cli.Tests.Tui;
 using Netclaw.Cli.Tui.Config;
 using Netclaw.Cli.Tui.Wizard;
 using Netclaw.Cli.Tui.Wizard.Steps;
+using Microsoft.Extensions.Configuration;
 using Netclaw.Configuration;
 using Netclaw.Tests.Utilities;
 using Xunit;
@@ -1734,14 +1735,128 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
         Assert.Equal(ConfigStatusTone.Error, vm.Status.Value.Tone);
     }
 
+    /// <summary>
+    /// Configuration keys ignore letter case, and secrets.json or a NETCLAW_*
+    /// variable can add a version 2 key. Each case makes the editor read-only.
+    /// </summary>
+    [Fact]
+    public async Task Lower_case_version_2_key_in_the_file_makes_the_editor_read_only()
+    {
+        const string original = """
+            { "configVersion": 1, "Discord": { "Enabled": true, "channels": { "1": { "Audience": "team" } } } }
+            """;
+        File.WriteAllText(_paths.NetclawConfigPath, original);
+        using var vm = CreateViewModel();
+
+        Assert.Contains("Discord uses the version 2 channel shape.", vm.Status.Value.Text, StringComparison.Ordinal);
+        Assert.False(await vm.SaveAsync(TestContext.Current.CancellationToken));
+        Assert.Equal(original, File.ReadAllText(_paths.NetclawConfigPath));
+    }
+
+    [Fact]
+    public async Task Version_2_key_from_an_upper_layer_makes_the_editor_read_only()
+    {
+        File.WriteAllText(_paths.NetclawConfigPath, Version1SlackWithName);
+        using var vm = CreateViewModel(hostConfiguration: UpperLayer("Mattermost:DirectMessages:Audience", "public"));
+
+        Assert.Contains("Mattermost uses the version 2 channel shape.", vm.Status.Value.Text, StringComparison.Ordinal);
+        Assert.False(await vm.SaveAsync(TestContext.Current.CancellationToken));
+        Assert.Equal(Version1SlackWithName, File.ReadAllText(_paths.NetclawConfigPath));
+    }
+
+    [Fact]
+    public async Task Version_1_file_with_no_version_2_key_anywhere_stays_writable()
+    {
+        WriteFreshConfig();
+        using var vm = CreateViewModel(hostConfiguration: UpperLayer("Slack:MentionOnly", "true"));
+
+        Assert.Null(vm.Version2ShapeMessage());
+        vm.Step.LoadAdapterState(ChannelType.Discord, enabled: true, summary: "1 channel", adapter =>
+        {
+            var discord = (DiscordStepViewModel)adapter;
+            discord.DiscordEnabled = true;
+            discord.BotToken = "discord-token";
+            discord.ChannelIdsInput = "123456789";
+        });
+
+        Assert.True(await vm.SaveAsync(TestContext.Current.CancellationToken));
+        Assert.Equal(["123456789"], PersistedChannels(ChannelType.Discord));
+    }
+
+    [Fact]
+    public async Task Reset_does_not_write_while_a_section_uses_the_version_2_shape()
+    {
+        File.WriteAllText(_paths.NetclawConfigPath, Version1SlackWithName);
+        WriteChannelSecrets();
+        var secretsBefore = File.ReadAllText(_paths.SecretsPath);
+        using var vm = CreateViewModel(hostConfiguration: UpperLayer("Discord:Channels:1:Audience", "team"));
+
+        await ConfirmReset(vm, ChannelType.Slack);
+
+        Assert.Equal(Version1SlackWithName, File.ReadAllText(_paths.NetclawConfigPath));
+        Assert.Equal(secretsBefore, File.ReadAllText(_paths.SecretsPath));
+        Assert.False(vm.IsSaved.Value);
+        Assert.Equal(ConfigStatusTone.Error, vm.Status.Value.Tone);
+    }
+
+    /// <summary>
+    /// The label refresh rewrites a stored channel name to its ID through
+    /// WriteChannelConfigToDisk. With a version 2 section it must write nothing
+    /// and must not claim a save.
+    /// </summary>
+    [Fact]
+    public async Task Label_normalization_does_not_write_while_a_section_uses_the_version_2_shape()
+    {
+        File.WriteAllText(_paths.NetclawConfigPath, Version1SlackWithName);
+        WriteChannelSecrets();
+        var slackProbe = new FakeSlackProbe
+        {
+            NextResolutionResult = new SlackChannelResolutionResult(
+                true,
+                null,
+                [new ResolvedSlackChannel("general", "C01"), new ResolvedSlackChannel("netclaw-test", "C99")],
+                [])
+        };
+        using var vm = CreateViewModel(
+            slackProbe: slackProbe,
+            hostConfiguration: UpperLayer("Discord:Channels:1:Audience", "team"));
+
+        vm.OpenAdapterManagement(ChannelType.Slack);
+        vm.ActivateManagementMenuItem();
+        await SettleBackgroundLabelRefreshAsync(vm);
+
+        Assert.Equal(Version1SlackWithName, File.ReadAllText(_paths.NetclawConfigPath));
+        Assert.False(vm.IsSaved.Value);
+    }
+
     private ChannelsConfigViewModel CreateViewModel(
         FakeSlackProbe? slackProbe = null,
         FakeDiscordProbe? discordProbe = null,
-        FakeMattermostProbe? mattermostProbe = null)
+        FakeMattermostProbe? mattermostProbe = null,
+        IConfiguration? hostConfiguration = null)
         => new(_paths,
             slackProbe ?? new FakeSlackProbe(),
             discordProbe ?? new FakeDiscordProbe(),
-            mattermostProbe ?? new FakeMattermostProbe());
+            mattermostProbe ?? new FakeMattermostProbe(),
+            hostConfiguration ?? new ConfigurationBuilder().Build());
+
+    // Stands in for secrets.json or a NETCLAW_* variable in the CLI host configuration.
+    private static IConfiguration UpperLayer(string key, string value)
+        => new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { [key] = value }).Build();
+
+    private const string Version1SlackWithName = """
+        {
+          "configVersion": 1,
+          "Slack": {
+            "Enabled": true,
+            "SocketMode": true,
+            "AllowedChannelIds": ["C01", "netclaw-test"],
+            "AllowedUserIds": ["U01"],
+            "AllowDirectMessages": true,
+            "ChannelAudiences": { "C01": "team", "netclaw-test": "public", "dm": "personal" }
+          }
+        }
+        """;
 
     private void WriteFreshConfig()
         => File.WriteAllText(_paths.NetclawConfigPath, """{ "configVersion": 1 }""");
