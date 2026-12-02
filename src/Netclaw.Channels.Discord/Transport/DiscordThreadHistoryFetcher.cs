@@ -379,20 +379,36 @@ public sealed class DiscordThreadHistoryFetcher : IThreadHistoryFetcher
         DiscordThreadOrMessageId threadOrMessageId,
         SenderId senderId)
     {
-        var isExplicitChannel = _options.AllowedChannelIds.Contains(channelId.Value, StringComparer.Ordinal);
         var isExplicitUser = _options.AllowedUserIds.Contains(senderId.Value, StringComparer.Ordinal);
-        var isDirectMessage = string.Equals(channelId.Value, threadOrMessageId.Value, StringComparison.Ordinal);
-
-        var audienceResult = AudienceResult.Resolve(
-            channelId.Value, isDirectMessage,
-            _options.ChannelAudiences,
-            isExplicitUser: isExplicitUser,
-            isExplicitChannel: isExplicitChannel);
+        var audienceResult = ResolveHistoricalAudience(_options, channelId, threadOrMessageId, senderId.Value);
 
         return new HistoricalTrustResult(
             audienceResult.Audience,
             isExplicitUser ? PrincipalClassification.TrustedInternal : PrincipalClassification.UntrustedExternal,
             audienceResult.Error);
+    }
+
+    /// <summary>
+    /// The audience rule for one historical Discord message. History has no
+    /// user allow-list gate. A message is a direct message when its channel ID
+    /// equals its thread-or-message ID. The config decision equivalence check
+    /// calls this same method, so the check cannot drift from the fetcher.
+    /// </summary>
+    internal static AudienceResult ResolveHistoricalAudience(
+        DiscordChannelOptions options,
+        DiscordChannelId channelId,
+        DiscordThreadOrMessageId threadOrMessageId,
+        string senderId)
+    {
+        var isExplicitChannel = options.AllowedChannelIds.Contains(channelId.Value, StringComparer.Ordinal);
+        var isExplicitUser = options.AllowedUserIds.Contains(senderId, StringComparer.Ordinal);
+        var isDirectMessage = string.Equals(channelId.Value, threadOrMessageId.Value, StringComparison.Ordinal);
+
+        return AudienceResult.Resolve(
+            channelId.Value, isDirectMessage,
+            options.ChannelAudiences,
+            isExplicitUser: isExplicitUser,
+            isExplicitChannel: isExplicitChannel);
     }
 
     private readonly record struct HistoricalTrustResult(

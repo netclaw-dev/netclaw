@@ -116,7 +116,7 @@ public sealed class MattermostThreadHistoryFetcher : IThreadHistoryFetcher
             return [];
         }
 
-        var audienceResult = ResolveHistoricalAudience(channelId);
+        var audienceResult = ResolveHistoricalAudience(_options, channelId);
         if (audienceResult.Error is { } audienceError)
         {
             _logger.LogWarning(
@@ -391,14 +391,19 @@ public sealed class MattermostThreadHistoryFetcher : IThreadHistoryFetcher
             cancellationToken);
     }
 
-    private AudienceResult ResolveHistoricalAudience(MattermostChannelId channelId)
+    /// <summary>
+    /// The audience rule for Mattermost thread history. The config decision
+    /// equivalence check calls this same method, so the check cannot drift
+    /// from the fetcher.
+    /// </summary>
+    internal static AudienceResult ResolveHistoricalAudience(MattermostChannelOptions options, MattermostChannelId channelId)
     {
         // DM detection is not available from thread history context, so default to false.
-        var isExplicitChannel = _options.AllowedChannelIds.Contains(channelId.Value, StringComparer.Ordinal);
+        var isExplicitChannel = options.AllowedChannelIds.Contains(channelId.Value, StringComparer.Ordinal);
 
         return AudienceResult.Resolve(
             channelId.Value, isDirectMessage: false,
-            _options.ChannelAudiences,
+            options.ChannelAudiences,
             isExplicitUser: false,
             isExplicitChannel: isExplicitChannel);
     }
