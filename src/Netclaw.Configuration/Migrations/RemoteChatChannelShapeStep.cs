@@ -19,12 +19,16 @@ namespace Netclaw.Configuration.Migrations;
 /// <item><c>Channels</c> holds the admitted channels: <c>AllowedChannelIds</c>
 /// and <c>DefaultChannelId</c>.</item>
 /// <item>Each channel gets an explicit audience: the <c>ChannelAudiences</c>
-/// override, else <c>team</c> for an allow-listed channel, else <c>public</c>
-/// for a channel that only <c>DefaultChannelId</c> admits.</item>
-/// <item>The step refuses a default-only channel without an override when
-/// <c>AllowedUserIds</c> is not empty. Version 1 gives an allowed user the
-/// team audience there, but gives other senders in thread history the public
-/// audience. One version 2 audience cannot express both.</item>
+/// override, else <c>team</c> for an allow-listed channel.</item>
+/// <item>The step refuses a channel that only <c>DefaultChannelId</c> admits
+/// when it has no override. Its version 1 audience depends on
+/// <c>AllowedUserIds</c> (from any layer) and on the sender, and one version 2
+/// audience cannot express that.</item>
+/// <item>The step refuses a Slack section with <c>DefaultChannelName</c>: the
+/// runtime resolves the name through the Slack API, so the file does not hold
+/// the admitted channel ID.</item>
+/// <item>A version 1 key without a value (<c>[]</c>, <c>{}</c>, <c>""</c>,
+/// <c>null</c>) does not count as present. The step removes it.</item>
 /// <item>The <c>dm</c> audience key moves to <c>DirectMessages.Audience</c>.
 /// Every other override for an ID that is not admitted moves to
 /// <c>DirectMessages.Conversations</c>. It stays an override and never admits
@@ -35,7 +39,8 @@ namespace Netclaw.Configuration.Migrations;
 /// history hydration), and version 2 has no place for it, so the step
 /// refuses.</item>
 /// </list>
-/// The step keeps all other keys of the section, unknown keys too.
+/// The step keeps all other keys of the section, unknown keys too. A refusal
+/// is cheap: the runtime reads both shapes, so the install keeps version 1.
 /// </remarks>
 public sealed class RemoteChatChannelShapeStep : IConfigMigrationStep
 {
@@ -67,12 +72,24 @@ public sealed class RemoteChatChannelShapeStep : IConfigMigrationStep
                 + $"with version 2 keys ({string.Join(", ", v2Keys)}). Keep one shape.");
         }
 
+        RejectSlackChannelName(sectionName, section);
+
+        // A version 1 key without a value ([], {}, "", null) changes no runtime
+        // decision, and the version 2 schema does not list it. Remove it.
+        foreach (var key in K.Version1ChannelKeys)
+        {
+            if (ConfigJson.TryGet(section, key, out var actualName, out var node) && !ConfigJson.HasValue(node))
+            {
+                section.Remove(actualName);
+                notes.Add($"{sectionName}: removed {actualName}, which holds no value.");
+            }
+        }
+
         if (v1Keys.Count == 0)
             return;
 
         var input = ReadVersion1(sectionName, section);
         RejectCaseVariants(sectionName, input);
-        RejectIgnoredSlackChannelName(sectionName, section, input);
 
         var allowedSet = new HashSet<string>(input.AllowedChannelIds, StringComparer.Ordinal);
         var admitted = input.AllowedChannelIds.Distinct(StringComparer.Ordinal).ToList();
@@ -92,19 +109,17 @@ public sealed class RemoteChatChannelShapeStep : IConfigMigrationStep
             {
                 audience = TrustAudience.Team.ToWireValue();
             }
-            else if (input.AllowedUserCount > 0)
-            {
-                throw new ConfigMigrationRefusedException(
-                    $"{sectionName}.{K.DefaultChannelId} '{id}' is not in {K.AllowedChannelIds} and has no "
-                    + $"{K.ChannelAudiences} entry, and {K.AllowedUserIds} is not empty. Version 1 gives an allowed "
-                    + "user the team audience in that channel, but gives other senders in thread history the public "
-                    + $"audience. Version 2 needs one audience per channel. Add \"{id}\": \"team\" or \"public\" to "
-                    + $"{sectionName}.{K.ChannelAudiences}, then upgrade again.");
-            }
             else
             {
-                audience = TrustAudience.Public.ToWireValue();
-                notes.Add($"{sectionName}: the default channel '{id}' gets the public audience, the same as version 1.");
+                // The version 1 audience of a default-only channel depends on
+                // AllowedUserIds, which secrets.json or an environment variable
+                // can also set. The file alone cannot prove one audience, so refuse.
+                throw new ConfigMigrationRefusedException(
+                    $"{sectionName}.{K.DefaultChannelId} '{id}' is not in {K.AllowedChannelIds} and has no "
+                    + $"{K.ChannelAudiences} entry. In version 1 its audience depends on {K.AllowedUserIds}, and on "
+                    + "the sender in thread history. Version 2 needs one explicit audience per channel. Add "
+                    + $"'{id}' to {sectionName}.{K.AllowedChannelIds}, or add \"{id}\": \"team\" or \"public\" to "
+                    + $"{sectionName}.{K.ChannelAudiences}, then upgrade again.");
             }
 
             var entry = new JsonObject { [K.Audience] = audience };
@@ -166,7 +181,7 @@ public sealed class RemoteChatChannelShapeStep : IConfigMigrationStep
         var present = new List<string>();
         foreach (var key in keys)
         {
-            if (ConfigJson.TryGet(section, key, out var actualName, out _))
+            if (ConfigJson.TryGet(section, key, out var actualName, out var node) && ConfigJson.HasValue(node))
                 present.Add(actualName);
         }
 
@@ -224,11 +239,7 @@ public sealed class RemoteChatChannelShapeStep : IConfigMigrationStep
             }
         }
 
-        var userCount = 0;
-        if (ConfigJson.TryGet(section, K.AllowedUserIds, out _, out var usersNode) && usersNode is JsonArray users)
-            userCount = users.Count(user => user is not null);
-
-        return new Version1Channels(allowed, defaultId, audiences, mention, userCount);
+        return new Version1Channels(allowed, defaultId, audiences, mention);
     }
 
     private static string ReadId(JsonNode? node, string path)
@@ -280,23 +291,23 @@ public sealed class RemoteChatChannelShapeStep : IConfigMigrationStep
     }
 
     /// <summary>
-    /// SlackChannel resolves <c>DefaultChannelName</c> through the Slack API only
-    /// when <c>DefaultChannelId</c> is blank. Version 2 has no
-    /// <c>DefaultChannelId</c>, so a kept name would start to admit one more
-    /// channel. The step keeps the name, so it refuses this case.
+    /// SlackChannel resolves <c>DefaultChannelName</c> through the Slack API and
+    /// admits the channel it finds. The file does not hold that channel ID, so
+    /// the step cannot prove the same admission in version 2. It refuses.
     /// </summary>
-    private static void RejectIgnoredSlackChannelName(string sectionName, JsonObject section, Version1Channels input)
+    private static void RejectSlackChannelName(string sectionName, JsonObject section)
     {
-        if (!string.Equals(sectionName, "Slack", StringComparison.Ordinal) || input.DefaultChannelId is null)
+        if (!string.Equals(sectionName, "Slack", StringComparison.Ordinal))
             return;
 
-        if (ConfigJson.TryGet(section, "DefaultChannelName", out var nameKey, out var nameNode)
+        if (ConfigJson.TryGet(section, K.DefaultChannelName, out var nameKey, out var nameNode)
             && nameNode is not null
             && !string.IsNullOrWhiteSpace(ConfigJson.ReadScalarText(nameNode, $"{sectionName}.{nameKey}")))
         {
             throw new ConfigMigrationRefusedException(
-                $"{sectionName} sets both {K.DefaultChannelId} and {nameKey}. Version 1 ignores the name. Version 2 has no "
-                + $"{K.DefaultChannelId}, so the name would admit one more channel. Remove {sectionName}.{nameKey}, then upgrade again.");
+                $"{sectionName}.{nameKey} is set. The runtime resolves the name through the Slack API, so the file does "
+                + $"not hold the channel ID that it admits. Put the channel ID in {sectionName}.{K.AllowedChannelIds}, "
+                + $"remove {sectionName}.{nameKey}, then upgrade again.");
         }
     }
 
@@ -304,6 +315,5 @@ public sealed class RemoteChatChannelShapeStep : IConfigMigrationStep
         IReadOnlyList<string> AllowedChannelIds,
         string? DefaultChannelId,
         IReadOnlyDictionary<string, string> Audiences,
-        IReadOnlyDictionary<string, bool> MentionRequired,
-        int AllowedUserCount);
+        IReadOnlyDictionary<string, bool> MentionRequired);
 }

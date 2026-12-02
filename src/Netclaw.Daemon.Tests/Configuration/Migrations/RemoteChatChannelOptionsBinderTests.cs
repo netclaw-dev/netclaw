@@ -25,7 +25,6 @@ public sealed class RemoteChatChannelOptionsBinderTests
           "Slack": {
             "Enabled": true,
             "DefaultChannelId": "C9",
-            "DefaultChannelName": "general",
             "AllowedChannelIds": ["C1", "C2"],
             "AllowDirectMessages": true,
             "AllowedUserIds": ["U1"],
@@ -39,7 +38,6 @@ public sealed class RemoteChatChannelOptionsBinderTests
         {
           "Slack": {
             "Enabled": true,
-            "DefaultChannelName": "general",
             "AllowDirectMessages": true,
             "AllowedUserIds": ["U1"],
             "Channels": {
@@ -64,7 +62,6 @@ public sealed class RemoteChatChannelOptionsBinderTests
         var plain = configuration.GetSection("Slack").Get<SlackChannelOptions>()!;
 
         Assert.Equal(plain.DefaultChannelId, bound.DefaultChannelId);
-        Assert.Equal(plain.DefaultChannelName, bound.DefaultChannelName);
         Assert.Equal(plain.AllowedChannelIds, bound.AllowedChannelIds);
         Assert.Equal(plain.AllowedUserIds, bound.AllowedUserIds);
         Assert.Equal(plain.ChannelAudiences.OrderBy(kv => kv.Key, StringComparer.Ordinal), bound.ChannelAudiences.OrderBy(kv => kv.Key, StringComparer.Ordinal));
@@ -92,7 +89,6 @@ public sealed class RemoteChatChannelOptionsBinderTests
         Assert.True(v2.MentionRequiredInThreadFor("C2"));
         Assert.False(v2.MentionRequiredInThreadFor("C1"));
         Assert.Equal(v1.AllowedUserIds, v2.AllowedUserIds);
-        Assert.Equal(v1.DefaultChannelName, v2.DefaultChannelName);
         Assert.Equal(v1.AllowDirectMessages, v2.AllowDirectMessages);
 
         // A conversation override never admits the conversation as a channel.
@@ -179,6 +175,11 @@ public sealed class RemoteChatChannelOptionsBinderTests
     [InlineData("\"Channels\": { \"C1\": { \"Audience\": \"team\" } }, \"DirectMessages\": { \"Conversations\": { \"c1\": { \"Audience\": \"team\" } } }", "more than once")]
     [InlineData("\"Channels\": { \"C1\": { \"Audience\": \"team\" } }, \"DirectMessages\": { \"Conversations\": { \"C1\": { \"Audience\": \"personal\" } } }", "more than once")]
     [InlineData("\"Channels\": { \"DM\": { \"Audience\": \"team\" } }", "reserved for the direct-message audience")]
+    [InlineData("\"Channels\": { \"C1\": { \"Audience\": \"Team\" } }", "(lower case)")]
+    [InlineData("\"Channels\": { \"C1\": { \"Audience\": \"team\", \"MentionRequiredInThred\": true } }", "MentionRequiredInThred' is not known")]
+    [InlineData("\"DirectMessages\": { \"Conversations\": { \"D1\": { \"Audience\": \"team\", \"Mention\": true } } }", "Mention' is not known")]
+    [InlineData("\"DirectMessages\": { \"Audiences\": \"team\" }", "Audiences' is not known")]
+    [InlineData("\"DefaultChannelName\": \"general\", \"Channels\": { \"C1\": { \"Audience\": \"team\" } }", "cannot set DefaultChannelName")]
     public void Invalid_version_2_section_fails(string body, string messageFragment)
     {
         var configuration = Json($$"""{ "Slack": { "Enabled": true, {{body}} } }""");
@@ -187,6 +188,27 @@ public sealed class RemoteChatChannelOptionsBinderTests
             () => RemoteChatChannelOptionsBinder.Bind<SlackChannelOptions>(configuration.GetSection("Slack")));
 
         Assert.Contains(messageFragment, ex.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// <c>doctor --fix</c> can write <c>"AllowedChannelIds": []</c>, and a
+    /// JSON <c>null</c> is common. A version 1 key without a value is not a
+    /// mixed shape.
+    /// </summary>
+    [Theory]
+    [InlineData("\"AllowedChannelIds\": []")]
+    [InlineData("\"DefaultChannelId\": null")]
+    [InlineData("\"DefaultChannelId\": \"\"")]
+    [InlineData("\"ChannelAudiences\": {}, \"MentionRequiredInThreadByChannel\": {}")]
+    public void Empty_version_1_keys_next_to_version_2_keys_bind_as_version_2(string emptyKeys)
+    {
+        var configuration = Json($$"""{ "Slack": { "Enabled": true, {{emptyKeys}}, "Channels": { "C1": { "Audience": "personal" } } } }""");
+
+        var options = RemoteChatChannelOptionsBinder.Bind<SlackChannelOptions>(configuration.GetSection("Slack"));
+
+        Assert.Equal(["C1"], options.AllowedChannelIds);
+        Assert.Equal("personal", options.ChannelAudiences["C1"]);
+        Assert.True(string.IsNullOrEmpty(options.DefaultChannelId));
     }
 
     [Fact]

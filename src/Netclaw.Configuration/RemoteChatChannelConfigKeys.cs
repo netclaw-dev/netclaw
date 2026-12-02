@@ -19,6 +19,7 @@ public static class RemoteChatChannelConfigKeys
     public const string MentionRequiredInThreadByChannel = "MentionRequiredInThreadByChannel";
     public const string DefaultChannelId = "DefaultChannelId";
     public const string AllowedUserIds = "AllowedUserIds";
+    public const string DefaultChannelName = "DefaultChannelName";
 
     public const string Channels = "Channels";
     public const string DirectMessages = "DirectMessages";
