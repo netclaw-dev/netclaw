@@ -11,6 +11,12 @@ internal static class ConfigCommand
 {
     internal const string MissingConfigMessage = "No configuration found. Run `netclaw init` first.";
 
+    // The subcommands that ask the daemon for the source report. ConfigSourceCommand runs them.
+    // The names are here because this file owns the netclaw config subcommand names, and
+    // CliCommandReferenceTests reads them from this file.
+    internal const string ShowSubcommand = "show";
+    internal const string GetSubcommand = "get";
+
     /// <summary>
     /// Runs <c>netclaw config</c> with arguments. Returns false when the caller must open the
     /// dashboard: no argument was given and the install has a config. Any argument is a help
