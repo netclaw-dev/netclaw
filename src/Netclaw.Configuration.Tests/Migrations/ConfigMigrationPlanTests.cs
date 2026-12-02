@@ -34,10 +34,11 @@ public sealed class ConfigMigrationPlanTests
         { "refuse-invalid-audience.json", "remote-chat-channels", "'everyone'" },
         { "refuse-config-version-3.json", ConfigShapeVersion.Key, "highest known version is 2" },
         { "refuse-config-version-not-integer.json", ConfigShapeVersion.Key, "must be an integer" },
-        { "refuse-default-only-with-allowed-users.json", "remote-chat-channels", "Add \"C9\": \"team\" or \"public\"" },
+        { "refuse-default-only-without-audience.json", "remote-chat-channels", "Add 'C9' to Slack.AllowedChannelIds, or add \"C9\": \"team\" or \"public\"" },
         { "refuse-mention-true-outside-allowlist.json", "remote-chat-channels", "'mm-dm' is not an admitted channel" },
         { "refuse-mixed-shapes.json", "remote-chat-channels", "mixes version 1 keys (AllowedChannelIds) with version 2 keys (Channels)" },
-        { "refuse-slack-default-id-and-name.json", "remote-chat-channels", "Remove Slack.DefaultChannelName" },
+        { "refuse-slack-default-id-and-name.json", "remote-chat-channels", "remove Slack.DefaultChannelName" },
+        { "refuse-slack-default-channel-name.json", "remote-chat-channels", "Put the channel ID in Slack.AllowedChannelIds" },
     };
 
     [Theory]
@@ -172,7 +173,6 @@ public sealed class ConfigMigrationPlanTests
         var trueResult = ConfigMigrationPlan.Default.Migrate(LoadFixture("v1-all-platforms.json"));
 
         Assert.False(falseResult.Migrated!["Slack"]!["SocketMode"]!.GetValue<bool>());
-        Assert.Equal("ops", falseResult.Migrated!["Slack"]!["DefaultChannelName"]!.GetValue<string>());
         Assert.False(trueResult.Migrated!["Slack"]!.AsObject().ContainsKey("SocketMode"));
     }
 
@@ -184,8 +184,14 @@ public sealed class ConfigMigrationPlanTests
         Assert.True(result.Succeeded, result.Refusal?.ToString());
         var slack = result.Migrated!["Slack"]!.AsObject();
         Assert.Equal("keep me", slack["LegacyNote"]!.GetValue<string>());
-        Assert.Equal("general", slack["DefaultChannelName"]!.GetValue<string>());
         Assert.True(JsonNode.DeepEquals(JsonNode.Parse("{\"Nested\":[1,2]}"), slack["FutureSetting"]));
+
+        // Empty version 1 keys next to version 2 keys are not a mixed shape.
+        // They hold no value, so the step removes them.
+        var discord = result.Migrated!["Discord"]!.AsObject();
+        Assert.False(discord.ContainsKey("AllowedChannelIds"));
+        Assert.False(discord.ContainsKey("DefaultChannelId"));
+        Assert.Equal("team", discord["Channels"]!["5"]!["Audience"]!.GetValue<string>());
 
         var mattermost = result.Migrated!["Mattermost"]!.AsObject();
         Assert.False(mattermost.ContainsKey("allowedChannelIds"));

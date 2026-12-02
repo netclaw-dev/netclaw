@@ -61,11 +61,13 @@ public sealed class RemoteChatChannelConfigurationException(string message) : In
 /// <para>
 /// Schematic flow:
 /// <code>
+/// // present(key) = the key has a non-empty value or a child
 /// v1 = present(AllowedChannelIds, ChannelAudiences, MentionRequiredInThreadByChannel, DefaultChannelId)
 /// v2 = present(Channels, DirectMessages)
 /// if v1 and v2: throw                      // no silent precedence
 /// if not v2:    return section.Get&lt;T&gt;()    // version 1: unchanged behavior
-/// validate audiences, IDs, case variants   // throw on error
+/// if DefaultChannelName: throw              // only Channels admits in version 2
+/// validate audiences (lower case), IDs, entry keys, case variants   // throw on error
 /// keys = section keys
 ///      + AllowedChannelIds[i]               = each Channels key
 ///      + ChannelAudiences[id]               = each Channels / Conversations audience
@@ -82,8 +84,8 @@ public static class RemoteChatChannelOptionsBinder
     {
         ArgumentNullException.ThrowIfNull(section);
 
-        var v1Keys = K.Version1ChannelKeys.Where(key => section.GetSection(key).Exists()).ToArray();
-        var v2Keys = K.Version2ChannelKeys.Where(key => section.GetSection(key).Exists()).ToArray();
+        var v1Keys = K.Version1ChannelKeys.Where(key => HasValue(section.GetSection(key))).ToArray();
+        var v2Keys = K.Version2ChannelKeys.Where(key => HasValue(section.GetSection(key))).ToArray();
         if (v1Keys.Length > 0 && v2Keys.Length > 0)
         {
             throw new RemoteChatChannelConfigurationException(
@@ -98,19 +100,41 @@ public static class RemoteChatChannelOptionsBinder
         return BindVersion2<TOptions>(section);
     }
 
+    /// <summary>
+    /// A key counts as present only when it holds a value: a non-empty scalar or
+    /// at least one child. The JSON provider stores <c>[]</c>, <c>{}</c>, and
+    /// <c>""</c> as an empty string, and <c>null</c> as no value. None of them
+    /// changes a runtime decision, so none of them selects a shape.
+    /// </summary>
+    public static bool HasValue(IConfigurationSection section)
+        => !string.IsNullOrEmpty(section.Value) || section.GetChildren().Any();
+
     private static TOptions BindVersion2<TOptions>(IConfigurationSection section)
         where TOptions : class, IRemoteChatChannelOptions, new()
     {
         var path = section.Path;
+
+        // SlackChannel resolves DefaultChannelName through the Slack API and
+        // admits the channel it finds. In version 2 only Channels admits a
+        // channel, so the name is not allowed.
+        if (HasValue(section.GetSection(K.DefaultChannelName)))
+        {
+            throw new RemoteChatChannelConfigurationException(
+                $"Configuration section '{path}' uses the version 2 channel shape, so it cannot set {K.DefaultChannelName}. "
+                + $"Put the channel ID in {K.Channels} and remove {K.DefaultChannelName}.");
+        }
+
         var channels = new List<(string Id, string Audience, bool? MentionRequired)>();
         foreach (var child in section.GetSection(K.Channels).GetChildren())
         {
             var entryPath = $"{path}:{K.Channels}:{child.Key}";
             RejectBlankId(child.Key, entryPath);
+            RejectUnknownKeys(child, entryPath, K.Audience, K.MentionRequiredInThread);
             channels.Add((child.Key, RequireAudience(child, entryPath), ReadOptionalBool(child, K.MentionRequiredInThread, entryPath)));
         }
 
         var directMessages = section.GetSection(K.DirectMessages);
+        RejectUnknownKeys(directMessages, $"{path}:{K.DirectMessages}", K.Audience, K.Conversations);
         string? dmAudience = null;
         if (directMessages[K.Audience] is { } dmAudienceText)
             dmAudience = ValidateAudience(dmAudienceText, $"{path}:{K.DirectMessages}:{K.Audience}");
@@ -120,6 +144,7 @@ public static class RemoteChatChannelOptionsBinder
         {
             var entryPath = $"{path}:{K.DirectMessages}:{K.Conversations}:{child.Key}";
             RejectBlankId(child.Key, entryPath);
+            RejectUnknownKeys(child, entryPath, K.Audience);
             conversations.Add((child.Key, RequireAudience(child, entryPath)));
         }
 
@@ -131,7 +156,10 @@ public static class RemoteChatChannelOptionsBinder
         var data = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
         foreach (var (key, value) in section.AsEnumerable(makePathsRelative: true))
         {
-            if (value is not null)
+            // An empty version 1 key (for example "AllowedChannelIds": [])
+            // holds no value, so the shape check let it pass. Drop it, so
+            // that only the generated keys bind the version 1 properties.
+            if (value is not null && !IsVersion1Key(key))
                 data[key] = value;
         }
 
@@ -156,6 +184,11 @@ public static class RemoteChatChannelOptionsBinder
             .Get<TOptions>() ?? new TOptions();
     }
 
+    private static bool IsVersion1Key(string relativeKey)
+        => K.Version1ChannelKeys.Any(v1Key =>
+            string.Equals(relativeKey, v1Key, StringComparison.OrdinalIgnoreCase)
+            || relativeKey.StartsWith(v1Key + ConfigurationPath.KeyDelimiter, StringComparison.OrdinalIgnoreCase));
+
     private static string RequireAudience(IConfigurationSection entry, string entryPath)
     {
         var text = entry[K.Audience];
@@ -168,15 +201,36 @@ public static class RemoteChatChannelOptionsBinder
         return ValidateAudience(text, $"{entryPath}:{K.Audience}");
     }
 
+    /// <summary>
+    /// Version 2 accepts only the lower-case wire values, as its schema does.
+    /// Version 1 keeps the case-insensitive parse of the runtime.
+    /// </summary>
     private static string ValidateAudience(string text, string keyPath)
     {
-        if (!SecurityPolicyDefaults.TryParseAudience(text, out var audience))
+        if (!SecurityPolicyDefaults.TryParseAudience(text, out var audience)
+            || !string.Equals(text, audience.ToWireValue(), StringComparison.Ordinal))
         {
             throw new RemoteChatChannelConfigurationException(
-                $"Configuration key '{keyPath}' is '{text}'. Set it to personal, team, or public.");
+                $"Configuration key '{keyPath}' is '{text}'. Set it to personal, team, or public (lower case).");
         }
 
-        return audience.ToWireValue();
+        return text;
+    }
+
+    /// <summary>
+    /// A typo in an entry key (for example <c>MentionRequiredInThred</c>) would
+    /// silently turn off a rule, so an unknown key is an error.
+    /// </summary>
+    private static void RejectUnknownKeys(IConfigurationSection entry, string entryPath, params string[] allowed)
+    {
+        foreach (var child in entry.GetChildren())
+        {
+            if (!allowed.Contains(child.Key, StringComparer.OrdinalIgnoreCase))
+            {
+                throw new RemoteChatChannelConfigurationException(
+                    $"Configuration key '{entryPath}:{child.Key}' is not known. Allowed keys: {string.Join(", ", allowed)}.");
+            }
+        }
     }
 
     private static bool? ReadOptionalBool(IConfigurationSection entry, string key, string entryPath)

@@ -3,7 +3,6 @@
   "Slack": {
     "Enabled": true,
     "DefaultChannelId": "C9",
-    "AllowedChannelIds": ["C1"],
-    "AllowedUserIds": ["U1"]
+    "AllowedChannelIds": ["C1"]
   }
 }

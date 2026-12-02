@@ -211,6 +211,19 @@ internal static class ConfigJson
         return found;
     }
 
+    /// <summary>
+    /// True when a node holds a value that the configuration binder would see:
+    /// a non-empty array or object, a non-empty string, a number, or a boolean.
+    /// </summary>
+    public static bool HasValue(JsonNode? node) => node switch
+    {
+        null => false,
+        JsonArray array => array.Count > 0,
+        JsonObject obj => obj.Count > 0,
+        JsonValue value when value.GetValueKind() == JsonValueKind.String => value.GetValue<string>().Length > 0,
+        _ => true,
+    };
+
     public static JsonObject? GetObject(JsonObject parent, string name, string path)
     {
         if (!TryGet(parent, name, out _, out var node) || node is null)

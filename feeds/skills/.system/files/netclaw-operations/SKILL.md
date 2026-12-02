@@ -1075,6 +1075,33 @@ add to it. This applies to `AllowedTools`, `ReadFiles`/`WriteFiles`/`AttachFiles
 - Do not write a default list into `netclaw.json` to "make it visible". Write only the key
   that you change.
 
+## Chat Channel Config Shape
+
+The `Slack`, `Discord`, and `Mattermost` sections accept two channel shapes.
+
+- Version 1: `AllowedChannelIds`, `ChannelAudiences` (a channel ID or `dm` key),
+  `MentionRequiredInThreadByChannel`, and `DefaultChannelId`. `DefaultChannelId`
+  admits one more channel.
+- Version 2: one `Channels` dictionary keyed by channel ID, and one `DirectMessages`
+  object:
+
+  ```json
+  "Channels": { "C1": { "Audience": "team", "MentionRequiredInThread": true } },
+  "DirectMessages": { "Audience": "personal", "Conversations": { "D7": { "Audience": "team" } } }
+  ```
+
+  Each `Channels` entry admits the channel and needs an `Audience`: `personal`, `team`,
+  or `public`, in lower case. A `Conversations` entry only sets the audience of one
+  direct-message conversation. It does not admit a channel.
+- A section cannot mix the two shapes, in one file or across `netclaw.json`,
+  `secrets.json`, and `NETCLAW_*` variables. The daemon stops at startup and names the
+  keys. An empty key (`[]`, `{}`, `""`, `null`) does not count.
+- A version 2 section cannot set `DefaultChannelId` or `DefaultChannelName`. Put the
+  channel ID in `Channels`.
+- A version 2 entry with an unknown key, a missing `Audience`, or a channel ID that
+  differs from another only in letter case stops the daemon.
+- When you edit a section, keep the shape that it already uses.
+
 ## Diagnostics, Kill Switches & Self-Maintenance
 
 A `netclaw chat -p` run waits for open child runs. It ends on the first completed turn that reports none.
