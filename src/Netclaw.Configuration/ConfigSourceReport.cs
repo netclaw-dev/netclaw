@@ -40,7 +40,7 @@ public static class ConfigSourceReport
         public required List<ConfigValueSource> ShadowedSources { get; init; }
     }
 
-    /// <summary>The body of a 404 from <c>GET /api/config/{key}</c>: no layer holds the key.</summary>
+    /// <summary>The body of a 404 from <c>GET /api/config/entry?key=</c>: no layer holds the key.</summary>
     public sealed class KeyNotFound : IWireType
     {
         public required string Key { get; init; }

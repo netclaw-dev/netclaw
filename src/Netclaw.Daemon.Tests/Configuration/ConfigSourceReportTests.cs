@@ -225,6 +225,14 @@ public sealed class ConfigSourceReportTests : IDisposable
     [InlineData("Custom:AccessTokens:0", "12345", true)]
     [InlineData("Models:Definitions:main:ThinkingBudgetTokens", "8000", false)]
     [InlineData("Models:Definitions:main:MaxOutputTokens", "not-a-count", true)]
+    [InlineData("MODELS:DEFINITIONS:MAIN:MAXOUTPUTTOKENS", "8000", false)]
+    [InlineData("Custom:ApiTokens", "123456", true)]
+    [InlineData("Custom:RefreshTokens", "12345", true)]
+    [InlineData("Custom:AuthTokens", "4821", true)]
+    [InlineData("Providers:azure:VendorOptions:SubscriptionKey", "0123456789abcdef0123456789abcdef", true)]
+    [InlineData("Providers:local:VendorOptions:ThinkingDialect", "qwen", true)]
+    [InlineData("Custom:AccessKey", "0123456789abcdef", true)]
+    [InlineData("Custom:MasterKey", "0123456789abcdef", true)]
     public void Only_a_token_count_under_a_credential_word_is_shown(string key, string value, bool expected)
     {
         // "MaxOutputTokens" has the word "token" in it, but its value is a count. Only a token

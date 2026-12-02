@@ -52,6 +52,13 @@ internal static class ConfigSourceCommand
 
             if (subcommand == ConfigCommand.GetSubcommand && key is null && !arg.StartsWith('-'))
             {
+                if (string.IsNullOrWhiteSpace(arg))
+                {
+                    error.WriteLine("config get: the key must not be blank.");
+                    WriteUsage(error);
+                    return 1;
+                }
+
                 key = arg;
                 continue;
             }
@@ -185,16 +192,16 @@ internal static class ConfigSourceCommand
         {
             HttpRequestException { StatusCode: HttpStatusCode.Unauthorized } =>
                 ($"the daemon at {endpoint} refused the credentials of this CLI (HTTP 401)",
-                    "Pair this CLI again with `netclaw pair`, or run the command on the daemon host."),
+                    "Pair this CLI again with `netclaw pair`. In a remote exposure mode, a command on the daemon host also needs a paired device."),
             HttpRequestException { StatusCode: HttpStatusCode.Forbidden } =>
                 ($"the daemon at {endpoint} refused the request: the source report requires Operator authority (HTTP 403)",
-                    "Pair again with a device that has Operator authority, or run the command on the daemon host."),
+                    "The daemon gave this caller no Operator authority. Check the exposure mode with `netclaw status`."),
             HttpRequestException { StatusCode: HttpStatusCode.NotFound } =>
                 ($"the daemon at {endpoint} does not serve /api/config yet",
                     "Restart the daemon so it matches this CLI version."),
             HttpRequestException { StatusCode: { } status } when (int)status >= 500 =>
                 ($"the daemon at {endpoint} reported an error (HTTP {(int)status})",
-                    "Read the daemon log with `netclaw doctor`, or look in <NETCLAW_HOME>/logs."),
+                    "Read the daemon log in <NETCLAW_HOME>/logs on the daemon host."),
             HttpRequestException { StatusCode: { } status } =>
                 ($"the daemon at {endpoint} answered HTTP {(int)status}", UnavailableHint),
             HttpRequestException => ($"could not reach the daemon at {endpoint} ({ex.Message})", UnavailableHint),

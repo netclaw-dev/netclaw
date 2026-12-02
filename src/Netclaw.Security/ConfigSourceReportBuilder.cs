@@ -135,7 +135,7 @@ public static class ConfigSourceReportBuilder
     internal static bool IsSecret(string key, string? value)
     {
         var segments = key.Split(':');
-        if (IsMcpCommandLine(segments))
+        if (IsMcpCommandLine(segments) || IsProviderVendorOption(segments))
             return true;
 
         var lastNamed = -1;
@@ -165,6 +165,11 @@ public static class ConfigSourceReportBuilder
             lastName = segment;
         }
 
+        // A name such as "SubscriptionKey" or "AccessKey" holds a key. The credential name rules
+        // do not match it, and a hex key does not look like a secret to the value scan.
+        if (lastName.EndsWith("Key", StringComparison.OrdinalIgnoreCase))
+            return true;
+
         return ConfigCredentialRules.IsCredentialUrl(lastName, value)
                || (!string.IsNullOrEmpty(value) && SecretOutputRedactor.ContainsSecretLikeContent(value));
     }
@@ -183,24 +188,35 @@ public static class ConfigSourceReportBuilder
         return scan.Names.Contains(name);
     }
 
+    // Providers:<name>:VendorOptions accepts any property, so a vendor credential can have any
+    // name. Each value below it is secret.
+    private static bool IsProviderVendorOption(string[] segments)
+        => segments.Length >= 4
+           && string.Equals(segments[0], "Providers", StringComparison.OrdinalIgnoreCase)
+           && string.Equals(segments[2], "VendorOptions", StringComparison.OrdinalIgnoreCase);
+
     // McpServers:<name>:Command and McpServers:<name>:Arguments:<i>.
     private static bool IsMcpCommandLine(string[] segments)
         => segments.Length >= 3
            && string.Equals(segments[0], "McpServers", StringComparison.OrdinalIgnoreCase)
            && McpCommandLineNames.Contains(segments[2]);
 
-    // A count of model tokens: the name ends in the plural word "Tokens", and the rest of the
-    // name has no credential word. "MaxOutputTokens" and "ThinkingBudgetTokens" match.
-    // "BotToken", "Password", and "Tokens" alone do not.
+    // A count of model tokens: the name ends in the plural word "Tokens" after a counter word,
+    // and the rest of the name has no credential word. "MaxOutputTokens" and
+    // "ThinkingBudgetTokens" match, also in capitals from an environment variable. "ApiTokens",
+    // "RefreshTokens", "BotToken", and "Tokens" alone do not.
     private static bool IsTokenCountName(string name)
     {
-        if (name.Length <= TokenCountWord.Length || !name.EndsWith(TokenCountWord, StringComparison.Ordinal))
+        if (name.Length <= TokenCountWord.Length || !name.EndsWith(TokenCountWord, StringComparison.OrdinalIgnoreCase))
             return false;
 
         var stem = name[..^TokenCountWord.Length];
-        return (char.IsAsciiLetterLower(stem[^1]) || char.IsAsciiDigit(stem[^1]))
+        return TokenCountWords.Any(word => stem.EndsWith(word, StringComparison.OrdinalIgnoreCase))
                && !ConfigCredentialRules.IsCredentialName(stem);
     }
+
+    // The counter words of the output redactor, and "budget" for a thinking budget.
+    private static readonly string[] TokenCountWords = [.. SecretOutputRedactor.CounterWords, "budget"];
 
     // At most nine digits: a longer run of digits can be an account id or a numeric key.
     private static bool IsShortCount(string? value)

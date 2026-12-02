@@ -187,7 +187,7 @@ public sealed class ConfigSourceCommandTests : IDisposable
 
     [Theory]
     [InlineData(HttpStatusCode.Unauthorized, "refused the credentials of this CLI (HTTP 401)", "netclaw pair")]
-    [InlineData(HttpStatusCode.Forbidden, "requires Operator authority (HTTP 403)", "Pair again")]
+    [InlineData(HttpStatusCode.Forbidden, "requires Operator authority (HTTP 403)", "no Operator authority")]
     [InlineData(HttpStatusCode.InternalServerError, "reported an error (HTTP 500)", "daemon log")]
     [InlineData(HttpStatusCode.ServiceUnavailable, "reported an error (HTTP 503)", "daemon log")]
     public async Task Daemon_refusal_or_error_is_not_reported_as_unreachable(HttpStatusCode status, string reason, string hint)
@@ -221,7 +221,9 @@ public sealed class ConfigSourceCommandTests : IDisposable
         Assert.Equal(0, await ConfigSourceCommand.RunAsync(["config", "show", "--help"], Factory, _output, _error));
         Assert.Equal(1, await ConfigSourceCommand.RunAsync(["config", "get"], Factory, _output, _error));
         Assert.Equal(1, await ConfigSourceCommand.RunAsync(["config", "show", "--bogus"], Factory, _output, _error));
+        Assert.Equal(1, await ConfigSourceCommand.RunAsync(["config", "get", " "], Factory, _output, _error));
         Assert.Equal(0, calls);
+        Assert.Contains("must not be blank", _error.ToString(), StringComparison.Ordinal);
     }
 
     private Task<int> RunAsync(DaemonApi api, params string[] args)
