@@ -50,7 +50,7 @@ internal static class ConfigSourceCommand
                 continue;
             }
 
-            if (subcommand == ConfigCommand.GetSubcommand && key is null && !arg.StartsWith('-'))
+            if (subcommand == ConfigCommand.GetSubcommand && key is null && !arg.StartsWith('-', StringComparison.Ordinal))
             {
                 if (string.IsNullOrWhiteSpace(arg))
                 {
