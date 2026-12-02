@@ -103,6 +103,10 @@ public sealed class ConfigSchemaDoctorCheckTests : IDisposable
     [InlineData("""{ "configVersion": 2, "Discord": { "Channels": { "1": { "MentionRequiredInThread": true } } } }""")]
     [InlineData("""{ "configVersion": 2, "Mattermost": { "DirectMessages": { "Audience": "everyone" } } }""")]
     [InlineData("""{ "configVersion": 2, "Session": { "CompactionThreshold": 0.5 } }""")]
+    [InlineData("""{ "configVersion": 2, "Slack": { "Channels": { "C1": { "Audience": "Team" } } } }""")]
+    [InlineData("""{ "configVersion": 2, "Slack": { "Channels": { "dm": { "Audience": "team" } } } }""")]
+    [InlineData("""{ "configVersion": 2, "Slack": { "Channels": { " ": { "Audience": "team" } } } }""")]
+    [InlineData("""{ "configVersion": 2, "Slack": { "DefaultChannelName": "general" } }""")]
     public async Task ReturnsError_WhenSchemaV2ConfigUsesVersion1OrInvalidChannelKeys(string json)
     {
         var paths = new NetclawPaths(CreateTempBasePath());
@@ -112,6 +116,20 @@ public sealed class ConfigSchemaDoctorCheckTests : IDisposable
         var result = await new ConfigSchemaDoctorCheck(paths).RunAsync(TestContext.Current.CancellationToken);
 
         Assert.Equal(DoctorSeverity.Error, result.Severity);
+    }
+
+    [Fact]
+    public async Task ReturnsPass_WhenVersion1FileUsesVersion2ChannelKeys()
+    {
+        var paths = new NetclawPaths(CreateTempBasePath());
+        paths.EnsureDirectoriesExist();
+        await File.WriteAllTextAsync(paths.NetclawConfigPath, """
+            {"configVersion":1,"Slack":{"Enabled":true,"AllowDirectMessages":true,"AllowedUserIds":["U1"],"DirectMessages":{"Audience":"public"}}}
+            """, TestContext.Current.CancellationToken);
+
+        var result = await new ConfigSchemaDoctorCheck(paths).RunAsync(TestContext.Current.CancellationToken);
+
+        Assert.True(result.Severity == DoctorSeverity.Pass, result.Message);
     }
 
     private static string MigrationFixture(string name)

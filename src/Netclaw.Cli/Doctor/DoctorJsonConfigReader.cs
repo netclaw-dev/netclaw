@@ -34,6 +34,13 @@ internal static class DoctorJsonConfigReader
     }
 
     /// <summary>
+    /// True when a chat channel section uses the version 2 channel shape: it has
+    /// a non-empty <c>Channels</c> or <c>DirectMessages</c> object.
+    /// </summary>
+    public static bool HasVersion2ChannelShape(JsonObject section)
+        => RemoteChatChannelConfigKeys.Version2ChannelKeys.Any(key => section[key] is JsonObject { Count: > 0 });
+
+    /// <summary>
     /// True when NETCLAW_-prefixed configuration-binding environment variables
     /// are present (double-underscore section keys, e.g.
     /// <c>NETCLAW_Models__Main__ModelId</c>). Plain control variables like

@@ -109,6 +109,33 @@ public sealed class SlackAclDoctorCheckTests : IDisposable
         Assert.Contains("AllowedUserIds", result.Remediation, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task ReturnsPass_WhenVersion2ChannelsAdmitAChannel()
+    {
+        File.WriteAllText(_paths.NetclawConfigPath, """
+            { "configVersion": 1, "Slack": { "Enabled": true, "AllowDirectMessages": false,
+              "Channels": { "C001": { "Audience": "team" } } } }
+            """);
+
+        var result = await new SlackAclDoctorCheck(_paths).RunAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal(DoctorSeverity.Pass, result.Severity);
+    }
+
+    [Fact]
+    public async Task ReturnsWarning_WhenVersion2SectionAdmitsNoChannel()
+    {
+        File.WriteAllText(_paths.NetclawConfigPath, """
+            { "configVersion": 1, "Slack": { "Enabled": true, "AllowDirectMessages": true, "AllowedUserIds": ["U1"],
+              "DirectMessages": { "Audience": "public" } } }
+            """);
+
+        var result = await new SlackAclDoctorCheck(_paths).RunAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal(DoctorSeverity.Warning, result.Severity);
+        Assert.Contains("no channel", result.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
     private void WriteConfig(object config)
     {
         File.WriteAllText(_paths.NetclawConfigPath,
