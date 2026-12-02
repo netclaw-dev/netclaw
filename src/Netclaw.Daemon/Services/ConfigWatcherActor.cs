@@ -11,6 +11,7 @@ using Akka.Hosting;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Netclaw.Channels;
 using Netclaw.Configuration;
 using Netclaw.Daemon.Configuration;
 using Netclaw.Providers;
@@ -198,6 +199,10 @@ internal sealed class ConfigWatcherActor : ReceiveActor, IWithTimers
                     .Validate(valid.Models);
             // A webhook with no Url stops the reload, as an invalid model does.
             reason ??= NotificationsConfigValidator.Check(candidate);
+            // A chat channel section that daemon startup would refuse (mixed
+            // shapes, a missing audience, an unknown entry key, a wrong value
+            // type) stops the reload, so the next host generation can start.
+            reason ??= RemoteChatChannelOptionsBinder.CheckShape(candidate);
         }
         catch (InvalidDataException ex)
         {

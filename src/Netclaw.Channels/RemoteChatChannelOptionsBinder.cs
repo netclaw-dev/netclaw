@@ -101,6 +101,46 @@ public static class RemoteChatChannelOptionsBinder
     }
 
     /// <summary>
+    /// Runs the channel shape rules of <see cref="Bind{TOptions}"/> on each chat
+    /// channel section that exists in <paramref name="configuration"/>. Returns
+    /// null when every section binds, else one line with every binder message.
+    /// The config watcher and <c>netclaw doctor</c> call it, so a hand edit that
+    /// daemon startup would refuse is refused before a restart.
+    /// </summary>
+    public static string? CheckShape(IConfiguration configuration)
+    {
+        ArgumentNullException.ThrowIfNull(configuration);
+
+        var errors = new List<string>();
+        foreach (var sectionName in K.SectionNames)
+        {
+            var section = configuration.GetSection(sectionName);
+            if (!section.Exists())
+                continue;
+
+            try
+            {
+                // The shape rules run before the options type binds, so a
+                // small options type is enough here.
+                Bind<ShapeOnlyOptions>(section);
+            }
+            catch (RemoteChatChannelConfigurationException ex)
+            {
+                errors.Add(ex.Message);
+            }
+        }
+
+        return errors.Count == 0 ? null : string.Join(" ", errors);
+    }
+
+    private sealed class ShapeOnlyOptions : IRemoteChatChannelOptions
+    {
+        public bool Enabled { get; init; }
+
+        public bool AllowDirectMessages { get; init; }
+    }
+
+    /// <summary>
     /// A key counts as present only when it holds a value: a non-empty scalar or
     /// at least one child. The JSON provider stores <c>[]</c>, <c>{}</c>, and
     /// <c>""</c> as an empty string, and <c>null</c> as no value. None of them

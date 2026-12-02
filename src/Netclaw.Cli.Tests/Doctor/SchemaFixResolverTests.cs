@@ -375,6 +375,38 @@ public sealed class SchemaFixResolverTests
         Assert.NotNull(config["Models"]!["Roles"]);
     }
 
+    /// <summary>
+    /// A typo key inside a version 2 channel entry stops the daemon at startup.
+    /// The fix must keep it, so the error stays loud; a removal would silently
+    /// turn the mention rule off. Other stale keys still go.
+    /// </summary>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public void KeepsUnknownKeysUnderVersion2ChannelShape(int version)
+    {
+        var (schema, schemaJson) = ParseSchema(Netclaw.Configuration.EmbeddedSchemaLoader.LoadConfigSchema(version)!);
+        var config = JsonNode.Parse($$"""
+            {
+              "configVersion": {{version}},
+              "Slack": {
+                "Enabled": true,
+                "Channels": { "C1": { "Audience": "team", "MentionRequiredInThred": true } },
+                "DirectMessages": { "Audience": "public", "Conversation": { "D1": { "Audience": "team" } } }
+              },
+              "McpServers": {
+                "memorizer": { "Transport": "stdio", "Command": "uvx", "Enabled": true, "CapabilityClass": "MemorySafe" }
+              }
+            }
+            """)!.AsObject();
+
+        SchemaFixResolver.TryApplySchemaFixes(schema, schemaJson, config, out _);
+
+        Assert.True(config["Slack"]!["Channels"]!["C1"]!.AsObject().ContainsKey("MentionRequiredInThred"));
+        Assert.True(config["Slack"]!["DirectMessages"]!.AsObject().ContainsKey("Conversation"));
+        Assert.False(config["McpServers"]!["memorizer"]!.AsObject().ContainsKey("CapabilityClass"));
+    }
+
     private static (JsonSchema Schema, JsonObject Json) ParseSchema(string schemaText)
     {
         var schema = JsonSchema.FromText(schemaText);
