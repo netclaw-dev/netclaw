@@ -41,6 +41,8 @@ public sealed class ConfigMigrationPlanTests
         { "refuse-config-version-3.json", ConfigShapeVersion.Key, "highest known version is 2" },
         { "refuse-config-version-not-integer.json", ConfigShapeVersion.Key, "must be an integer" },
         { "refuse-default-only-without-audience.json", "remote-chat-channels", "Add 'C9' to Slack.AllowedChannelIds, or add \"C9\": \"team\" or \"public\"" },
+        // Without AllowedUserIds in the file: an upper layer can still supply them.
+        { "refuse-default-only-no-users-without-audience.json", "remote-chat-channels", "Add 'C9' to Slack.AllowedChannelIds, or add \"C9\": \"team\" or \"public\"" },
         { "refuse-default-only-with-allowed-users.json", "remote-chat-channels", "Add 'C9' to Slack.AllowedChannelIds" },
         { "refuse-mention-true-outside-allowlist.json", "remote-chat-channels", "'mm-dm' is not an admitted channel" },
         { "refuse-mixed-shapes.json", "remote-chat-channels", "mixes version 1 keys (AllowedChannelIds) with version 2 keys (Channels)" },

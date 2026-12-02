@@ -127,7 +127,7 @@ public sealed class ConfigDecisionEquivalenceTests
     [InlineData("team", "Slack.history[C9].user[netclaw-probe-unknown-user]")]
     public void Check_reports_the_change_that_the_default_only_refusal_prevents(string audience, string expectedFact)
     {
-        var v1 = LoadFixture("refuse-default-only-without-audience.json");
+        var v1 = LoadFixture("refuse-default-only-no-users-without-audience.json");
         var v2 = HandBuiltDefaultOnly(audience);
 
         var differences = ConfigDecisionEquivalence.Compare(v1, v2, [AllowedUsersOverlay("U1")]);
@@ -143,7 +143,7 @@ public sealed class ConfigDecisionEquivalenceTests
     [Fact]
     public void Check_reports_an_unsafe_pair_only_with_the_upper_layer_that_sets_allowed_users()
     {
-        var v1 = LoadFixture("refuse-default-only-without-audience.json");
+        var v1 = LoadFixture("refuse-default-only-no-users-without-audience.json");
         var v2 = HandBuiltDefaultOnly("public");
 
         Assert.Empty(ConfigDecisionEquivalence.Compare(v1, v2, []));
