@@ -81,6 +81,43 @@ public sealed class ConfigSchemaDoctorCheckTests : IDisposable
     }
 
     [Fact]
+    public async Task ReturnsPass_WhenMigratedConfigMatchesSchemaV2()
+    {
+        var paths = new NetclawPaths(CreateTempBasePath());
+        paths.EnsureDirectoriesExist();
+        // The fixture carries placeholder Tools and Models sections only to prove
+        // that the migration does not touch them. They are not valid config, so
+        // remove them before the schema check.
+        var config = JsonNode.Parse(await File.ReadAllTextAsync(MigrationFixture("v2-all-platforms.expected.json"), TestContext.Current.CancellationToken))!.AsObject();
+        config.Remove("Tools");
+        config.Remove("Models");
+        await File.WriteAllTextAsync(paths.NetclawConfigPath, config.ToJsonString(), TestContext.Current.CancellationToken);
+
+        var result = await new ConfigSchemaDoctorCheck(paths).RunAsync(TestContext.Current.CancellationToken);
+
+        Assert.True(result.Severity == DoctorSeverity.Pass, result.Message);
+    }
+
+    [Theory]
+    [InlineData("""{ "configVersion": 2, "Slack": { "AllowedChannelIds": ["C1"] } }""")]
+    [InlineData("""{ "configVersion": 2, "Discord": { "Channels": { "1": { "MentionRequiredInThread": true } } } }""")]
+    [InlineData("""{ "configVersion": 2, "Mattermost": { "DirectMessages": { "Audience": "everyone" } } }""")]
+    [InlineData("""{ "configVersion": 2, "Session": { "CompactionThreshold": 0.5 } }""")]
+    public async Task ReturnsError_WhenSchemaV2ConfigUsesVersion1OrInvalidChannelKeys(string json)
+    {
+        var paths = new NetclawPaths(CreateTempBasePath());
+        paths.EnsureDirectoriesExist();
+        await File.WriteAllTextAsync(paths.NetclawConfigPath, json, TestContext.Current.CancellationToken);
+
+        var result = await new ConfigSchemaDoctorCheck(paths).RunAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal(DoctorSeverity.Error, result.Severity);
+    }
+
+    private static string MigrationFixture(string name)
+        => Path.Combine(AppContext.BaseDirectory, "Migrations", "Fixtures", name);
+
+    [Fact]
     public async Task ReturnsPass_WhenConfigMatchesSchemaV1()
     {
         var basePath = CreateTempBasePath();
