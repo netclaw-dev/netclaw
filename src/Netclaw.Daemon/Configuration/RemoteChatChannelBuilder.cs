@@ -16,7 +16,8 @@ public static class RemoteChatChannelRegistrationExtensions
     /// <summary>
     /// Registers a remote chat channel (Slack/Discord/Mattermost shape):
     /// binds <typeparamref name="TOptions"/> from the configuration section
-    /// named after <paramref name="channelType"/>, registers the channel
+    /// named after <paramref name="channelType"/> through
+    /// <see cref="RemoteChatChannelOptionsBinder"/>, registers the channel
     /// descriptor (always — the registry lists disabled channels too), and,
     /// when enabled, registers <typeparamref name="TChannel"/> as the keyed
     /// <see cref="IChannel"/> plus its <see cref="IHostedService"/> forward.
@@ -39,7 +40,10 @@ public static class RemoteChatChannelRegistrationExtensions
         // "Discord", "Mattermost"); the keyed-service key is the descriptor
         // wire value ("slack", "discord", "mattermost").
         var displayName = channelType.ToString();
-        var options = configuration.GetSection(displayName).Get<TOptions>() ?? new TOptions();
+        // The one binding point for every remote chat options type. It accepts
+        // the configVersion 1 and 2 channel shapes and throws on a mixed or
+        // invalid section, so the daemon never starts with a guessed ACL.
+        var options = RemoteChatChannelOptionsBinder.Bind<TOptions>(configuration.GetSection(displayName));
         services.AddSingleton(options);
         services.AddChannelRegistry();
         services.AddChannelDescriptorWithRuntimeSnapshot(ChannelDescriptor.CreateRemoteChat(

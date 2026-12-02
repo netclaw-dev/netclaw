@@ -122,6 +122,19 @@ public sealed class ConfigWatcherActorTests(ITestOutputHelper output) : TestKit(
         // A keyed webhook with no Url from any source stops the reload, as an invalid model does.
         { "webhook_without_url", "{ \"Notifications\": { \"Webhooks\": { \"ops\": { \"Format\": \"Slack\" } } } }",
             null, WatcherChangeTypes.Changed, "netclaw.json", null, "Notifications:Webhooks:ops:Url" },
+        // A chat channel section that daemon startup would refuse stops the reload.
+        { "channel_mixed_shape", "{ \"Slack\": { \"AllowedChannelIds\": [\"C1\"], \"Channels\": { \"C2\": { \"Audience\": \"team\" } } } }",
+            null, WatcherChangeTypes.Changed, "netclaw.json", null, "mixes version 1 channel keys" },
+        { "channel_mixed_shape_across_layers", "{ \"Discord\": { \"Channels\": { \"1\": { \"Audience\": \"team\" } } } }",
+            "{ \"Discord\": { \"ChannelAudiences\": { \"dm\": \"team\" } } }", WatcherChangeTypes.Changed, "netclaw.json", null, "mixes version 1 channel keys" },
+        { "channel_missing_audience", "{ \"Mattermost\": { \"Channels\": { \"a\": { \"MentionRequiredInThread\": true } } } }",
+            null, WatcherChangeTypes.Changed, "netclaw.json", null, "has no Audience" },
+        { "channel_unknown_entry_key", "{ \"Slack\": { \"Channels\": { \"C1\": { \"Audience\": \"team\", \"MentionRequiredInThred\": true } } } }",
+            null, WatcherChangeTypes.Changed, "netclaw.json", null, "MentionRequiredInThred' is not known" },
+        { "channel_scalar_direct_messages", "{ \"Slack\": { \"DirectMessages\": \"public\" } }",
+            null, WatcherChangeTypes.Changed, "netclaw.json", null, "must be an object" },
+        { "channel_valid_version_2", "{ \"Slack\": { \"Channels\": { \"C1\": { \"Audience\": \"team\" } } } }",
+            null, WatcherChangeTypes.Changed, "netclaw.json", null, null },
         { "webhook_url_from_secrets", "{ \"Notifications\": { \"Webhooks\": { \"ops\": { \"Format\": \"Slack\" } } } }",
             "{ \"Notifications\": { \"Webhooks\": { \"ops\": { \"Url\": \"https://hooks.example.test/x\" } } } }",
             WatcherChangeTypes.Changed, "netclaw.json", null, null }

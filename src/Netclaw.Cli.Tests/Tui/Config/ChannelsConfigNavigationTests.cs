@@ -12,6 +12,7 @@ using Netclaw.Cli.Tests.Tui;
 using Netclaw.Cli.Tui;
 using Netclaw.Cli.Tui.Config;
 using Netclaw.Cli.Tui.Wizard.Steps;
+using Microsoft.Extensions.Configuration;
 using Netclaw.Configuration;
 using Netclaw.Tests.Utilities;
 using Termina;
@@ -705,6 +706,7 @@ public sealed class ChannelsConfigNavigationTests : IDisposable
                         slackProbe ?? new FakeSlackProbe(),
                         discordProbe ?? new FakeDiscordProbe(),
                         mattermostProbe ?? new FakeMattermostProbe(),
+                        new ConfigurationBuilder().Build(),
                         tuiNavigation);
                     return capturedChannelsVm;
                 });

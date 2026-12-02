@@ -1,0 +1,9 @@
+{
+  "configVersion": 1,
+  "Slack": {
+    "Enabled": true,
+    "SocketMode": false,
+    "AllowedChannelIds": ["C5"],
+    "AllowDirectMessages": false
+  }
+}

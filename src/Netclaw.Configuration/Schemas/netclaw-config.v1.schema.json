@@ -35,7 +35,9 @@
             "type": "string",
             "enum": ["personal", "team", "public"]
           }
-        }
+        },
+        "Channels": { "$ref": "#/$defs/RemoteChatChannels" },
+        "DirectMessages": { "$ref": "#/$defs/RemoteChatDirectMessages" }
       },
       "additionalProperties": false
     },
@@ -63,7 +65,9 @@
             "type": "string",
             "enum": ["personal", "team", "public"]
           }
-        }
+        },
+        "Channels": { "$ref": "#/$defs/RemoteChatChannels" },
+        "DirectMessages": { "$ref": "#/$defs/RemoteChatDirectMessages" }
       },
       "additionalProperties": false
     },
@@ -93,7 +97,9 @@
             "type": "string",
             "enum": ["personal", "team", "public"]
           }
-        }
+        },
+        "Channels": { "$ref": "#/$defs/RemoteChatChannels" },
+        "DirectMessages": { "$ref": "#/$defs/RemoteChatDirectMessages" }
       },
       "additionalProperties": false
     },
@@ -955,6 +961,74 @@
   },
   "additionalProperties": true,
   "$defs": {
+    "RemoteChatAudience": {
+      "type": "string",
+      "enum": [
+        "personal",
+        "team",
+        "public"
+      ],
+      "description": "Trust audience of a version 2 channel entry. Lower case only."
+    },
+    "RemoteChatChannels": {
+      "type": "object",
+      "description": "Version 2 channel shape: admitted channels, keyed by channel ID. Each entry admits the channel and sets its audience. A section cannot mix it with AllowedChannelIds, ChannelAudiences, MentionRequiredInThreadByChannel, or DefaultChannelId.",
+      "propertyNames": {
+        "pattern": "\\S",
+        "not": {
+          "pattern": "^[dD][mM]$"
+        },
+        "description": "A channel ID: not blank, and not the reserved direct-message key 'dm' in any letter case."
+      },
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "Audience"
+        ],
+        "properties": {
+          "Audience": {
+            "$ref": "#/$defs/RemoteChatAudience"
+          },
+          "MentionRequiredInThread": {
+            "type": "boolean",
+            "description": "When true, a thread reply in this channel requires a bot mention."
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "RemoteChatDirectMessages": {
+      "type": "object",
+      "description": "Version 2 channel shape: direct-message audience settings. A conversation entry is an audience override and never admits a channel.",
+      "properties": {
+        "Audience": {
+          "$ref": "#/$defs/RemoteChatAudience"
+        },
+        "Conversations": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "\\S",
+            "not": {
+              "pattern": "^[dD][mM]$"
+            },
+            "description": "A channel ID: not blank, and not the reserved direct-message key 'dm' in any letter case."
+          },
+          "additionalProperties": {
+            "type": "object",
+            "required": [
+              "Audience"
+            ],
+            "properties": {
+              "Audience": {
+                "$ref": "#/$defs/RemoteChatAudience"
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
     "NotificationWebhook": {
       "type": "object",
       "description": "One notification webhook. Url is optional here because secrets.json can supply it; the daemon stops at startup when no source does.",

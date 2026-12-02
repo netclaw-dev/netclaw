@@ -34,6 +34,23 @@ internal static class DoctorJsonConfigReader
     }
 
     /// <summary>
+    /// True when a chat channel section uses the version 2 channel shape: it has
+    /// a <c>Channels</c> or <c>DirectMessages</c> key with a value. The key
+    /// match ignores letter case, as configuration keys do.
+    /// </summary>
+    public static bool HasVersion2ChannelShape(JsonObject section)
+        => section.Any(property =>
+            RemoteChatChannelConfigKeys.Version2ChannelKeys.Contains(property.Key, StringComparer.OrdinalIgnoreCase)
+            && property.Value switch
+            {
+                null => false,
+                JsonObject obj => obj.Count > 0,
+                JsonArray array => array.Count > 0,
+                JsonValue value => value.ToString().Length > 0,
+                _ => true,
+            });
+
+    /// <summary>
     /// True when NETCLAW_-prefixed configuration-binding environment variables
     /// are present (double-underscore section keys, e.g.
     /// <c>NETCLAW_Models__Main__ModelId</c>). Plain control variables like

@@ -6,6 +6,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Json.Schema;
+using Netclaw.Configuration;
 using Netclaw.Security;
 
 namespace Netclaw.Cli.Doctor;
@@ -153,7 +154,9 @@ public static class SchemaFixResolver
     /// <summary>
     /// Removes properties that are disallowed by <c>additionalProperties: false</c>.
     /// Common cause: a property was removed from the schema in a newer version.
-    /// Keys under <c>Models</c> and keys that hold a credential are never removed. The
+    /// Keys under <c>Models</c>, chat channel ACL keys (version 1 and version 2,
+    /// in any letter case) and the keys below them, and keys that hold a
+    /// credential are never removed. The
     /// schema has no notion of a key that moved, so those are the values that a removal
     /// could lose without a replacement. The Config Schema check reports them instead.
     /// </summary>
@@ -193,6 +196,16 @@ public static class SchemaFixResolver
             if (string.Equals(segments[0], "Models", StringComparison.OrdinalIgnoreCase))
                 continue;
 
+            // A chat channel ACL key, or any key below one, is never removed.
+            // Configuration keys ignore letter case, so "directMessages" is live
+            // at runtime, but the schema check is case-sensitive and flags it.
+            // A removal would drop an audience rule (a DM audience can rise from
+            // Public to Team) or turn a typo of a rule key (MentionRequiredInThred),
+            // which stops the daemon loudly, into a silent loss of the rule.
+            // Doctor still reports the key.
+            if (IsChannelAclKey(segments))
+                continue;
+
             // Remove the property from its parent
             var parentSegments = segments[..^1];
             var propertyName = segments[^1];
@@ -208,6 +221,19 @@ public static class SchemaFixResolver
 
         return changed;
     }
+
+    private static readonly IReadOnlyList<string> ProtectedChannelKeys =
+    [
+        .. RemoteChatChannelConfigKeys.Version1ChannelKeys,
+        .. RemoteChatChannelConfigKeys.Version2ChannelKeys,
+        RemoteChatChannelConfigKeys.AllowedUserIds,
+        RemoteChatChannelConfigKeys.DefaultChannelName,
+    ];
+
+    private static bool IsChannelAclKey(string[] segments)
+        => segments.Length >= 2
+           && RemoteChatChannelConfigKeys.SectionNames.Contains(segments[0], StringComparer.OrdinalIgnoreCase)
+           && ProtectedChannelKeys.Contains(segments[1], StringComparer.OrdinalIgnoreCase);
 
     // Looks through objects and arrays: a credential nested anywhere under the key keeps the key.
     private static bool HoldsCredential(string name, JsonNode? value)

@@ -22,6 +22,9 @@
          and the feeds/scripts/semver_key.py conformance check (bash/python), to keep the
          two precedence implementations in lockstep. -->
     <Content Include="../../feeds/scripts/semver-order.txt" Link="TestData/semver-order.txt" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Frozen configVersion 1 upgrade corpus. Commit new fixtures as files;
+         never regenerate them from code. Netclaw.Daemon.Tests links the same files. -->
+    <Content Include="Migrations/Fixtures/*.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

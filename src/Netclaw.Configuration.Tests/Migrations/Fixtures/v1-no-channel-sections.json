@@ -1,0 +1,6 @@
+{
+  "configVersion": 1,
+  "Daemon": { "UpdateChannel": "stable" },
+  "Tools": { "Shell": { "Enabled": false } },
+  "McpServers": {}
+}

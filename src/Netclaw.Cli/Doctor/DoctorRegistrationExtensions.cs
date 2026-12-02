@@ -26,6 +26,7 @@ public static class DoctorRegistrationExtensions
         services.AddSingleton<IDoctorCheck, ToolApprovalHygieneDoctorCheck>();
         services.AddSingleton<IDoctorCheck, SecurityPolicyDoctorCheck>();
         services.AddSingleton<IDoctorCheck, SlackAclDoctorCheck>();
+        services.AddSingleton<IDoctorCheck, ChannelConfigShapeDoctorCheck>();
         services.AddSingleton<IDoctorCheck, TelemetryDoctorCheck>();
         services.AddSingleton<IDoctorCheck, SecretsJsonDoctorCheck>();
         services.AddSingleton<IDoctorCheck, RetiredOAuthExpiryDoctorCheck>();

@@ -1,0 +1,9 @@
+{
+  "configVersion": 1,
+  "Discord": {
+    "Enabled": true,
+    "AllowedChannelIds": [],
+    "DefaultChannelId": null,
+    "Channels": { "5": { "Audience": "team" } }
+  }
+}

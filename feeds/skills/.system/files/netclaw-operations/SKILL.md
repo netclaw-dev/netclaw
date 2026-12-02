@@ -3,7 +3,7 @@ name: netclaw-operations
 description: "REQUIRED when the user asks about scheduling, reminders, cron jobs, timers, background jobs, diagnostics, troubleshooting, MCP tools, daemon health, identity updates, or Netclaw capabilities and self-maintenance."
 metadata:
   author: netclaw
-  version: "2.147.0"
+  version: "2.149.0"
 ---
 
 # Netclaw Operations
@@ -1074,6 +1074,38 @@ add to it. This applies to `AllowedTools`, `ReadFiles`/`WriteFiles`/`AttachFiles
   a file that was saved by an older release.
 - Do not write a default list into `netclaw.json` to "make it visible". Write only the key
   that you change.
+
+## Chat Channel Config Shape
+
+The `Slack`, `Discord`, and `Mattermost` sections accept two channel shapes.
+
+- Version 1: `AllowedChannelIds`, `ChannelAudiences` (a channel ID or `dm` key),
+  `MentionRequiredInThreadByChannel`, and `DefaultChannelId`. `DefaultChannelId`
+  admits one more channel.
+- Version 2: one `Channels` dictionary keyed by channel ID, and one `DirectMessages`
+  object:
+
+  ```json
+  "Channels": { "C1": { "Audience": "team", "MentionRequiredInThread": true } },
+  "DirectMessages": { "Audience": "personal", "Conversations": { "D7": { "Audience": "team" } } }
+  ```
+
+  Each `Channels` entry admits the channel and needs an `Audience`: `personal`, `team`,
+  or `public`, in lower case. A `Conversations` entry only sets the audience of one
+  direct-message conversation. It does not admit a channel.
+- A section cannot mix the two shapes, in one file or across `netclaw.json`,
+  `secrets.json`, and `NETCLAW_*` variables. The daemon stops at startup and names the
+  keys. An empty key (`[]`, `{}`, `""`, `null`) does not count.
+- A version 2 section cannot set `DefaultChannelId` or `DefaultChannelName`. Put the
+  channel ID in `Channels`.
+- A version 2 entry with an unknown key, a missing `Audience`, or a channel ID that
+  differs from another only in letter case stops the daemon.
+- When you edit a section, keep the shape that it already uses.
+- The `netclaw config` channel editor reads and writes only version 1. While any
+  chat channel section uses version 2, the editor is read-only and saves nothing. Edit
+  `netclaw.json` directly.
+- `netclaw doctor` runs the same shape rules over all layers (check name
+  `Channel Config Shape`). The daemon also refuses a config reload that breaks them.
 
 ## Diagnostics, Kill Switches & Self-Maintenance
 
