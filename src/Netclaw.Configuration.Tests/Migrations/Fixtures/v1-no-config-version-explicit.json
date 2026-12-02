@@ -1,0 +1,10 @@
+{
+  // The runtime and the migration both accept comments and trailing commas.
+  "Discord": {
+    "Enabled": true,
+    "DefaultChannelId": 4242,
+    "AllowedChannelIds": [4243],
+    "AllowedUserIds": ["777"],
+    "ChannelAudiences": { "4242": "public", "4243": "team", "dm": "personal", },
+  },
+}

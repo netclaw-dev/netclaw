@@ -17,15 +17,21 @@ namespace Netclaw.Configuration.Tests.Migrations;
 /// </summary>
 public sealed class ConfigMigrationPlanTests
 {
+    /// <summary>
+    /// Fixture files are frozen: never edit one. When a rule changes, move the
+    /// fixture between these two lists, and add a new fixture for the new case.
+    /// </summary>
     public static TheoryData<string> MigratableFixtures => new()
     {
-        "v1-all-platforms.json",
-        "v1-slack-socket-mode-false.json",
+        "v1-all-platforms-explicit.json",
+        "v1-slack-socket-mode-false-no-name.json",
         "v1-session-aliases.json",
         "v1-session-aliases-with-tuning.json",
         "v1-no-channel-sections.json",
-        "v1-no-config-version.json",
-        "v1-unknown-channel-keys.json",
+        "v1-no-config-version-explicit.json",
+        "v1-unknown-channel-keys-no-name.json",
+        "v1-empty-v1-keys-beside-v2.json",
+        "v1-slack-blank-default-channel-name.json",
     };
 
     public static TheoryData<string, string, string> RefusalFixtures => new()
@@ -35,10 +41,19 @@ public sealed class ConfigMigrationPlanTests
         { "refuse-config-version-3.json", ConfigShapeVersion.Key, "highest known version is 2" },
         { "refuse-config-version-not-integer.json", ConfigShapeVersion.Key, "must be an integer" },
         { "refuse-default-only-without-audience.json", "remote-chat-channels", "Add 'C9' to Slack.AllowedChannelIds, or add \"C9\": \"team\" or \"public\"" },
+        { "refuse-default-only-with-allowed-users.json", "remote-chat-channels", "Add 'C9' to Slack.AllowedChannelIds" },
         { "refuse-mention-true-outside-allowlist.json", "remote-chat-channels", "'mm-dm' is not an admitted channel" },
         { "refuse-mixed-shapes.json", "remote-chat-channels", "mixes version 1 keys (AllowedChannelIds) with version 2 keys (Channels)" },
         { "refuse-slack-default-id-and-name.json", "remote-chat-channels", "remove Slack.DefaultChannelName" },
         { "refuse-slack-default-channel-name.json", "remote-chat-channels", "Put the channel ID in Slack.AllowedChannelIds" },
+        { "refuse-dm-key-with-implicit-channel.json", "remote-chat-channels", "have no audience of their own: 'D3'" },
+        // The init wizard writes a Discord default channel outside AllowedChannelIds.
+        { "refuse-discord-wizard-default-outside-allowlist.json", "remote-chat-channels", "Add '111111111111111111' to Discord.AllowedChannelIds" },
+        // Frozen fixtures of the first corpus that the current rules refuse.
+        { "v1-all-platforms.json", "remote-chat-channels", "have no audience of their own: 'C2'" },
+        { "v1-slack-socket-mode-false.json", "remote-chat-channels", "Slack.DefaultChannelName is set" },
+        { "v1-unknown-channel-keys.json", "remote-chat-channels", "Slack.DefaultChannelName is set" },
+        { "v1-no-config-version.json", "remote-chat-channels", "have no audience of their own: '4243'" },
     };
 
     [Theory]
@@ -71,10 +86,10 @@ public sealed class ConfigMigrationPlanTests
     [Fact]
     public void Main_fixture_migrates_to_the_expected_version_2_file()
     {
-        var result = ConfigMigrationPlan.Default.Migrate(LoadFixture("v1-all-platforms.json"));
+        var result = ConfigMigrationPlan.Default.Migrate(LoadFixture("v1-all-platforms-explicit.json"));
 
         Assert.True(result.Succeeded, result.Refusal?.ToString());
-        var expected = LoadFixture("v2-all-platforms.expected.json");
+        var expected = LoadFixture("v2-all-platforms-explicit.expected.json");
         // Compact text compare: same keys, same values, same key order.
         Assert.Equal(expected.ToJsonString(), result.Migrated!.ToJsonString());
     }
@@ -82,7 +97,7 @@ public sealed class ConfigMigrationPlanTests
     [Fact]
     public void Migration_does_not_touch_sections_outside_its_scope()
     {
-        var original = LoadFixture("v1-all-platforms.json");
+        var original = LoadFixture("v1-all-platforms-explicit.json");
         var result = ConfigMigrationPlan.Default.Migrate(original);
 
         Assert.True(result.Succeeded);
@@ -169,8 +184,8 @@ public sealed class ConfigMigrationPlanTests
     [Fact]
     public void Slack_socket_mode_false_stays_and_true_goes()
     {
-        var falseResult = ConfigMigrationPlan.Default.Migrate(LoadFixture("v1-slack-socket-mode-false.json"));
-        var trueResult = ConfigMigrationPlan.Default.Migrate(LoadFixture("v1-all-platforms.json"));
+        var falseResult = ConfigMigrationPlan.Default.Migrate(LoadFixture("v1-slack-socket-mode-false-no-name.json"));
+        var trueResult = ConfigMigrationPlan.Default.Migrate(LoadFixture("v1-all-platforms-explicit.json"));
 
         Assert.False(falseResult.Migrated!["Slack"]!["SocketMode"]!.GetValue<bool>());
         Assert.False(trueResult.Migrated!["Slack"]!.AsObject().ContainsKey("SocketMode"));
@@ -179,19 +194,12 @@ public sealed class ConfigMigrationPlanTests
     [Fact]
     public void Unknown_section_keys_and_lower_case_v1_keys_are_handled()
     {
-        var result = ConfigMigrationPlan.Default.Migrate(LoadFixture("v1-unknown-channel-keys.json"));
+        var result = ConfigMigrationPlan.Default.Migrate(LoadFixture("v1-unknown-channel-keys-no-name.json"));
 
         Assert.True(result.Succeeded, result.Refusal?.ToString());
         var slack = result.Migrated!["Slack"]!.AsObject();
         Assert.Equal("keep me", slack["LegacyNote"]!.GetValue<string>());
         Assert.True(JsonNode.DeepEquals(JsonNode.Parse("{\"Nested\":[1,2]}"), slack["FutureSetting"]));
-
-        // Empty version 1 keys next to version 2 keys are not a mixed shape.
-        // They hold no value, so the step removes them.
-        var discord = result.Migrated!["Discord"]!.AsObject();
-        Assert.False(discord.ContainsKey("AllowedChannelIds"));
-        Assert.False(discord.ContainsKey("DefaultChannelId"));
-        Assert.Equal("team", discord["Channels"]!["5"]!["Audience"]!.GetValue<string>());
 
         var mattermost = result.Migrated!["Mattermost"]!.AsObject();
         Assert.False(mattermost.ContainsKey("allowedChannelIds"));
@@ -202,7 +210,7 @@ public sealed class ConfigMigrationPlanTests
     [Fact]
     public void Numeric_discord_ids_and_a_missing_version_migrate()
     {
-        var result = ConfigMigrationPlan.Default.Migrate(File.ReadAllBytes(FixturePath("v1-no-config-version.json")));
+        var result = ConfigMigrationPlan.Default.Migrate(File.ReadAllBytes(FixturePath("v1-no-config-version-explicit.json")));
 
         Assert.True(result.Succeeded, result.Refusal?.ToString());
         Assert.Equal(1, result.FromVersion);
@@ -212,6 +220,28 @@ public sealed class ConfigMigrationPlanTests
         Assert.Equal("team", discord["Channels"]!["4243"]!["Audience"]!.GetValue<string>());
         Assert.Equal("public", discord["Channels"]!["4242"]!["Audience"]!.GetValue<string>());
         Assert.Equal("personal", discord["DirectMessages"]!["Audience"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public void Empty_version_1_keys_beside_version_2_keys_are_removed()
+    {
+        var result = ConfigMigrationPlan.Default.Migrate(LoadFixture("v1-empty-v1-keys-beside-v2.json"));
+
+        Assert.True(result.Succeeded, result.Refusal?.ToString());
+        var discord = result.Migrated!["Discord"]!.AsObject();
+        Assert.False(discord.ContainsKey("AllowedChannelIds"));
+        Assert.False(discord.ContainsKey("DefaultChannelId"));
+        Assert.Equal("team", discord["Channels"]!["5"]!["Audience"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public void Blank_slack_default_channel_name_is_removed()
+    {
+        var result = ConfigMigrationPlan.Default.Migrate(LoadFixture("v1-slack-blank-default-channel-name.json"));
+
+        Assert.True(result.Succeeded, result.Refusal?.ToString());
+        Assert.False(result.Migrated!["Slack"]!.AsObject().ContainsKey("DefaultChannelName"));
+        Assert.Contains(result.Notes, note => note.Text.Contains("DefaultChannelName, which is blank", StringComparison.Ordinal));
     }
 
     internal static JsonObject LoadFixture(string name)

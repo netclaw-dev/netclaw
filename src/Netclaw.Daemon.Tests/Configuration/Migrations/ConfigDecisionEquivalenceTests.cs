@@ -21,13 +21,15 @@ public sealed class ConfigDecisionEquivalenceTests
 {
     public static TheoryData<string> MigratableFixtures => new()
     {
-        "v1-all-platforms.json",
-        "v1-slack-socket-mode-false.json",
+        "v1-all-platforms-explicit.json",
+        "v1-slack-socket-mode-false-no-name.json",
         "v1-session-aliases.json",
         "v1-session-aliases-with-tuning.json",
         "v1-no-channel-sections.json",
-        "v1-no-config-version.json",
-        "v1-unknown-channel-keys.json",
+        "v1-no-config-version-explicit.json",
+        "v1-unknown-channel-keys-no-name.json",
+        "v1-empty-v1-keys-beside-v2.json",
+        "v1-slack-blank-default-channel-name.json",
     };
 
     [Theory]
@@ -47,11 +49,68 @@ public sealed class ConfigDecisionEquivalenceTests
     public void Expected_version_2_file_makes_the_same_decisions_as_the_main_fixture()
     {
         var differences = ConfigDecisionEquivalence.Compare(
+            LoadFixture("v1-all-platforms-explicit.json"),
+            LoadFixture("v2-all-platforms-explicit.expected.json"),
+            []);
+
+        Assert.Empty(differences);
+    }
+
+    /// <summary>
+    /// The first expected file gave Slack C2 the team audience, but the first
+    /// main fixture has a <c>dm</c> key and no override for C2. A direct
+    /// message in C2 gets the <c>dm</c> audience in version 1. The check sees
+    /// it, and the migration now refuses that fixture.
+    /// </summary>
+    [Fact]
+    public void Check_reports_the_dm_audience_change_in_the_first_expected_file()
+    {
+        var differences = ConfigDecisionEquivalence.Compare(
             LoadFixture("v1-all-platforms.json"),
             LoadFixture("v2-all-platforms.expected.json"),
             []);
 
-        Assert.Empty(differences);
+        Assert.Contains(differences, d => d.StartsWith("Slack.inbound.dm[C2].user[U1]:", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// A hand-built unsafe pair for each platform: version 1 has a <c>dm</c>
+    /// override and an allow-listed ID without its own override; version 2
+    /// gives that ID team. The check must probe the ID as a direct message
+    /// through the real policy and report the difference.
+    /// </summary>
+    [Theory]
+    [InlineData("Slack", "D3")]
+    [InlineData("Discord", "333")]
+    [InlineData("Mattermost", "mm-dm-3")]
+    public void Check_reports_a_dm_audience_that_version_2_raises(string platform, string id)
+    {
+        var v1 = JsonNode.Parse($$"""
+            {
+              "configVersion": 1,
+              "{{platform}}": {
+                "Enabled": true,
+                "AllowDirectMessages": true,
+                "AllowedChannelIds": ["{{id}}"],
+                "ChannelAudiences": { "dm": "public" }
+              }
+            }
+            """)!.AsObject();
+        var v2 = JsonNode.Parse($$"""
+            {
+              "configVersion": 2,
+              "{{platform}}": {
+                "Enabled": true,
+                "AllowDirectMessages": true,
+                "Channels": { "{{id}}": { "Audience": "team" } },
+                "DirectMessages": { "Audience": "public" }
+              }
+            }
+            """)!.AsObject();
+
+        var differences = ConfigDecisionEquivalence.Compare(v1, v2, []);
+
+        Assert.Contains(differences, d => d.StartsWith($"{platform}.inbound.dm[{id}].user[netclaw-probe-unknown-user]:", StringComparison.Ordinal));
     }
 
     /// <summary>
@@ -111,8 +170,8 @@ public sealed class ConfigDecisionEquivalenceTests
     [Fact]
     public void Check_reports_an_admission_that_version_2_adds()
     {
-        var v1 = LoadFixture("v1-all-platforms.json");
-        var v2 = LoadFixture("v2-all-platforms.expected.json");
+        var v1 = LoadFixture("v1-all-platforms-explicit.json");
+        var v2 = LoadFixture("v2-all-platforms-explicit.expected.json");
         v2["Discord"]!["Channels"]!.AsObject()["300"] = new JsonObject { ["Audience"] = "personal" };
         v2["Discord"]!["DirectMessages"]!.AsObject().Remove("Conversations");
 
@@ -142,7 +201,7 @@ public sealed class ConfigDecisionEquivalenceTests
     [Fact]
     public void Check_reports_a_version_1_overlay_over_a_migrated_file()
     {
-        var v1 = LoadFixture("v1-all-platforms.json");
+        var v1 = LoadFixture("v1-all-platforms-explicit.json");
         var v2 = ConfigMigrationPlan.Default.Migrate(v1).Migrated!;
         var overlay = new MemoryConfigurationSource
         {

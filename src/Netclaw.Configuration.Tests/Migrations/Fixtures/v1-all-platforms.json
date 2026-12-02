@@ -17,7 +17,7 @@
     "AllowedChannelIds": ["100", "200"],
     "AllowDirectMessages": true,
     "AllowedUserIds": [],
-    "ChannelAudiences": { "300": "Personal", "900": "public" },
+    "ChannelAudiences": { "300": "Personal" },
     "MentionRequiredInThreadByChannel": { "100": false, "200": true, "555": false }
   },
   "Mattermost": {

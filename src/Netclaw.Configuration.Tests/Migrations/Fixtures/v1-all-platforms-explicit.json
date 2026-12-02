@@ -1,0 +1,39 @@
+{
+  "configVersion": 1,
+  "Slack": {
+    "Enabled": true,
+    "SocketMode": true,
+    "MentionOnly": true,
+    "DefaultChannelId": "C1",
+    "AllowedChannelIds": ["C1", "C2"],
+    "AllowDirectMessages": true,
+    "AllowedUserIds": ["U1"],
+    "ChannelAudiences": { "C1": "personal", "C2": "team", "dm": "personal", "D7": "team" },
+    "MentionRequiredInThreadByChannel": { "C2": true }
+  },
+  "Discord": {
+    "Enabled": true,
+    "DefaultChannelId": "900",
+    "AllowedChannelIds": ["100", "200"],
+    "AllowDirectMessages": true,
+    "AllowedUserIds": [],
+    "ChannelAudiences": { "300": "Personal", "900": "public" },
+    "MentionRequiredInThreadByChannel": { "100": false, "200": true, "555": false }
+  },
+  "Mattermost": {
+    "Enabled": true,
+    "ServerUrl": "https://mm.example.com",
+    "DefaultChannelId": "mm-default",
+    "AllowedChannelIds": ["mm-a"],
+    "AllowDirectMessages": true,
+    "AllowedUserIds": ["mm-user"],
+    "ChannelAudiences": { "mm-a": "team", "mm-default": "team", "dm": "team", "mm-dm-1": "personal" },
+    "MentionRequiredInThreadByChannel": { "mm-a": true }
+  },
+  "Session": {
+    "IdleTimeout": "02:00:00",
+    "CompactionThreshold": 0.6
+  },
+  "Tools": { "Shell": { "Enabled": true } },
+  "Models": { "Default": "anthropic/claude" }
+}

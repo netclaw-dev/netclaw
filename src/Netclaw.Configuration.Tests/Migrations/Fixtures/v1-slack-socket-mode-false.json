@@ -3,6 +3,7 @@
   "Slack": {
     "Enabled": true,
     "SocketMode": false,
+    "DefaultChannelName": "ops",
     "AllowedChannelIds": ["C5"],
     "AllowDirectMessages": false
   }
