@@ -8,6 +8,9 @@ This record states the goals of the config rework and the purpose of each pull
 request in it. A reviewer or an implementation agent reads this record first.
 Each PR in the stack names the section of this record that it implements.
 
+The maintainer has not reviewed this record. Each rule below is a proposal,
+and the section "Open decisions" lists the choices that are still open.
+
 ## Decision
 
 The daemon becomes the only writer of `netclaw.json`, and the only component
@@ -17,18 +20,17 @@ that decides what the effective configuration is.
    operator set, or a fact that Netclaw cannot infer. The options classes own
    each default. The file holds no default, no derived value, and no runtime
    state.
-2. **Each value reports its source.** The source is a code default,
-   `netclaw.json`, `secrets.json`, or a `NETCLAW_*` environment variable. The
-   daemon computes the source, because its environment differs from the
-   environment of the CLI.
+2. **Each value reports its source.** The daemon computes the source, because
+   its environment differs from the environment of the CLI.
 3. **An environment variable is read-only.** A write to a key that an
    environment variable owns is refused, and the refusal names the variable.
 4. **Clients call the daemon.** The CLI, the TUI, `netclaw init`, and
    `netclaw doctor` use an HTTP API. They do not read or write the config
-   files.
+   files. Open decision 1 asks whether the CLI keeps an offline writer.
 5. **The daemon stays up when the config is broken.** A config fault puts the
    daemon in a Setup state that serves only the control plane. An invalid
    `Daemon` section is the exception, because it holds the listen address.
+   Open decision 2 covers this rule.
 6. **A shape change is a versioned migration.** The daemon makes a backup,
    proves that each access decision stays the same, and writes the file once.
 
@@ -36,26 +38,34 @@ that decides what the effective configuration is.
 
 ### Evidence
 
+An audit read the `dev` branch at commit `a5933463c` on 2026-12-01.
+
 - A review of 719 issues and 1,773 PRs found 95 config items in nine root-cause
   classes. Two classes disappear when the file holds operator choices only, and
   four more mostly disappear.
-- 36 entry points in 24 files under `src/Netclaw.Cli` write `netclaw.json`. Four
-  installer writes add to that. Each writer loads the full file, changes it in
-  memory, and writes the full file. No writer takes a lock.
-- 10 save paths use the key-level pipeline `ConfigEditorSession` and
-  `SectionContribution`. 28 writers bypass it.
+- About 36 entry points in about 24 files under `src/Netclaw.Cli` write
+  `netclaw.json`. Four installer writes add to that. A second reviewer could not
+  reproduce the exact count, because a rollback write can count as its own entry
+  point. The count is approximate. The pattern is not: each writer loads the
+  full file, changes it in memory, and writes the full file, and no writer takes
+  a lock (`ConfigFileHelper.cs:243-263`).
+- About 10 save paths use the key-level pipeline `ConfigEditorSession` and
+  `SectionContribution`. The other writers bypass it.
 - 14 of the 25 `netclaw doctor` checks read `netclaw.json` as raw text. They
   give a wrong verdict when a value comes from `secrets.json` or from an
   environment variable. For example, `NETCLAW_Daemon__Host=0.0.0.0` passes the
-  exposure check as a loopback bind.
+  exposure check as a loopback bind (`ExposureModeDoctorCheck.cs:44,50`).
 - A missing `Tools` section or `Security` section is a doctor error today. A
   sparse file therefore fails doctor.
 - Each applied change restarts the full host. `ConfigWatcherActor` validates
-  only Models, Providers, provider plugins, and Notifications. A bad `Tools`,
-  `Daemon`, or `Session` value passes the watcher and stops the next host
-  generation.
-- `Program.cs` sets exit code 1 on a model config fault and on bad JSON. No API
-  can then report the fault.
+  only the JSON syntax, Models, Providers, provider plugins, and Notifications
+  (`ConfigWatcherActor.cs:190-196`). A bad `Tools`, `Daemon`, or `Session`
+  value passes the watcher and stops the next host generation.
+- `Program.cs` sets exit code 1 on a model config fault, on bad JSON, and on an
+  options validation fault. No API can then report the fault.
+- In `Local` exposure mode, each loopback request is Operator with no token
+  (`LoopbackAuthenticationHandler.cs:48-75`). The CLI sends no token in that
+  mode (`DaemonClientFactory.cs:58-59`).
 
 ### Why the environment matters
 
@@ -84,14 +94,26 @@ shell. A reader in the CLI cannot know what the daemon sees.
 
 ### Source report
 
-The daemon walks `IConfigurationRoot.Providers` from last to first. The first
-provider that holds a key owns that key. If no provider holds the key, the
-value is a code default. A secret reports its source and never its value. The
-classifier uses the `SensitiveString` type and the credential name rules, not
-the source, because an environment value can also be a secret.
+PR 1 builds the first part of this rule.
 
-A value that the daemon derives from another key reports that origin. The tool
-audience profiles and the shell mode derive from the deployment posture.
+- The daemon walks `IConfigurationRoot.Providers` from last to first. The first
+  provider that holds a key owns that key.
+- The sources are `netclaw.json` (`File`), `secrets.json` (`Secrets`), a
+  `NETCLAW_*` variable (`Environment`), and any other provider (`Host`), such
+  as an unprefixed variable or `appsettings.json`. The report lists only keys
+  that a Netclaw layer holds.
+- A key that no layer holds is absent from the report, and
+  `GET /api/config/entry?key=` answers 404.
+- A secret reports its source and never its value. A key is secret when
+  `secrets.json` holds it, when a segment is the name of a `SensitiveString`
+  property, when a segment matches the credential name rules, when its name
+  ends in `Key`, or when it is under `McpServers:<name>:Command`,
+  `McpServers:<name>:Arguments`, or `Providers:<name>:VendorOptions`. An
+  environment value can also be a secret, so the rules apply to each source.
+
+A later PR adds two sources: the code default of a key that no layer holds, and
+the origin of a derived value. The tool audience profiles and the shell mode
+derive from the deployment posture.
 
 ### Write rules
 
@@ -101,12 +123,16 @@ audience profiles and the shell mode derive from the deployment posture.
 3. A write is a set of set and delete operations on keys. The daemon applies
    all of them or none. No write replaces a section.
 4. A list comes from one source. A list from two sources is a config fault
-   that names both sources.
+   that names both sources. This rule can stop an install that works today.
+   Open decision 16 covers that.
 5. The daemon validates the full result before it writes. An invalid result
    gets HTTP 422 with the findings, and the file does not change.
 6. The request carries the hash of the file that the client read. A different
    hash gets HTTP 412.
 7. The daemon answers first and then restarts its host in the same process.
+8. The write never replaces a symlink with a regular file. `ConfigFileHelper`
+   does that today when the link target cannot be written
+   (`ConfigFileHelper.cs:256-262`). The daemon writer must not.
 
 ### Setup state
 
@@ -129,55 +155,144 @@ verdict.
   `Channels` dictionary keyed by channel ID and one `DirectMessages` object. An
   array merges across sources by index, so a file list and an environment item
   mix silently. A dictionary layers one channel at a time.
+- **Both shapes.** The runtime reads both shapes, from each layer, through one
+  binder. One platform section cannot mix them, also across layers.
 - **Session aliases.** The root-level alias keys move to `Session.Tuning`.
 - **`Slack.SocketMode`.** The key leaves the file only when it is `true`.
-- **Retired keys.** `OAuthTokenExpiry`, notification webhook URLs, and skill
-  feed API keys move to `secrets.json`.
+- **Retired keys.** A later PR moves `OAuthTokenExpiry`, notification webhook
+  URLs, and skill feed API keys to `secrets.json`. `doctor --fix` does that
+  today.
 
-The migration changes shape only. A copied default leaves the file only when
-the operator runs `netclaw doctor --fix`.
+The migration changes shape only, with one exception. It removes
+`Slack.SocketMode: true`. That value is the only one that gives a working Slack
+channel, because `false` stops the channel. So a later change of the default
+cannot make the removal wrong. Each other copied default leaves the file only
+when the operator runs `netclaw doctor --fix`.
 
 ### Migration guards
 
 1. The runner reads the version from the bytes of `netclaw.json` only.
-   `secrets.json` can also hold `configVersion`.
+   `secrets.json` can also hold `configVersion` (`BootstrapDeviceSeeder.cs:92`).
 2. Each step is a pure function on the JSON in memory.
-3. Before the write, the runner binds the original and the result and compares
-   the access decisions. A difference stops the migration.
+3. Before the write, the runner binds the original and the result through the
+   code that the daemon uses, with each layer above the file, and compares the
+   access decisions. A difference stops the migration. PR 6a builds the check.
+   PR 6b builds the runner that calls it.
 4. The backup is a byte copy. The write follows a symlink and never replaces
    the link.
-5. Only the migration changes `configVersion`.
-6. The reload path runs the same steps, because a CLI from an old release can
-   write a version 1 shape at any time.
-7. A file that the daemon cannot write stays unchanged. The daemon runs on the
+5. Only the migration changes `configVersion`. Today several writers stamp the
+   current version on each save: `ConfigEditorSession.Save`,
+   `TelemetryAlertingConfigViewModel` (line 409), `DoctorFixService`
+   (lines 90-92), and the `ConfigFileHelper` skeleton. PR 6b must change each
+   of them before it raises the version constant to 2. Otherwise a save stamps
+   version 2 on a version 1 file, and `doctor --fix` then validates that file
+   against the version 2 schema.
+6. The reload path checks each platform section through the binder.
+   `ConfigWatcherActor` rejects a reload that the binder refuses, so a bad hand
+   edit cannot stop the next host generation.
+7. A version 2 file that holds a version 1 channel key is a config fault. An
+   old CLI can write such a key. The daemon reports the key. It does not repair
+   the file silently.
+8. A file that the daemon cannot write stays unchanged. The daemon runs on the
    migrated result in memory and reports that at each start.
+
+### What happens when the migration does not run
+
+The runtime reads both shapes, so a refusal leaves the install on the version 1
+shape, and the install keeps running. The daemon reports the reason.
+
+The migration refuses a platform section in these cases. The runtime still runs
+in each of them:
+
+- **A channel that only `DefaultChannelId` admits, with no explicit audience.**
+  `DefaultChannelId` is not a send target. It admits one more channel. In that
+  channel a sender in `AllowedUserIds` gets the Team audience, and the policy
+  denies other senders. The thread history of other senders gets Public. No
+  single audience gives both results. When the file has no `AllowedUserIds`,
+  another layer can still set the list, so the migration refuses that case too.
+- **A `dm` audience override, and an allow-listed ID with no override of its
+  own.** In version 1, a DM conversation in that ID gets the `dm` audience.
+  Version 2 gives an allow-listed channel `team`.
+- **Slack `DefaultChannelName` is set.** The runtime resolves the name through
+  the Slack API, so the migration cannot know the channel ID. A blank name is
+  removed, because the runtime ignores it.
+- **A mention rule of `true` for a channel that is not admitted.** That rule
+  applies to DM threads today, and version 2 has no place for it.
+- **A version 1 channel key in a layer above the file.** For example
+  `NETCLAW_Slack__AllowedChannelIds__0`. A migrated file with that variable is
+  a mixed shape, and the runtime stops on it. The refusal names the variable.
+
+These inputs stop the runtime today, and the migration also refuses them:
+invalid JSON, a `configVersion` above the known version, mixed shapes in one
+section, an audience string that the runtime rejects, a blank channel ID, the
+ID `dm`, two IDs that differ only in letter case, and a channel collection of
+the wrong JSON type. Until the Setup state exists (PR 2b), the daemon stops on
+them. After PR 2b, it enters Setup with the reason.
 
 ## Security
 
-The write API must not be weaker than the protection that the file has today.
-The agent's file and shell tools cannot write the config directory, and they
-cannot read `secrets.json` or the key ring.
+The write API must not be weaker than the protection that the config has today.
 
-In `Local` exposure mode, a loopback request is Operator with no token. A
-config write route with the default authorization would let a loopback request
-from the agent's shell change the posture. Therefore:
+### What protects the config today
+
+- The agent's file tools cannot write the config directory, and they cannot
+  read `secrets.json` or `.netclaw/keys` (`ToolPathPolicy.cs:31-36`).
+- The shell path check is a text check on the command. It blocks a command
+  that names those paths. It does not see the files that a program opens.
+- **The agent's shell can run the `netclaw` CLI.** The shell runs as the same
+  OS user as the daemon. The default shell policy denies only
+  `netclaw daemon stop` and `netclaw daemon kill`
+  (`ShellCommandPolicy.cs:474-475`). So the agent can run the CLI writers
+  today, for example `netclaw mcp` or `netclaw model`, and those writers change
+  `netclaw.json`. The shell approval policy is the only control.
+- In `Local` exposure mode, a loopback request is Operator with no token.
+
+### The gap that this rework must close
+
+The CLI creates a local-control proof in its own process from the key ring
+(`LocalControlPairingProofProtector.cs:34`). In a remote exposure mode, it reads
+the device token from `secrets.json` (`DaemonClientFactory.cs:56-61`). So a
+local-control proof shows key-ring access. It does not show that an operator
+made the request.
+
+A design that requires a proof for a write closes the `curl` path from the
+agent's shell. It does not close the path through `netclaw config set`. Open
+decision 14 asks how the daemon tells the operator apart from the agent.
+
+### Proposed authorization for a write
 
 | Daemon state | Exposure mode | Accepted for a write |
 | --- | --- | --- |
 | Ready | `Local` | A local-control proof for the write operation |
 | Ready | Each other mode | The bearer token of the bootstrap device |
-| Setup | Each mode | A local-control proof, or the bootstrap device token |
+| Setup | `Local` | A local-control proof |
+| Setup | Each other mode | A local-control proof, or the bootstrap device token |
 
-Positive example: `docker exec ... netclaw config set` in a new container
-sends a local-control proof, and the daemon in Setup accepts the write.
+In Setup the daemon knows its exposure mode, because an invalid `Daemon`
+section stops the daemon.
 
-Negative example: a `curl` from the agent's shell sends a PATCH for
-`Security:DeploymentPosture` with a loopback address and no proof. The daemon
-answers 401 and writes nothing.
+Examples under these rules:
+
+- **Accepted.** In a new container, `docker exec ... netclaw config set` sends
+  a local-control proof. The daemon in Setup accepts the write.
+- **Refused.** The agent's shell sends a PATCH with `curl` for
+  `Security:DeploymentPosture`, from a loopback address and with no proof. The
+  daemon answers 401 and writes nothing.
+- **Not refused yet.** The agent's shell runs
+  `netclaw config set Security:DeploymentPosture Personal`. The CLI creates a
+  valid proof, and the daemon accepts the write. Only the shell approval
+  policy stops it. Open decision 14 must close this case before PR 3a merges.
 
 Each change to posture, shell mode, a channel allow-list, an audience, or a
 tool profile gets one audit record. `docs/architecture/tool-authorization.md`
 changes in the same PR as the write API.
+
+### The read-only source report
+
+The source report holds no secret value. It holds channel IDs, user IDs,
+endpoints, and the names of environment variables. In `Local` mode the agent's
+shell can read it. The agent can read `netclaw.json` with its file tools
+today, so the report gives no new information.
 
 ## Pull request sequence
 
@@ -185,21 +300,22 @@ Each PR ships a result that an operator can see.
 
 | PR | Goal | Visible result |
 | --- | --- | --- |
-| ADR | This record | The goals and the sequence are in the repository |
+| ADR ([#2821](https://github.com/netclaw-dev/netclaw/pull/2821)) | This record | The goals and the sequence are in the repository |
 | 0 | Correct the defects that the audits found in the current write and fix paths | `doctor --fix` keeps a symlinked file and a key in a different letter case |
-| 1 | Source report: `GET /api/config`, `netclaw config show`, `netclaw config get` | Each key shows its value and its source |
+| 1 ([#2822](https://github.com/netclaw-dev/netclaw/pull/2822)) | Source report: `GET /api/config`, `GET /api/config/entry?key=`, `netclaw config show`, `netclaw config get` | Each key that a layer holds shows its value and its source |
 | 2a | One validation pass that runs each binder and collects each failure | A bad `Tools` or `Session` value no longer passes the file watcher |
 | 2b | Setup state in place of exit code 1 | A daemon with a broken model config stays up and names the fault |
 | 3a | Write API with `config set`, `config unset`, and `secrets set` | A write to a key that an environment variable owns is refused |
 | 3b | The other write commands call the API | No command writes `netclaw.json` directly |
 | 4 | The `netclaw config` TUI editors call the API | A field that an environment variable owns is locked |
 | 5 | Doctor in the daemon | Doctor gives the same verdict for a file install and an environment install |
-| 6a | Version 2 channel shape and the migration library, with upgrade tests | The runtime reads both shapes. A corpus proves that each decision stays the same. |
+| 6a ([#2823](https://github.com/netclaw-dev/netclaw/pull/2823)) | Version 2 channel shape, the migration library, and upgrade tests | The runtime reads both shapes. A corpus proves that each decision stays the same. |
 | 6b | Migration at daemon startup, with a backup | An existing install moves to version 2 with no edit by the operator |
 | 7 | Init writes through the API | A guard test fails if code outside the daemon writes `netclaw.json` |
 
-The first stack holds the ADR, PR 1, and PR 6a. PR 1 and PR 6a need no open
-decision, and neither changes the behavior of an existing install.
+PR 1 needs no open decision. PR 6a builds on the proposals in open decisions 3,
+4, 10, 11, and 12, and the maintainer must confirm them before it merges.
+Neither PR changes the behavior of an existing install.
 
 ## Compatibility contract
 
@@ -208,7 +324,9 @@ decision, and neither changes the behavior of an existing install.
 - Downgrade has no support. The operator restores the backup and the old
   binaries.
 - `configVersion` goes up only for a real shape change.
-- A file with a version above the known version stops the daemon.
+- A file with a version above the known version is a config fault. Until PR 2b,
+  the daemon stops on it. After PR 2b, the daemon enters Setup and names the
+  version.
 - Nothing leaves the file automatically, except through a migration step.
 
 ## Open decisions
@@ -225,17 +343,35 @@ of the design work.
 7. Model roles: Main and Compaction are built in. The sub-agent default stays
    Compaction.
 8. New channels wait for PRs 1 to 4 for their config surface: yes.
-9. A config write in `Local` mode needs the local-control proof: yes.
-10. `DefaultChannelId`: remove the key and keep its effect. It admits one
-    channel at the Public audience.
+9. A config write in `Local` mode needs the local-control proof: yes. This
+   closes the `curl` path only. See item 14.
+10. `DefaultChannelId`: remove the key and keep its effect. The migration needs
+    an explicit audience for a channel that only this key admits, and it
+    refuses without one.
 11. MCP tool grants stay in the file in version 2: yes. An absent grant list
-    permits each tool of the server, and a released daemon ignores
-    `configVersion`.
-12. A version 1 environment key after the upgrade: the runtime reads both
-    shapes, so the key keeps its effect. Remove version 1 input in a named
-    later release.
+    permits each tool of the server (`ToolAudienceProfiles.cs:36-42`), and a
+    released daemon ignores `configVersion`.
+12. A version 1 channel key in a layer above the file: the migration refuses
+    and names the variable. The operator changes the variable, then the
+    migration runs at the next start. The runtime keeps reading version 1
+    input until a named later release.
 13. A file that the daemon cannot rewrite: run on the migrated result in
     memory, and report that at each start.
+14. **How the daemon tells the operator apart from the agent.** The agent's
+    shell can run the `netclaw` CLI, which can create a local-control proof.
+    Candidates: run the daemon and the agent's shell as different OS users;
+    accept writes only on a peer-credential socket and refuse the process tree
+    of a session; or require an interactive confirmation for an authority
+    change. A deny list of command text alone is not enough. This item blocks
+    PR 3a.
+15. Whether a paired device that is not the bootstrap device can write in a
+    remote exposure mode, and how an operator revokes a write token.
+16. Write rule 4 can stop an install that sets one list from two sources
+    today. Recommendation: report it as a doctor warning for one release, then
+    make it a fault.
+17. How the hash check of write rule 6 covers a write to `secrets.json`.
+18. How CLI writers and the API writer coexist during PRs 3a to 5. Two writers
+    with no shared lock can lose a change.
 
 ## Alternatives considered
 
@@ -258,6 +394,13 @@ rewrite.
 
 **Remove copied defaults in the migration.** A removal changes which value
 wins after a later default change. The operator must request it.
+`Slack.SocketMode: true` is the one exception, for the reason in the section
+"Version 2 file shape".
+
+**Map a doubtful channel to the most likely audience.** The migration could
+give a default-only channel `public`. That is wrong for a listed sender, who
+gets Team today. A refusal costs nothing, because the runtime still reads
+version 1.
 
 ## Consequences
 
@@ -267,9 +410,12 @@ wins after a later default change. The operator must request it.
 - The daemon becomes a required part of each config change. `netclaw init`
   starts the daemon before it writes.
 - The write API is a new authority surface. It needs a named authorization
-  policy, a new local-control operation, and an audit record.
-- The runtime reads two channel shapes for a time. That costs one
-  normalization point and its tests.
+  policy, a new local-control operation, an audit record, and an answer to
+  open decision 14.
+- The runtime reads two channel shapes for a time. That costs one binder and
+  its tests.
+- Until PR 4, the TUI channel editor cannot edit a version 2 section. It shows
+  that section as read-only.
 - The Configuration Schema Sync Rule in `CLAUDE.md` tells a contributor to add
   a schema default so that the fix resolver can insert it. That rule writes a
   default into the file, so it needs new text when PR 3a merges.
@@ -277,7 +423,7 @@ wins after a later default change. The operator must request it.
 ## Basis and limits
 
 Four code audits read the `dev` branch at commit `a5933463c` on 2026-12-01.
-They built nothing and ran nothing. Three claims need a run before work depends
-on them: the deletion of a key in a different letter case by `doctor --fix`,
-the replacement of `devices.json` after a parse failure, and the Operator
-identity of a loopback request from the agent's shell in `Local` mode.
+An adversarial review then checked this record against the code. The audits
+and the review built nothing and ran nothing. Two claims need a run before work
+depends on them: the deletion of a key in a different letter case by
+`doctor --fix`, and the replacement of `devices.json` after a parse failure.
