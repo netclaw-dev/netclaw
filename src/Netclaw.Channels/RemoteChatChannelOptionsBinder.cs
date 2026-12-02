@@ -117,33 +117,43 @@ public static class RemoteChatChannelOptionsBinder
         // SlackChannel resolves DefaultChannelName through the Slack API and
         // admits the channel it finds. In version 2 only Channels admits a
         // channel, so the name is not allowed.
-        if (HasValue(section.GetSection(K.DefaultChannelName)))
+        // SlackChannel ignores a blank or whitespace-only name, so it does not count.
+        var defaultChannelName = section.GetSection(K.DefaultChannelName);
+        if (!string.IsNullOrWhiteSpace(defaultChannelName.Value) || defaultChannelName.GetChildren().Any())
         {
             throw new RemoteChatChannelConfigurationException(
                 $"Configuration section '{path}' uses the version 2 channel shape, so it cannot set {K.DefaultChannelName}. "
                 + $"Put the channel ID in {K.Channels} and remove {K.DefaultChannelName}.");
         }
 
+        var channelsSection = section.GetSection(K.Channels);
+        RequireObject(channelsSection);
         var channels = new List<(string Id, string Audience, bool? MentionRequired)>();
-        foreach (var child in section.GetSection(K.Channels).GetChildren())
+        foreach (var child in channelsSection.GetChildren())
         {
             var entryPath = $"{path}:{K.Channels}:{child.Key}";
             RejectBlankId(child.Key, entryPath);
+            RequireObject(child);
             RejectUnknownKeys(child, entryPath, K.Audience, K.MentionRequiredInThread);
             channels.Add((child.Key, RequireAudience(child, entryPath), ReadOptionalBool(child, K.MentionRequiredInThread, entryPath)));
         }
 
         var directMessages = section.GetSection(K.DirectMessages);
+        RequireObject(directMessages);
         RejectUnknownKeys(directMessages, $"{path}:{K.DirectMessages}", K.Audience, K.Conversations);
+        RequireScalar(directMessages.GetSection(K.Audience));
         string? dmAudience = null;
         if (directMessages[K.Audience] is { } dmAudienceText)
             dmAudience = ValidateAudience(dmAudienceText, $"{path}:{K.DirectMessages}:{K.Audience}");
 
+        var conversationsSection = directMessages.GetSection(K.Conversations);
+        RequireObject(conversationsSection);
         var conversations = new List<(string Id, string Audience)>();
-        foreach (var child in directMessages.GetSection(K.Conversations).GetChildren())
+        foreach (var child in conversationsSection.GetChildren())
         {
             var entryPath = $"{path}:{K.DirectMessages}:{K.Conversations}:{child.Key}";
             RejectBlankId(child.Key, entryPath);
+            RequireObject(child);
             RejectUnknownKeys(child, entryPath, K.Audience);
             conversations.Add((child.Key, RequireAudience(child, entryPath)));
         }
@@ -189,8 +199,33 @@ public static class RemoteChatChannelOptionsBinder
             string.Equals(relativeKey, v1Key, StringComparison.OrdinalIgnoreCase)
             || relativeKey.StartsWith(v1Key + ConfigurationPath.KeyDelimiter, StringComparison.OrdinalIgnoreCase));
 
+    /// <summary>
+    /// A key that must hold an object, but holds a scalar from any layer (for
+    /// example <c>NETCLAW_Slack__DirectMessages=public</c>). The .NET binder
+    /// ignores such a value, so a rule would silently drop. Reject it.
+    /// </summary>
+    private static void RequireObject(IConfigurationSection section)
+    {
+        if (!string.IsNullOrEmpty(section.Value))
+        {
+            throw new RemoteChatChannelConfigurationException(
+                $"Configuration key '{section.Path}' must be an object, but it holds the value '{section.Value}'.");
+        }
+    }
+
+    /// <summary>
+    /// A key that must hold a value, but holds an object. Reading it returns
+    /// null, so a rule would silently drop. Reject it.
+    /// </summary>
+    private static void RequireScalar(IConfigurationSection section)
+    {
+        if (section.GetChildren().Any())
+            throw new RemoteChatChannelConfigurationException($"Configuration key '{section.Path}' must be a value, not an object or array.");
+    }
+
     private static string RequireAudience(IConfigurationSection entry, string entryPath)
     {
+        RequireScalar(entry.GetSection(K.Audience));
         var text = entry[K.Audience];
         if (text is null)
         {
@@ -235,14 +270,19 @@ public static class RemoteChatChannelOptionsBinder
 
     private static bool? ReadOptionalBool(IConfigurationSection entry, string key, string entryPath)
     {
+        RequireScalar(entry.GetSection(key));
         var text = entry[key];
         if (text is null)
             return null;
 
-        return bool.TryParse(text, out var value)
-            ? value
-            : throw new RemoteChatChannelConfigurationException(
-                $"Configuration key '{entryPath}:{key}' is '{text}'. Set it to true or false.");
+        // The JSON provider writes a JSON boolean as "True" or "False".
+        if (string.Equals(text, "true", StringComparison.OrdinalIgnoreCase))
+            return true;
+        if (string.Equals(text, "false", StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        throw new RemoteChatChannelConfigurationException(
+            $"Configuration key '{entryPath}:{key}' is '{text}'. Set it to true or false.");
     }
 
     private static void RejectBlankId(string id, string entryPath)
