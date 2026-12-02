@@ -1,0 +1,1795 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.netclaw.local/config/v2",
+  "title": "Netclaw Config v2",
+  "type": "object",
+  "required": [
+    "configVersion"
+  ],
+  "properties": {
+    "configVersion": {
+      "type": "integer",
+      "const": 2
+    },
+    "Slack": {
+      "type": "object",
+      "properties": {
+        "Enabled": {
+          "type": "boolean"
+        },
+        "SocketMode": {
+          "type": "boolean"
+        },
+        "DefaultChannelName": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "MentionOnly": {
+          "type": "boolean"
+        },
+        "AllowDirectMessages": {
+          "type": "boolean"
+        },
+        "MentionRequiredInDm": {
+          "type": "boolean"
+        },
+        "AllowedUserIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "Channels": {
+          "$ref": "#/$defs/RemoteChatChannels"
+        },
+        "DirectMessages": {
+          "$ref": "#/$defs/RemoteChatDirectMessages"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Discord": {
+      "type": "object",
+      "properties": {
+        "Enabled": {
+          "type": "boolean"
+        },
+        "AllowDirectMessages": {
+          "type": "boolean"
+        },
+        "MentionOnly": {
+          "type": "boolean",
+          "default": true
+        },
+        "MentionRequiredInDm": {
+          "type": "boolean",
+          "default": false
+        },
+        "AllowedUserIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "Channels": {
+          "$ref": "#/$defs/RemoteChatChannels"
+        },
+        "DirectMessages": {
+          "$ref": "#/$defs/RemoteChatDirectMessages"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Mattermost": {
+      "type": "object",
+      "properties": {
+        "Enabled": {
+          "type": "boolean"
+        },
+        "ServerUrl": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uri",
+          "description": "Base URL of the Mattermost server (e.g. https://mm.example.com)."
+        },
+        "CallbackUrl": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uri",
+          "description": "URL that Mattermost can reach for interactive button callbacks (e.g. http://netclaw-host:5199/api/mattermost/actions). When unset, approvals use the text-reply fallback."
+        },
+        "AllowDirectMessages": {
+          "type": "boolean"
+        },
+        "MentionOnly": {
+          "type": "boolean",
+          "default": true
+        },
+        "MentionRequiredInDm": {
+          "type": "boolean",
+          "default": false
+        },
+        "AllowedUserIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "Channels": {
+          "$ref": "#/$defs/RemoteChatChannels"
+        },
+        "DirectMessages": {
+          "$ref": "#/$defs/RemoteChatDirectMessages"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Logging": {
+      "type": "object",
+      "properties": {
+        "LogLevel": {
+          "type": "object",
+          "properties": {
+            "Default": {
+              "type": "string",
+              "enum": [
+                "Trace",
+                "Debug",
+                "Information",
+                "Warning",
+                "Error",
+                "Critical",
+                "None"
+              ]
+            }
+          },
+          "additionalProperties": true
+        },
+        "Console": {
+          "type": "object",
+          "properties": {
+            "Enabled": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": true
+    },
+    "Telemetry": {
+      "type": "object",
+      "properties": {
+        "Enabled": {
+          "type": "boolean"
+        },
+        "Otlp": {
+          "type": "object",
+          "properties": {
+            "Endpoint": {
+              "type": "string",
+              "format": "uri"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "Persistence": false,
+    "Session": {
+      "type": "object",
+      "description": "Operator-facing session configuration.",
+      "properties": {
+        "MaxToolIterationsPerTurn": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 500,
+          "default": 60,
+          "description": "Legacy field retained for configuration compatibility. Exact recurrence rules replace the fixed iteration ceiling."
+        },
+        "MemoryObserverIdleSeconds": {
+          "type": "integer",
+          "minimum": 10,
+          "description": "Idle seconds before memory observer triggers distillation."
+        },
+        "IdleTimeout": {
+          "type": "string",
+          "default": "01:00:00",
+          "description": "Session idle timeout in HH:mm:ss format. Set to 00:00:00 to disable."
+        },
+        "TurnLlmTimeoutSeconds": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Timeout in seconds for the primary per-turn LLM streaming call."
+        },
+        "ToolExecutionTimeoutSeconds": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Per-tool-call inactivity budget in seconds: a tool call must produce its first result (or stream item) within this time, and each later item resets it."
+        },
+        "SidecarLlmTimeoutSeconds": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Timeout in seconds for sidecar LLM calls (title, memory, compaction)."
+        },
+        "FirstTokenTimeoutSeconds": {
+          "type": "integer",
+          "minimum": 10,
+          "maximum": 1800,
+          "default": 600,
+          "description": "Maximum silence in seconds between consecutive LLM streaming deltas. After the first delta arrives, the watchdog uses this as the inter-delta timeout (timer resets on each delta)."
+        },
+        "PrefillTimeoutSeconds": {
+          "type": "integer",
+          "minimum": 60,
+          "maximum": 7200,
+          "default": 1800,
+          "description": "Maximum time in seconds to wait for the first streaming delta from the LLM. Covers queue wait and prompt prefill on self-hosted backends. After the first delta, the watchdog switches to FirstTokenTimeoutSeconds."
+        },
+        "NoProgressTimeoutSeconds": {
+          "type": "integer",
+          "minimum": 60,
+          "maximum": 7200,
+          "default": 1200,
+          "description": "Hard ceiling in seconds on time without substantive output. Reset only by real streaming tokens — content-free keepalives never extend it — so a backend that heartbeats forever without producing a token is killed once this elapses. Catches a wedged stream the prefill/first-token liveness watchdog cannot, because keepalives refresh those. The value also sets the thinking cap: one model call that streams only thinking, with no answer text and no tool call, stops at three times this value."
+        },
+        "Tuning": {
+          "type": "object",
+          "description": "Internal tuning constants. Not part of the documented operator surface.",
+          "properties": {
+            "CompactionThreshold": {
+              "type": "number",
+              "minimum": 0.1,
+              "maximum": 1.0
+            },
+            "SnapshotInterval": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "KeepRecentToolResults": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "MaxInlineToolResultChars": {
+              "type": "integer",
+              "minimum": 100
+            },
+            "DiscoveredToolRetentionTurns": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "DiscoveredToolMaxCount": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "KeepRecentMessages": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "TitleGenerationInterval": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "DeterministicRetrievalEnabled": {
+              "type": "boolean"
+            },
+            "MemoryDistillationTurnInterval": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 5,
+              "description": "Completed turns between memory distillation runs during a long active session. The idle timeout still applies. Set to 0 to disable."
+            },
+            "MaxToolDescriptionChars": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 2048,
+              "description": "Maximum characters kept from an MCP tool description. Longer descriptions are truncated when the tool is registered. Set to 0 to disable truncation."
+            },
+            "MaxToolSchemaWarnChars": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 8000,
+              "description": "Size in characters of an MCP tool schema above which the daemon logs a warning. The schema itself is never truncated. Set to 0 to disable the warning."
+            },
+            "MinimumRecallCompositeScore": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": 0,
+              "description": "Optional override for the minimum composite score a memory must reach to be injected via automatic recall. When omitted, the coordinator uses a built-in default. Power-user knob; set to 0 to effectively disable the floor."
+            },
+            "MaxRecallInjectedChars": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 2000,
+              "description": "Character budget for memory content injected by automatic recall per turn. Items are admitted in rank order until the budget is exhausted; whole items are dropped, never truncated. Set to 0 to disable."
+            },
+            "StreamingRetryPolicy": {
+              "type": "object",
+              "description": "Retry policy for transient streaming LLM failures (HTTP 408, 429 and 5xx). It applies only before the first streamed data arrives.",
+              "properties": {
+                "MaxRetries": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "default": 3,
+                  "description": "Maximum number of retries after the first attempt."
+                },
+                "BaseDelay": {
+                  "type": "string",
+                  "pattern": "^(\\d+\\.)?\\d{1,2}:\\d{2}:\\d{2}(\\.\\d{1,7})?$",
+                  "default": "00:00:01",
+                  "description": "Delay before the first retry in HH:mm:ss format. The delay doubles on each retry, with jitter."
+                },
+                "MaxDelay": {
+                  "type": "string",
+                  "pattern": "^(\\d+\\.)?\\d{1,2}:\\d{2}:\\d{2}(\\.\\d{1,7})?$",
+                  "default": "00:00:30",
+                  "description": "Upper limit on the delay between retries in HH:mm:ss format."
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "Security": {
+      "type": "object",
+      "description": "Trust-context security policy defaults.",
+      "properties": {
+        "DeploymentPosture": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "Public",
+            "Team",
+            "Personal",
+            null
+          ]
+        },
+        "ShellExecutionMode": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "Off",
+            "SandboxOnly",
+            "HostAllowed",
+            null
+          ]
+        },
+        "StrictDefaults": {
+          "type": "boolean",
+          "default": true
+        }
+      },
+      "additionalProperties": false
+    },
+    "Tools": {
+      "type": "object",
+      "properties": {
+        "ShellMode": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "Off",
+            "SandboxOnly",
+            "HostAllowed",
+            null
+          ]
+        },
+        "MaxOutputChars": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 256000,
+          "description": "Capture ceiling for tool output: the maximum characters captured in bounded memory to become the full-output spill file written under the session directory when a result exceeds the inline budget. This is NOT what the model sees inline — that is Session.Tuning.MaxInlineToolResultChars (plus any per-tool override). Output beyond this ceiling is discarded while the source keeps draining (so a live child process never deadlocks), and the spill is a head+tail view."
+        },
+        "AudienceProfiles": {
+          "$ref": "#/$defs/ToolAudienceProfiles"
+        },
+        "WebFetch": {
+          "type": "object",
+          "properties": {
+            "RequireHttps": {
+              "type": "boolean",
+              "default": true,
+              "description": "When true, web_fetch rejects plain HTTP URLs unless the host is in HttpAllowList."
+            },
+            "HttpAllowList": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                {
+                  "enum": [
+                    null,
+                    {},
+                    ""
+                  ]
+                }
+              ],
+              "default": [
+                "localhost",
+                "127.0.0.1",
+                "::1",
+                "[::1]"
+              ],
+              "description": "Hosts allowed to use plain HTTP when RequireHttps is true. Default includes loopback addresses. A null, {} or \"\" value gives an empty list; only an absent key gives the default."
+            }
+          },
+          "additionalProperties": false
+        },
+        "HardDenyPatterns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Additional shell command patterns to add to the hard deny list. Verb-chain prefixes that are categorically blocked and cannot be approved."
+        }
+      },
+      "additionalProperties": false
+    },
+    "Providers": {
+      "type": "object",
+      "description": "LLM provider connections. Each key is a provider name that Models definitions refer to.",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "Type": {
+            "type": "string",
+            "default": "ollama",
+            "description": "Provider type, for example ollama, openai-compatible, openrouter, openai, anthropic, deepseek, github-copilot or veniceai."
+          },
+          "Endpoint": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Base URL of the provider API. Leave empty to use the provider's own default."
+          },
+          "AuthMethod": {
+            "type": "string",
+            "enum": [
+              "None",
+              "ApiKey",
+              "OAuthDevice",
+              "OAuthPkce"
+            ],
+            "default": "None",
+            "description": "How Netclaw authenticates to the provider."
+          },
+          "ApiKey": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Provider API key. Store it in secrets.json."
+          },
+          "OAuthAccessToken": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "OAuth access token. Netclaw writes it to secrets.json when you sign in with an OAuth auth method."
+          },
+          "OAuthRefreshToken": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "OAuth refresh token. Netclaw writes it to secrets.json when you sign in with an OAuth auth method."
+          },
+          "OAuthAccountId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "OAuth account identifier. Netclaw writes it to secrets.json when you sign in with an OAuth auth method."
+          },
+          "OAuthTokenExpiry": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Expiry time of the OAuth access token in ISO 8601 format. Netclaw writes it to secrets.json when you sign in with an OAuth auth method. A key in netclaw.json is retired. Run netclaw doctor --fix to move it."
+          },
+          "VendorOptions": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Provider-specific non-secret options, for example GitHubHost and GitHubApiBase for github-copilot.",
+            "additionalProperties": true
+          }
+        },
+        "additionalProperties": true
+      }
+    },
+    "Models": {
+      "description": "Named model definitions and role assignments. The legacy inline role shape remains accepted for upgrades.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "Main": {
+              "$ref": "#/$defs/ModelReference"
+            },
+            "Fallback": {
+              "$ref": "#/$defs/ModelReference"
+            },
+            "Compaction": {
+              "$ref": "#/$defs/ModelReference"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "Definitions",
+            "Roles"
+          ],
+          "properties": {
+            "Definitions": {
+              "type": "object",
+              "minProperties": 1,
+              "additionalProperties": {
+                "$ref": "#/$defs/ModelReference"
+              }
+            },
+            "Roles": {
+              "type": "object",
+              "required": [
+                "Main"
+              ],
+              "properties": {
+                "Main": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "Fallback": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "Compaction": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "Memory": {
+      "type": "object",
+      "description": "Cross-session memory configuration.",
+      "properties": {
+        "Enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "When false, the entire cross-session memory subsystem is disabled."
+        },
+        "RecallTimeoutMs": {
+          "type": "integer",
+          "minimum": 50,
+          "maximum": 10000,
+          "default": 300,
+          "description": "Automatic recall timeout budget in milliseconds."
+        },
+        "AutoRecallMaxItems": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10,
+          "default": 3,
+          "description": "Maximum number of memory items auto-injected per turn."
+        },
+        "Embeddings": {
+          "type": "object",
+          "description": "In-process ONNX embedding runtime settings (memory-core-redesign).",
+          "properties": {
+            "Enabled": {
+              "type": "boolean",
+              "default": true,
+              "description": "When true, the daemon provisions the embedding model, computes embeddings, uses semantic curation nomination and hybrid recall, and enables the relevance gate unless explicitly disabled."
+            },
+            "ModelId": {
+              "type": "string",
+              "default": "snowflake-arctic-embed-m-int8",
+              "description": "Allowlisted embedding model id. An id absent from the in-code allowlist is a configuration error. Defaults to the int8/uint8 quantized artifact, measured as a strict retrieval-quality improvement over the fp32 snowflake-arctic-embed-m weights it is quantized from (not merely a size/latency tradeoff), at ~57% less steady-state RSS. fp32 (snowflake-arctic-embed-m) and mxbai-embed-large-v1 remain allowlisted as explicit alternatives."
+            },
+            "AutoDownload": {
+              "type": "boolean",
+              "default": true,
+              "description": "When true, downloads the model artifact at daemon startup if not already provisioned. When false, a missing model degrades loudly instead of fetching over the network."
+            }
+          },
+          "additionalProperties": false
+        },
+        "Curation": {
+          "type": "object",
+          "description": "Write-side curation settings: embedding kNN nominator and curation LLM call (memory-core-redesign Slice 3).",
+          "properties": {
+            "NominatorSimilarityThreshold": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1,
+              "default": 0.86,
+              "description": "Embedding cosine similarity threshold above which an existing memory is nominated for the curator LLM to adjudicate."
+            },
+            "NominatorK": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50,
+              "default": 5,
+              "description": "Maximum number of nearest-neighbor nominees the kNN nominator shortlists per proposal."
+            },
+            "LlmMaxOutputTokens": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 4096,
+              "description": "Maximum output tokens for the curation LLM call. Sized generously — the token cap is a defense-in-depth bound, not the primary control."
+            },
+            "LlmTimeoutSeconds": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 300,
+              "default": 60,
+              "description": "Wall-clock timeout in seconds for the curation LLM call."
+            }
+          },
+          "additionalProperties": false
+        },
+        "Recall": {
+          "type": "object",
+          "description": "Read-side hybrid recall settings: weighted lexical/vector fusion and the absolute cosine floor (memory-core-redesign Slice 4).",
+          "properties": {
+            "VectorWeight": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1,
+              "default": 0.7,
+              "description": "Weight applied to a candidate's cosine similarity in the hybrid fusion score."
+            },
+            "LexicalWeight": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1,
+              "default": 0.3,
+              "description": "Weight applied to a candidate's squashed lexical selector score in the hybrid fusion score."
+            },
+            "MinCosineSimilarity": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 1,
+              "description": "Absolute relevance floor: when a query vector is available, any candidate below this cosine similarity is dropped before ranking, regardless of source. When null (default), the effective floor follows the active embedding model's manifest-carried calibration (0.24 for the shipped default snowflake-arctic-embed-m-int8 prefixed encoding; also 0.24 for the fp32 snowflake-arctic-embed-m prefixed encoding). The value is model- and encoding-specific — cosine distributions shift materially when a model's documented query prefix is adopted or removed, so a value pinned for one model/encoding must never be carried into another without re-running the calibration procedure."
+            },
+            "RecencyHalfLifeDays": {
+              "type": "number",
+              "minimum": 1,
+              "maximum": 3650,
+              "default": 30,
+              "description": "Half-life in days for the recency-decay multiplier applied to a candidate's fused score in hybrid mode, floor-bounded at 0.85."
+            },
+            "RelevanceGate": {
+              "type": "object",
+              "description": "Post-floor cross-encoder relevance gate settings (memory-relevance-gate).",
+              "properties": {
+                "Enabled": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ],
+                  "description": "When null (default), the gate follows Memory.Embeddings.Enabled. An explicit true/false overrides that, independent of the embeddings switch."
+                },
+                "Threshold": {
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "minimum": 0,
+                  "maximum": 1,
+                  "description": "When null (default), the active threshold follows the provisioned relevance model's manifest-carried calibrated threshold (S*=0.02 for ms-marco-minilm-l-6-v2). An explicit value overrides it."
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "Search": {
+      "type": "object",
+      "description": "Web search backend configuration.",
+      "properties": {
+        "Enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "When false, the web search subsystem is disabled."
+        },
+        "Backend": {
+          "type": "string",
+          "enum": [
+            "duckduckgo",
+            "brave",
+            "searxng"
+          ],
+          "default": "duckduckgo",
+          "description": "Search backend identifier."
+        },
+        "BraveApiKey": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Brave Search API key. Required when Backend is Brave. Stored in secrets.json."
+        },
+        "SearXngEndpoint": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "SearXNG instance base URL. Required when Backend is SearXng."
+        }
+      },
+      "additionalProperties": false
+    },
+    "SkillSync": {
+      "type": "object",
+      "description": "Skill index access behavior.",
+      "properties": {
+        "Enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "When false, skill index tools are unavailable to the session."
+        }
+      },
+      "additionalProperties": false
+    },
+    "ExternalSkills": {
+      "type": "object",
+      "description": "External skill directory sources (Claude Code, Open Code, custom paths).",
+      "properties": {
+        "Sources": {
+          "type": "array",
+          "description": "Ordered list of external skill sources. Precedence follows list order; native Netclaw skills always win.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "Name": {
+                "type": "string",
+                "description": "Unique identifier for this source (e.g., 'claude-code', 'team-skills')."
+              },
+              "Path": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Absolute path to the skill directory. Mutually exclusive with WellKnown."
+              },
+              "WellKnown": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "claude-code",
+                  "open-code",
+                  null
+                ],
+                "description": "Well-known source alias. Resolves to a standard path automatically."
+              },
+              "Enabled": {
+                "type": "boolean",
+                "default": true,
+                "description": "Whether this source is active."
+              },
+              "AllowSymlinks": {
+                "type": "boolean",
+                "default": false,
+                "description": "Whether to follow symlinks in this directory. Resolved paths are still validated to stay within the source root."
+              }
+            },
+            "required": [
+              "Name"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "SkillFeeds": {
+      "type": "object",
+      "description": "Private skill server feeds. Skills are synced from these servers at startup and periodically.",
+      "properties": {
+        "SyncIntervalMinutes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1440,
+          "default": 60,
+          "description": "How often (in minutes) to re-check feeds for updated skills. 0 disables periodic sync."
+        },
+        "Feeds": {
+          "type": "array",
+          "description": "Ordered list of skill server feeds. Earlier feeds win on name collisions.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "Name": {
+                "type": "string",
+                "pattern": "^[a-z0-9-]+$",
+                "description": "Unique feed identifier (used as directory name). Lowercase alphanumeric and hyphens."
+              },
+              "Url": {
+                "type": "string",
+                "format": "uri",
+                "description": "Skill server base URL (e.g., https://skills.corp.com)."
+              },
+              "ApiKey": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Optional Bearer token for authenticated access. Supports ENC: prefix."
+              },
+              "Enabled": {
+                "type": "boolean",
+                "default": true,
+                "description": "Whether this feed is active."
+              },
+              "TimeoutSeconds": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 300,
+                "default": 30,
+                "description": "HTTP timeout in seconds for requests to this feed."
+              }
+            },
+            "required": [
+              "Name",
+              "Url"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "SubAgents": {
+      "type": "object",
+      "description": "Timeout configuration for subagent execution (seconds).",
+      "properties": {
+        "Enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "When false, the subagent subsystem is disabled."
+        },
+        "PrefillTimeoutSeconds": {
+          "type": "integer",
+          "minimum": 5,
+          "maximum": 3600,
+          "default": 1800,
+          "description": "Generous wait-for-first-delta budget (seconds) covering queue wait and cold prefill for sub-agent LLM calls, mirroring Session.PrefillTimeoutSeconds. Content-free prompt_progress keepalives refresh it; after the first substantive delta the Session.FirstTokenTimeoutSeconds inter-delta budget applies. A per-agent definition may override via prefillTimeoutSeconds frontmatter."
+        },
+        "NoProgressTimeoutSeconds": {
+          "type": "integer",
+          "minimum": 60,
+          "maximum": 7200,
+          "default": 1200,
+          "description": "Hard ceiling (seconds) on time without substantive output for sub-agent LLM calls, mirroring Session.NoProgressTimeoutSeconds. Reset only by real streaming tokens — content-free keepalives never extend it — so a backend that heartbeats forever without producing a token is killed once this elapses. The value also sets the sub-agent thinking cap: one model call that streams only thinking, with no answer text and no tool call, stops at three times this value."
+        }
+      },
+      "additionalProperties": false
+    },
+    "Notifications": {
+      "type": "object",
+      "description": "Operational alert notification configuration.",
+      "properties": {
+        "Webhooks": {
+          "type": [
+            "object",
+            "array"
+          ],
+          "description": "Webhook targets for operational notifications, keyed by webhook name. Empty = logging only. Url and header values normally live in secrets.json under the same key. The old list shape still loads; `netclaw doctor --fix` converts it.",
+          "additionalProperties": {
+            "$ref": "#/$defs/NotificationWebhook"
+          },
+          "items": {
+            "$ref": "#/$defs/NotificationWebhook"
+          }
+        },
+        "DeduplicationWindowSeconds": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3600,
+          "default": 300,
+          "description": "Minimum interval in seconds between duplicate alerts of the same type."
+        },
+        "MaxRetries": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10,
+          "default": 2,
+          "description": "Number of delivery retries per webhook target before giving up."
+        },
+        "TimeoutSeconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 60,
+          "default": 10,
+          "description": "HTTP timeout in seconds for each webhook POST attempt."
+        }
+      },
+      "additionalProperties": false
+    },
+    "Webhooks": {
+      "type": "object",
+      "description": "Inbound webhook feature settings. Individual route definitions live under ~/.netclaw/config/webhooks/*.json.",
+      "properties": {
+        "Enabled": {
+          "type": "boolean",
+          "default": false
+        },
+        "ExecutionTimeoutSeconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3600,
+          "default": 300
+        }
+      },
+      "additionalProperties": false
+    },
+    "Scheduling": {
+      "type": "object",
+      "description": "Scheduling and reminders subsystem configuration.",
+      "properties": {
+        "Enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "When false, the scheduling subsystem is disabled. Reminder and scheduling tools are not registered."
+        }
+      },
+      "additionalProperties": false
+    },
+    "Retention": {
+      "type": "object",
+      "description": "How long the daemon keeps data before a scheduled clean-up deletes it.",
+      "properties": {
+        "Logs": {
+          "type": "object",
+          "properties": {
+            "Days": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 36500,
+              "default": 14,
+              "description": "Days to keep daemon-yyyy-MM-dd.log and crash-*.log files in the logs directory. The daemon deletes older files shortly after it starts and every 12 hours; the newest 3 daemon logs and the newest 3 crash logs are always kept. 0 keeps them forever. Per-session logs are not affected."
+            }
+          },
+          "additionalProperties": true
+        }
+      },
+      "additionalProperties": true
+    },
+    "Daemon": {
+      "type": "object",
+      "description": "Daemon network and exposure configuration.",
+      "properties": {
+        "Host": {
+          "type": "string",
+          "default": "127.0.0.1",
+          "description": "IP address the daemon binds to. Defaults to loopback (127.0.0.1)."
+        },
+        "Port": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535,
+          "default": 5199,
+          "description": "TCP port the daemon listens on. Defaults to 5199."
+        },
+        "ExposureMode": {
+          "type": "string",
+          "enum": [
+            "local",
+            "reverse-proxy",
+            "tailscale-serve",
+            "tailscale-funnel",
+            "cloudflare-tunnel"
+          ],
+          "default": "local",
+          "description": "Tunnel infrastructure in front of the daemon. Defaults to local (loopback only, no tunnel)."
+        },
+        "TrustedProxies": {
+          "type": "array",
+          "default": [],
+          "description": "Explicitly trusted reverse-proxy source IPs or CIDR ranges. Required for reverse-proxy mode.",
+          "items": {
+            "type": "string",
+            "pattern": "^(?:(?:\\d{1,3}\\.){3}\\d{1,3}(?:\\/(?:[0-9]|[12][0-9]|3[0-2]))?|(?:[0-9A-Fa-f:]+:+)+[0-9A-Fa-f]+(?:\\/(?:[0-9]|[1-9][0-9]|1[01][0-9]|12[0-8]))?)$"
+          }
+        },
+        "SkipTunnelProcessCheck": {
+          "type": "boolean",
+          "default": false,
+          "description": "When true, skips the local tunnel-process prerequisite check for tunnel-backed exposure modes. Use only for sidecar or host-managed tunnel topologies."
+        },
+        "DisableSelfUpdate": {
+          "type": "boolean",
+          "default": false,
+          "description": "When true, in-place binary self-update via 'netclaw update' is blocked. Update availability checks still run. Intended for container deployments where the image tag is the version."
+        },
+        "UpdateChannel": {
+          "type": "string",
+          "enum": [
+            "stable",
+            "beta"
+          ],
+          "default": "stable",
+          "description": "Release channel the update check follows. 'stable' (default) only sees stable releases; 'beta' opts into prereleases and rolls onto a stable release once it supersedes a beta. Stable clients are never offered a prerelease."
+        }
+      },
+      "additionalProperties": false
+    },
+    "Workspaces": {
+      "type": "object",
+      "description": "Project workspace configuration.",
+      "properties": {
+        "Directory": {
+          "type": "string",
+          "description": "Root directory for project workspaces. Projects are git repos with an AGENTS.md, potentially nested at any depth. Defaults to ~/.netclaw/workspaces."
+        }
+      },
+      "additionalProperties": false
+    },
+    "McpServers": {
+      "type": "object",
+      "description": "MCP server profiles keyed by name.",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "Transport": {
+            "type": "string",
+            "enum": [
+              "stdio",
+              "sse",
+              "http"
+            ],
+            "default": "stdio"
+          },
+          "Command": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "Arguments": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "Url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uri"
+          },
+          "EnvironmentVariables": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "Headers": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "Enabled": {
+            "type": "boolean",
+            "default": true
+          },
+          "GrantCategory": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "OAuthClientId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "OAuthClientSecret": false,
+          "OAuthScope": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": true,
+  "$defs": {
+    "NotificationWebhook": {
+      "type": "object",
+      "description": "One notification webhook. Url is optional here because secrets.json can supply it; the daemon stops at startup when no source does.",
+      "properties": {
+        "Url": {
+          "type": "string",
+          "format": "uri"
+        },
+        "Name": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Old list shape only. The key names the webhook in the keyed shape."
+        },
+        "Headers": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "Format": {
+          "type": "string",
+          "enum": [
+            "Generic",
+            "Slack"
+          ],
+          "default": "Generic",
+          "description": "Payload format for this webhook target. Generic = JSON envelope; Slack = Block Kit format."
+        }
+      },
+      "additionalProperties": false
+    },
+    "ToolProfileMode": {
+      "type": "string",
+      "enum": [
+        "Allowlist",
+        "All"
+      ]
+    },
+    "ToolFilesystemMode": {
+      "type": "string",
+      "enum": [
+        "None",
+        "Roots",
+        "All"
+      ]
+    },
+    "ToolFilesystemAccessProfile": {
+      "type": "object",
+      "properties": {
+        "Mode": {
+          "$ref": "#/$defs/ToolFilesystemMode"
+        },
+        "Roots": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            {
+              "enum": [
+                null,
+                {},
+                ""
+              ]
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "ToolAudienceProfile": {
+      "type": "object",
+      "properties": {
+        "ToolsMode": {
+          "$ref": "#/$defs/ToolProfileMode"
+        },
+        "AllowedTools": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            {
+              "enum": [
+                null,
+                {},
+                ""
+              ]
+            }
+          ]
+        },
+        "McpServersMode": {
+          "$ref": "#/$defs/ToolProfileMode"
+        },
+        "AllowedMcpServers": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            {
+              "enum": [
+                null,
+                {},
+                ""
+              ]
+            }
+          ]
+        },
+        "McpServerToolGrants": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Per-server tool allowlists. Keys are server names, values are arrays of allowed tool names. Servers not listed expose all tools.",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "ReadFiles": {
+          "$ref": "#/$defs/ToolFilesystemAccessProfile"
+        },
+        "WriteFiles": {
+          "$ref": "#/$defs/ToolFilesystemAccessProfile"
+        },
+        "AttachFiles": {
+          "$ref": "#/$defs/ToolFilesystemAccessProfile"
+        },
+        "ApprovalPolicy": {
+          "$ref": "#/$defs/ToolApprovalConfig"
+        },
+        "ChannelAttachments": {
+          "$ref": "#/$defs/ChannelAttachmentPolicy"
+        }
+      },
+      "additionalProperties": false
+    },
+    "AttachmentCategory": {
+      "type": "string",
+      "enum": [
+        "Image",
+        "Pdf",
+        "Document",
+        "Archive",
+        "Media",
+        "Other"
+      ],
+      "description": "Coarse MIME classification used for per-audience attachment policy."
+    },
+    "ChannelAttachmentPolicy": {
+      "type": "object",
+      "description": "Per-audience inbound channel attachment policy. Channel adapters query this before downloading or delivering any user-uploaded file.",
+      "properties": {
+        "AllowedCategories": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AttachmentCategory"
+              }
+            },
+            {
+              "enum": [
+                null,
+                {},
+                ""
+              ]
+            }
+          ],
+          "description": "Attachment categories permitted for this audience. Empty (including null, {} or \"\") rejects all inbound attachments. When the key is absent, Public allows Image, Team allows everything except Other, and Personal allows every category."
+        },
+        "MaxFileBytes": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 26214400,
+          "description": "Maximum per-file size in bytes. Files whose transport-reported size exceeds this are rejected before download. Default: 25 MiB."
+        },
+        "MaxFilesPerMessage": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 10,
+          "description": "Maximum number of attachments accepted on a single inbound message. Messages exceeding this have all attachments rejected."
+        }
+      },
+      "additionalProperties": false
+    },
+    "ToolApprovalConfig": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "description": "Per-audience tool approval gate configuration. Controls which tools require interactive user approval before execution.",
+      "properties": {
+        "DefaultMode": {
+          "type": "string",
+          "enum": [
+            "Auto",
+            "Approval",
+            "Deny"
+          ],
+          "default": "Auto",
+          "description": "Default approval mode for tools not explicitly overridden."
+        },
+        "ToolOverrides": {
+          "type": [
+            "object",
+            "null",
+            "array",
+            "string"
+          ],
+          "maxItems": 0,
+          "maxLength": 0,
+          "default": {},
+          "description": "Per-tool approval mode overrides. Keys are tool names, matched without regard to case (e.g., shell_execute, file_write), or MCP tool keys of the form {serverName}/{toolName} (e.g., notion/create-pages). A null, empty-string, [] or {} value carries no mode and is ignored.",
+          "additionalProperties": {
+            "type": [
+              "string",
+              "null",
+              "array",
+              "object"
+            ],
+            "enum": [
+              "Auto",
+              "Approval",
+              "Deny",
+              "",
+              null,
+              [],
+              {}
+            ]
+          }
+        },
+        "McpServerDefaults": {
+          "type": [
+            "object",
+            "null",
+            "array",
+            "string"
+          ],
+          "maxItems": 0,
+          "maxLength": 0,
+          "default": {},
+          "description": "Per-MCP-server approval mode defaults. Keys are MCP server names (e.g., notion). Applies to all tools exposed by that server unless an exact entry in ToolOverrides takes precedence. Tools discovered on the server after config was written inherit this default automatically. A null, empty-string, [] or {} value carries no mode and is ignored.",
+          "additionalProperties": {
+            "type": [
+              "string",
+              "null",
+              "array",
+              "object"
+            ],
+            "enum": [
+              "Auto",
+              "Approval",
+              "Deny",
+              "",
+              null,
+              [],
+              {}
+            ]
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "ToolAudienceProfiles": {
+      "type": "object",
+      "properties": {
+        "Public": {
+          "$ref": "#/$defs/ToolAudienceProfile"
+        },
+        "Team": {
+          "$ref": "#/$defs/ToolAudienceProfile"
+        },
+        "Personal": {
+          "$ref": "#/$defs/ToolAudienceProfile"
+        },
+        "GlobalReadRoots": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            {
+              "enum": [
+                null,
+                {},
+                ""
+              ]
+            }
+          ],
+          "description": "Filesystem roots readable by all audiences. Supports tokens: {skills_dir}, {identity_dir}, {workspaces_dir}. A null, {} or \"\" value gives an empty list; only an absent key gives the default."
+        }
+      },
+      "additionalProperties": false
+    },
+    "ModelModality": {
+      "type": "string",
+      "enum": [
+        "Text",
+        "Image",
+        "Audio",
+        "Video"
+      ],
+      "description": "A single content modality."
+    },
+    "ModelReference": {
+      "type": "object",
+      "properties": {
+        "Provider": {
+          "type": "string",
+          "description": "Key into the Providers dictionary."
+        },
+        "ModelId": {
+          "type": "string",
+          "description": "Model identifier for API calls."
+        },
+        "ContextWindow": {
+          "type": "integer",
+          "description": "Effective runtime context window in tokens. When set, clamps the detected provider value."
+        },
+        "Provenance": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional model provenance marker (Live, Defaults, or Manual)."
+        },
+        "InputModalities": {
+          "type": "string",
+          "description": "Manual override for input modalities. Comma-separated ModelModality flags (e.g. \"Text\", \"Text, Image\"). Bypasses automated detection.",
+          "pattern": "^(Text|Image|Audio|Video)(\\s*,\\s*(Text|Image|Audio|Video))*$"
+        },
+        "OutputModalities": {
+          "type": "string",
+          "description": "Manual override for output modalities. Comma-separated ModelModality flags (e.g. \"Text\"). Bypasses automated detection.",
+          "pattern": "^(Text|Image|Audio|Video)(\\s*,\\s*(Text|Image|Audio|Video))*$"
+        },
+        "MaxOutputTokens": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Output limit in tokens for every call of this model, unless the call site sets its own. Must be below ContextWindow when ContextWindow is set. When absent, Netclaw sends a default of 32000 capped to the model maximum and to a quarter of the context window. A self-hosted server with an unknown window gets no limit."
+        },
+        "Thinking": {
+          "type": "string",
+          "enum": [
+            "Off",
+            "Low",
+            "Medium",
+            "High",
+            "Max"
+          ],
+          "description": "Provider-neutral thinking level for every call of this model, unless the call site sets its own. Max is the highest level that the provider offers. When absent, the model's default applies."
+        }
+      },
+      "additionalProperties": false
+    },
+    "NotificationTarget": {
+      "type": "object",
+      "properties": {
+        "Kind": {
+          "type": "string",
+          "enum": [
+            "Slack"
+          ],
+          "default": "Slack"
+        },
+        "ChannelId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "WebhookVerification": {
+      "type": "object",
+      "properties": {
+        "Kind": {
+          "type": "string",
+          "enum": [
+            "Hmac",
+            "HeaderSecret",
+            "HmacTimestamped"
+          ],
+          "default": "Hmac"
+        },
+        "HmacAlgorithm": {
+          "type": "string",
+          "enum": [
+            "Sha256"
+          ],
+          "default": "Sha256"
+        },
+        "Secret": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "SignatureHeaderName": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "SignaturePrefix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "SecretHeaderName": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "EventHeaderName": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "DeliveryIdHeaderName": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ToleranceSeconds": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "default": 300
+        },
+        "TimestampField": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": "t"
+        },
+        "SignatureField": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": "v1"
+        },
+        "SignedPayloadSeparator": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": "."
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "Kind": {
+                "const": "HmacTimestamped"
+              }
+            },
+            "required": [
+              "Kind"
+            ]
+          },
+          "then": {
+            "properties": {
+              "ToleranceSeconds": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 1,
+                "maximum": 3600
+              },
+              "TimestampField": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "minLength": 1,
+                "pattern": "^[!#$%&'*+.^_`|~0-9A-Za-z-]+$"
+              },
+              "SignatureField": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "minLength": 1,
+                "pattern": "^[!#$%&'*+.^_`|~0-9A-Za-z-]+$"
+              }
+            }
+          }
+        }
+      ],
+      "additionalProperties": false
+    },
+    "WebhookRoute": {
+      "type": "object",
+      "properties": {
+        "Enabled": {
+          "type": "boolean",
+          "default": true
+        },
+        "Verification": {
+          "$ref": "#/$defs/WebhookVerification"
+        },
+        "Events": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "Audience": {
+          "type": "string",
+          "enum": [
+            "Public",
+            "Team",
+            "Personal"
+          ],
+          "default": "Public"
+        },
+        "Prompt": {
+          "type": "string",
+          "default": ""
+        },
+        "NotifyInstructions": {
+          "type": "string",
+          "default": ""
+        },
+        "DeliveryRequired": {
+          "type": "boolean",
+          "default": true
+        },
+        "NotificationTarget": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NotificationTarget"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "MaxBodyBytes": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 1048576
+        },
+        "RateLimitPerMinute": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 30
+        }
+      },
+      "additionalProperties": false
+    },
+    "RemoteChatAudience": {
+      "type": "string",
+      "enum": [
+        "personal",
+        "team",
+        "public"
+      ],
+      "description": "Trust audience. The runtime accepts the values in any letter case; the migration writes lower case."
+    },
+    "RemoteChatChannels": {
+      "type": "object",
+      "description": "Admitted channels, keyed by channel ID. Each entry admits the channel and sets its audience.",
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "Audience"
+        ],
+        "properties": {
+          "Audience": {
+            "$ref": "#/$defs/RemoteChatAudience"
+          },
+          "MentionRequiredInThread": {
+            "type": "boolean",
+            "description": "When true, a thread reply in this channel requires a bot mention."
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "RemoteChatDirectMessages": {
+      "type": "object",
+      "description": "Direct-message audience settings. A conversation entry is an audience override and never admits a channel.",
+      "properties": {
+        "Audience": {
+          "$ref": "#/$defs/RemoteChatAudience"
+        },
+        "Conversations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "required": [
+              "Audience"
+            ],
+            "properties": {
+              "Audience": {
+                "$ref": "#/$defs/RemoteChatAudience"
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}
