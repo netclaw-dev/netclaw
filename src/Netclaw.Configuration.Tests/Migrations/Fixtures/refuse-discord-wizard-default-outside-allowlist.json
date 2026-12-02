@@ -1,0 +1,10 @@
+{
+  "configVersion": 1,
+  "Discord": {
+    "Enabled": true,
+    "DefaultChannelId": "111111111111111111",
+    "AllowedChannelIds": ["222222222222222222"],
+    "AllowDirectMessages": true,
+    "AllowedUserIds": ["333333333333333333"]
+  }
+}

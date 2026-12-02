@@ -1,0 +1,50 @@
+{
+  "configVersion": 2,
+  "Slack": {
+    "Enabled": true,
+    "MentionOnly": true,
+    "AllowDirectMessages": true,
+    "AllowedUserIds": ["U1"],
+    "Channels": {
+      "C1": { "Audience": "personal" },
+      "C2": { "Audience": "team", "MentionRequiredInThread": true }
+    },
+    "DirectMessages": {
+      "Audience": "personal",
+      "Conversations": { "D7": { "Audience": "team" } }
+    }
+  },
+  "Discord": {
+    "Enabled": true,
+    "AllowDirectMessages": true,
+    "AllowedUserIds": [],
+    "Channels": {
+      "100": { "Audience": "team", "MentionRequiredInThread": false },
+      "200": { "Audience": "team", "MentionRequiredInThread": true },
+      "900": { "Audience": "public" }
+    },
+    "DirectMessages": {
+      "Conversations": { "300": { "Audience": "personal" } }
+    }
+  },
+  "Mattermost": {
+    "Enabled": true,
+    "ServerUrl": "https://mm.example.com",
+    "AllowDirectMessages": true,
+    "AllowedUserIds": ["mm-user"],
+    "Channels": {
+      "mm-a": { "Audience": "team", "MentionRequiredInThread": true },
+      "mm-default": { "Audience": "team" }
+    },
+    "DirectMessages": {
+      "Audience": "team",
+      "Conversations": { "mm-dm-1": { "Audience": "personal" } }
+    }
+  },
+  "Session": {
+    "IdleTimeout": "02:00:00",
+    "Tuning": { "CompactionThreshold": 0.6 }
+  },
+  "Tools": { "Shell": { "Enabled": true } },
+  "Models": { "Default": "anthropic/claude" }
+}

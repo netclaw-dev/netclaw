@@ -24,9 +24,13 @@ namespace Netclaw.Configuration.Migrations;
 /// when it has no override. Its version 1 audience depends on
 /// <c>AllowedUserIds</c> (from any layer) and on the sender, and one version 2
 /// audience cannot express that.</item>
-/// <item>The step refuses a Slack section with <c>DefaultChannelName</c>: the
-/// runtime resolves the name through the Slack API, so the file does not hold
-/// the admitted channel ID.</item>
+/// <item>The step refuses a Slack section with a non-blank
+/// <c>DefaultChannelName</c>: the runtime resolves the name through the Slack
+/// API, so the file does not hold the admitted channel ID. It removes a blank
+/// name, which the runtime ignores.</item>
+/// <item>The step refuses a section with a <c>dm</c> audience key when an
+/// allow-listed ID has no override: version 1 gives a direct message in that
+/// ID the <c>dm</c> audience, but a channel message team.</item>
 /// <item>A version 1 key without a value (<c>[]</c>, <c>{}</c>, <c>""</c>,
 /// <c>null</c>) does not count as present. The step removes it.</item>
 /// <item>The <c>dm</c> audience key moves to <c>DirectMessages.Audience</c>.
@@ -72,7 +76,7 @@ public sealed class RemoteChatChannelShapeStep : IConfigMigrationStep
                 + $"with version 2 keys ({string.Join(", ", v2Keys)}). Keep one shape.");
         }
 
-        RejectSlackChannelName(sectionName, section);
+        RejectSlackChannelName(sectionName, section, notes);
 
         // A version 1 key without a value ([], {}, "", null) changes no runtime
         // decision, and the version 2 schema does not list it. Remove it.
@@ -96,6 +100,7 @@ public sealed class RemoteChatChannelShapeStep : IConfigMigrationStep
         if (input.DefaultChannelId is { } defaultId && !allowedSet.Contains(defaultId))
             admitted.Add(defaultId);
         var admittedSet = new HashSet<string>(admitted, StringComparer.Ordinal);
+        RejectDirectMessageKeyWithImplicitChannels(sectionName, input, allowedSet);
 
         var channels = new JsonObject();
         foreach (var id in admitted)
@@ -295,20 +300,58 @@ public sealed class RemoteChatChannelShapeStep : IConfigMigrationStep
     /// admits the channel it finds. The file does not hold that channel ID, so
     /// the step cannot prove the same admission in version 2. It refuses.
     /// </summary>
-    private static void RejectSlackChannelName(string sectionName, JsonObject section)
+    private static void RejectSlackChannelName(string sectionName, JsonObject section, List<string> notes)
     {
-        if (!string.Equals(sectionName, "Slack", StringComparison.Ordinal))
+        if (!string.Equals(sectionName, "Slack", StringComparison.Ordinal)
+            || !ConfigJson.TryGet(section, K.DefaultChannelName, out var nameKey, out var nameNode))
+        {
             return;
+        }
 
-        if (ConfigJson.TryGet(section, K.DefaultChannelName, out var nameKey, out var nameNode)
-            && nameNode is not null
-            && !string.IsNullOrWhiteSpace(ConfigJson.ReadScalarText(nameNode, $"{sectionName}.{nameKey}")))
+        // SlackChannel ignores a blank name. The key changes nothing, and the
+        // version 2 schema and binder do not accept it, so remove it.
+        if (nameNode is null || string.IsNullOrWhiteSpace(ConfigJson.ReadScalarText(nameNode, $"{sectionName}.{nameKey}")))
+        {
+            section.Remove(nameKey);
+            notes.Add($"{sectionName}: removed {nameKey}, which is blank. The runtime ignores a blank name.");
+            return;
+        }
+
         {
             throw new ConfigMigrationRefusedException(
                 $"{sectionName}.{nameKey} is set. The runtime resolves the name through the Slack API, so the file does "
                 + $"not hold the channel ID that it admits. Put the channel ID in {sectionName}.{K.AllowedChannelIds}, "
                 + $"remove {sectionName}.{nameKey}, then upgrade again.");
         }
+    }
+
+    /// <summary>
+    /// In version 1, a direct message in an allow-listed conversation without
+    /// its own override gets the <c>dm</c> audience, and a channel message in
+    /// the same ID gets team. Version 2 gives each channel one audience. The
+    /// file does not say whether an ID is a channel or a direct-message
+    /// conversation, so the step refuses when both rules apply.
+    /// </summary>
+    private static void RejectDirectMessageKeyWithImplicitChannels(
+        string sectionName,
+        Version1Channels input,
+        HashSet<string> allowedSet)
+    {
+        if (!input.Audiences.ContainsKey(K.DirectMessageAudienceKey))
+            return;
+
+        var implicitIds = allowedSet
+            .Where(id => !input.Audiences.ContainsKey(id))
+            .Order(StringComparer.Ordinal)
+            .ToArray();
+        if (implicitIds.Length == 0)
+            return;
+
+        throw new ConfigMigrationRefusedException(
+            $"{sectionName}.{K.ChannelAudiences} has a '{K.DirectMessageAudienceKey}' entry, and these IDs in "
+            + $"{K.AllowedChannelIds} have no audience of their own: {string.Join(", ", implicitIds.Select(id => $"'{id}'"))}. "
+            + $"Version 1 gives a direct message in such an ID the '{K.DirectMessageAudienceKey}' audience, and a channel "
+            + $"message team. Add an explicit audience for each ID to {sectionName}.{K.ChannelAudiences}, then upgrade again.");
     }
 
     private sealed record Version1Channels(

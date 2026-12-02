@@ -34,8 +34,9 @@ namespace Netclaw.Daemon.Configuration.Migrations;
 /// <item>the inbound ACL decision (allow or deny, deny reason, audience,
 /// principal) of the real policy, for each probe channel and each probe user, as
 /// a channel message;</item>
-/// <item>the same decision as a direct message, for each probe ID that version 1
-/// does not admit as a channel, plus an unknown ID;</item>
+/// <item>the same decision as a direct message, for every probe ID, the
+/// admitted channel IDs too: the file does not say whether an ID is a channel
+/// or a direct-message conversation;</item>
 /// <item>the thread-history audience, through the static
 /// <c>ResolveHistoricalAudience</c> method that each history fetcher calls;</item>
 /// <item>the thread mention rule of each probe ID, the destination list, and the
@@ -43,12 +44,6 @@ namespace Netclaw.Daemon.Configuration.Migrations;
 /// </list>
 /// The probe channels are every ID in either file plus one unknown ID. The probe
 /// users are every allowed user plus one unknown user.
-/// </para>
-/// <para>
-/// Assumption: a platform gives each conversation ID one kind, channel or
-/// direct message. So the check does not evaluate an admitted channel ID as a
-/// direct message, except where a history fetcher derives the kind from the ID
-/// (Slack: an ID that starts with <c>D</c>).
 /// </para>
 /// </remarks>
 public static class ConfigDecisionEquivalence
@@ -142,9 +137,7 @@ public static class ConfigDecisionEquivalence
         if (views.Length == 0)
             return;
 
-        // The version 1 side decides which probe IDs are direct-message
-        // conversations: an ID that version 1 does not admit as a channel.
-        var probes = Probes(views, admittedBy: views[0]);
+        var probes = Probes(views);
         if (options1 is not null)
             AddCommonFacts(before, sectionName, options1, view(options1), probes, addFacts);
         if (options2 is not null)
@@ -281,12 +274,8 @@ public static class ConfigDecisionEquivalence
         }
     }
 
-    private static ProbeSet Probes(IReadOnlyList<ChannelView> views, ChannelView admittedBy)
+    private static ProbeSet Probes(IReadOnlyList<ChannelView> views)
     {
-        var admitted = new HashSet<string>(admittedBy.AllowedChannelIds, StringComparer.Ordinal);
-        if (admittedBy.DefaultId is { } defaultId)
-            admitted.Add(defaultId);
-
         var ids = views
             .SelectMany(view => view.AllowedChannelIds
                 .Concat(view.DefaultId is null ? [] : [view.DefaultId])
@@ -304,7 +293,7 @@ public static class ConfigDecisionEquivalence
             .Order(StringComparer.Ordinal)
             .ToArray();
 
-        return new ProbeSet(ids, ids.Where(id => !admitted.Contains(id)).ToArray(), users);
+        return new ProbeSet(ids, ids, users);
     }
 
     private static string Audience(AudienceResult result)
@@ -371,9 +360,9 @@ public static class ConfigDecisionEquivalence
     }
 
     /// <summary>
-    /// <see cref="Channels"/> holds every probe ID (as a channel message).
-    /// <see cref="DirectMessages"/> holds the probe IDs that version 1 does not
-    /// admit, plus the unknown ID (as a direct message).
+    /// <see cref="Channels"/> and <see cref="DirectMessages"/> both hold every
+    /// probe ID: the check evaluates each ID as a channel message and as a
+    /// direct message.
     /// </summary>
     private sealed record ProbeSet(
         IReadOnlyList<string> Channels,
