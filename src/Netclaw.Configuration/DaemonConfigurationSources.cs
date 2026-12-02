@@ -5,6 +5,8 @@
 // -----------------------------------------------------------------------
 using System.Text.Json;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Configuration.EnvironmentVariables;
+using Microsoft.Extensions.Configuration.Json;
 
 namespace Netclaw.Configuration;
 
@@ -16,7 +18,17 @@ public static class DaemonConfigurationSources
     /// netclaw.json, then secrets.json, then <c>NETCLAW_*</c> environment variables.
     /// </summary>
     public static IConfigurationBuilder AddNetclawDaemonSources(this IConfigurationBuilder builder, NetclawPaths paths)
-        => AddOverlays(builder.AddNetclawJsonFile(paths.NetclawConfigPath), paths);
+        => AddNetclawDaemonSources(builder, paths, new NetclawConfigurationLayers());
+
+    /// <summary>
+    /// Adds the daemon configuration sources and records their providers in <paramref name="layers"/>.
+    /// </summary>
+    public static IConfigurationBuilder AddNetclawDaemonSources(
+        this IConfigurationBuilder builder, NetclawPaths paths, NetclawConfigurationLayers layers)
+        => AddOverlays(
+            builder.Add(layers.Track(CreateJsonFileSource(paths.NetclawConfigPath), ConfigValueSource.File)),
+            paths,
+            layers);
 
     /// <summary>
     /// Adds captured netclaw.json bytes, then the canonical overlays. A null stream means the optional file is absent.
@@ -24,12 +36,20 @@ public static class DaemonConfigurationSources
     /// </summary>
     public static IConfigurationBuilder AddNetclawDaemonSources(
         this IConfigurationBuilder builder, NetclawPaths paths, Stream? netclawJson)
+        => AddNetclawDaemonSources(builder, paths, netclawJson, new NetclawConfigurationLayers());
+
+    /// <summary>
+    /// Adds captured netclaw.json bytes and the canonical overlays, and records their providers in
+    /// <paramref name="layers"/>.
+    /// </summary>
+    public static IConfigurationBuilder AddNetclawDaemonSources(
+        this IConfigurationBuilder builder, NetclawPaths paths, Stream? netclawJson, NetclawConfigurationLayers layers)
     {
         if (netclawJson is not null)
         {
             try
             {
-                builder.AddJsonStream(netclawJson);
+                builder.Add(layers.Track(new JsonStreamConfigurationSource { Stream = netclawJson }, ConfigValueSource.File));
             }
             catch (Exception ex) when (ex is FormatException or JsonException)
             {
@@ -37,17 +57,32 @@ public static class DaemonConfigurationSources
             }
         }
 
-        return AddOverlays(builder, paths);
+        return AddOverlays(builder, paths, layers);
     }
 
-    private static IConfigurationBuilder AddOverlays(IConfigurationBuilder builder, NetclawPaths paths) =>
+    private static IConfigurationBuilder AddOverlays(IConfigurationBuilder builder, NetclawPaths paths, NetclawConfigurationLayers layers) =>
         builder
-            .AddNetclawJsonFile(paths.SecretsPath)
-            .AddEnvironmentVariables("NETCLAW_");
+            .Add(layers.Track(CreateJsonFileSource(paths.SecretsPath), ConfigValueSource.Secrets))
+            .Add(layers.Track(
+                new EnvironmentVariablesConfigurationSource { Prefix = NetclawEnvironmentVariables.Prefix },
+                ConfigValueSource.Environment));
 
     /// <summary>Adds an optional file but rejects a link with a missing target.</summary>
     public static IConfigurationBuilder AddNetclawJsonFile(this IConfigurationBuilder builder, string file)
-        => builder.AddJsonFile(file, optional: new FileInfo(file).LinkTarget is null, reloadOnChange: false);
+        => builder.Add(CreateJsonFileSource(file));
+
+    // The same source that AddJsonFile creates. A link with a missing target is not optional.
+    private static JsonConfigurationSource CreateJsonFileSource(string file)
+    {
+        var source = new JsonConfigurationSource
+        {
+            Path = file,
+            Optional = new FileInfo(file).LinkTarget is null,
+            ReloadOnChange = false,
+        };
+        source.ResolveFileProvider();
+        return source;
+    }
 
     /// <summary>
     /// One line for a netclaw.json or secrets.json that the JSON provider could not load:

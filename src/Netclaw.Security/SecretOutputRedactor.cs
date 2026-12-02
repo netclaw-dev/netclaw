@@ -301,7 +301,7 @@ public static partial class SecretOutputRedactor
 
     // A plural "tokens" after one of these words is a count (max_tokens, prompt_tokens). After
     // another word it is a list of credentials (api_tokens, refresh_tokens).
-    private static readonly HashSet<string> CounterWords = new(
+    internal static readonly HashSet<string> CounterWords = new(
         ["max", "min", "num", "total", "input", "output", "prompt", "completion", "cached", "reasoning", "remaining", "used"],
         StringComparer.OrdinalIgnoreCase);
 
