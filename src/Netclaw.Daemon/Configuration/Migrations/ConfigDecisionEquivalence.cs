@@ -7,7 +7,9 @@ using System.Text;
 using System.Text.Json.Nodes;
 using Netclaw.Channels;
 using Netclaw.Channels.Discord;
+using Netclaw.Channels.Discord.Transport;
 using Netclaw.Channels.Mattermost;
+using Netclaw.Channels.Mattermost.Transport;
 using Netclaw.Channels.Slack;
 using Netclaw.Configuration;
 
@@ -34,8 +36,8 @@ namespace Netclaw.Daemon.Configuration.Migrations;
 /// a channel message;</item>
 /// <item>the same decision as a direct message, for each probe ID that version 1
 /// does not admit as a channel, plus an unknown ID;</item>
-/// <item>the thread-history audience, with the input rules of each platform's
-/// history fetcher;</item>
+/// <item>the thread-history audience, through the static
+/// <c>ResolveHistoricalAudience</c> method that each history fetcher calls;</item>
 /// <item>the thread mention rule of each probe ID, the destination list, and the
 /// scalar flags of the section.</item>
 /// </list>
@@ -220,7 +222,7 @@ public static class ConfigDecisionEquivalence
             foreach (var channel in probes.Channels)
             {
                 facts[$"{p}.inbound.channel[{channel}].user[{user}]"] = Format(SlackAclPolicy.EvaluateInbound(SlackMessage(channel, user, isDm: false), options, defaultChannel));
-                facts[$"{p}.history[{channel}].user[{user}]"] = History(channel, channel.StartsWith("D", StringComparison.Ordinal), options.ChannelAudiences, options.AllowedChannelIds, options.AllowedUserIds, user);
+                facts[$"{p}.history[{channel}].user[{user}]"] = Audience(SlackThreadHistoryFetcher.ResolveHistoricalAudience(options, new SlackChannelId(channel), user));
             }
 
             // SlackThreadHistoryFetcher derives the kind from the ID, so the
@@ -243,13 +245,15 @@ public static class ConfigDecisionEquivalence
             foreach (var channel in probes.Channels)
             {
                 facts[$"{p}.inbound.channel[{channel}].user[{user}]"] = Format(DiscordAclPolicy.EvaluateInbound(DiscordMessage(channel, user, isDm: false), options, defaultChannel));
-                facts[$"{p}.history[{channel}].user[{user}]"] = History(channel, isDirectMessage: false, options.ChannelAudiences, options.AllowedChannelIds, options.AllowedUserIds, user);
+                facts[$"{p}.history[{channel}].user[{user}]"] = Audience(DiscordThreadHistoryFetcher.ResolveHistoricalAudience(
+                    options, new DiscordChannelId(channel), new DiscordThreadOrMessageId("probe-thread"), user));
             }
 
             foreach (var dm in probes.DirectMessages)
             {
                 facts[$"{p}.inbound.dm[{dm}].user[{user}]"] = Format(DiscordAclPolicy.EvaluateInbound(DiscordMessage(dm, user, isDm: true), options, defaultChannel));
-                facts[$"{p}.history.dm[{dm}].user[{user}]"] = History(dm, isDirectMessage: true, options.ChannelAudiences, options.AllowedChannelIds, options.AllowedUserIds, user);
+                facts[$"{p}.history.dm[{dm}].user[{user}]"] = Audience(DiscordThreadHistoryFetcher.ResolveHistoricalAudience(
+                    options, new DiscordChannelId(dm), new DiscordThreadOrMessageId(dm), user));
             }
         }
     }
@@ -262,13 +266,13 @@ public static class ConfigDecisionEquivalence
         facts[$"{p}.MentionRequiredInDm"] = options.MentionRequiredInDm.ToString();
 
         var defaultChannel = defaultId is null ? (MattermostChannelId?)null : new MattermostChannelId(defaultId);
+        // MattermostThreadHistoryFetcher has no sender input: it uses one rule
+        // for every message of a conversation.
+        foreach (var channel in probes.Channels)
+            facts[$"{p}.history[{channel}]"] = Audience(MattermostThreadHistoryFetcher.ResolveHistoricalAudience(options, new MattermostChannelId(channel)));
+
         foreach (var user in probes.Users)
         {
-            // MattermostThreadHistoryFetcher always resolves history as a
-            // channel message, also for a direct-message conversation.
-            foreach (var channel in probes.Channels.Concat(probes.DirectMessages).Distinct(StringComparer.Ordinal))
-                facts[$"{p}.history[{channel}].user[{user}]"] = History(channel, isDirectMessage: false, options.ChannelAudiences, options.AllowedChannelIds, options.AllowedUserIds, user);
-
             foreach (var channel in probes.Channels)
                 facts[$"{p}.inbound.channel[{channel}].user[{user}]"] = Format(MattermostAclPolicy.EvaluateInbound(MattermostMessage(channel, user, isDm: false), options, defaultChannel));
 
@@ -303,26 +307,8 @@ public static class ConfigDecisionEquivalence
         return new ProbeSet(ids, ids.Where(id => !admitted.Contains(id)).ToArray(), users);
     }
 
-    /// <summary>
-    /// The audience rule of the thread-history fetchers: no user allow-list
-    /// gate, explicit user and explicit channel from the effective options.
-    /// </summary>
-    private static string History(
-        string channelId,
-        bool isDirectMessage,
-        IReadOnlyDictionary<string, string> audiences,
-        string[] allowedChannelIds,
-        string[] allowedUserIds,
-        string userId)
-    {
-        var result = AudienceResult.Resolve(
-            channelId,
-            isDirectMessage,
-            audiences,
-            isExplicitUser: allowedUserIds.Contains(userId, StringComparer.Ordinal),
-            isExplicitChannel: allowedChannelIds.Contains(channelId, StringComparer.Ordinal));
-        return result.Error is null ? result.Audience.ToString() : $"error {result.Error}";
-    }
+    private static string Audience(AudienceResult result)
+        => result.Error is null ? result.Audience.ToString() : $"error {result.Error}";
 
     private static string AudienceWire(string text)
         => SecurityPolicyDefaults.TryParseAudience(text, out var audience) ? audience.ToString() : $"invalid '{text}'";
