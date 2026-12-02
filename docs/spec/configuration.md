@@ -496,7 +496,7 @@ Slack Socket Mode channel configuration.
 | `SocketMode` | bool | `true` | Slack transport mode. MVP supports Socket Mode only. |
 | `BotToken` | string? | `null` | Slack bot token (`xoxb-...`). Store in `secrets.json`. |
 | `AppToken` | string? | `null` | Slack app-level token (`xapp-...`). Required for Socket Mode. Store in `secrets.json`. |
-| `DefaultChannelId` | string? | `null` | Optional channel ID. It admits one more channel, in addition to `AllowedChannelIds`. It does not limit the bot to that channel. In a channel that only this key admits, a user listed in `AllowedUserIds` gets the `team` audience, and any other sender gets `public`. |
+| `DefaultChannelId` | string? | `null` | Optional channel ID. It admits one more channel, in addition to `AllowedChannelIds`. It does not limit the bot to that channel. In a channel that only this key admits, and that has no `ChannelAudiences` entry: when `AllowedUserIds` is empty, every sender gets the `public` audience; when it is not empty, a sender in `AllowedUserIds` gets `team`, the policy denies other senders, and the thread history of other senders gets `public`. |
 | `DefaultChannelName` | string? | `null` | Optional channel name resolved to channel ID at startup. |
 | `MentionOnly` | bool | `true` | If true, plain `message` events are ignored unless the bot is mentioned. |
 | `AllowDirectMessages` | bool | `false` | If true, DM messages do not require mention. |
