@@ -28,7 +28,7 @@ internal static class ConfigSourceCommand
     internal const int KeyNotSetExitCode = 2;
 
     /// <summary>True for the subcommands that this class runs.</summary>
-    public static bool Handles(string[] args) => args.Length > 1 && args[1] is "show" or "get";
+    public static bool Handles(string[] args) => args.Length > 1 && args[1] is ConfigCommand.ShowSubcommand or ConfigCommand.GetSubcommand;
 
     /// <summary>
     /// Runs <c>show</c> or <c>get</c>. <paramref name="daemonApi"/> is called only after the
@@ -50,7 +50,7 @@ internal static class ConfigSourceCommand
                 continue;
             }
 
-            if (subcommand == "get" && key is null && !arg.StartsWith('-'))
+            if (subcommand == ConfigCommand.GetSubcommand && key is null && !arg.StartsWith('-'))
             {
                 key = arg;
                 continue;
@@ -61,14 +61,14 @@ internal static class ConfigSourceCommand
             return 1;
         }
 
-        if (subcommand == "get" && key is null)
+        if (subcommand == ConfigCommand.GetSubcommand && key is null)
         {
             error.WriteLine("config get: missing <key>. Example: netclaw config get Slack:Enabled");
             WriteUsage(error);
             return 1;
         }
 
-        return subcommand == "show"
+        return subcommand == ConfigCommand.ShowSubcommand
             ? await ShowAsync(daemonApi(), json, output, error)
             : await GetAsync(daemonApi(), key!, json, output, error);
     }
