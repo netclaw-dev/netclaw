@@ -208,7 +208,9 @@ public static class ConfigDecisionEquivalence
         // when DefaultChannelId is blank. Compare the name that the runtime uses.
         var defaultId = Blank(options.DefaultChannelId) ? null : options.DefaultChannelId;
         facts[$"{p}.SocketMode"] = options.SocketMode.ToString();
-        facts[$"{p}.EffectiveDefaultChannelName"] = defaultId is null ? options.DefaultChannelName ?? "(none)" : "(ignored)";
+        facts[$"{p}.ResolvedDefaultChannelName"] = defaultId is null && !Blank(options.DefaultChannelName)
+            ? options.DefaultChannelName!
+            : "(none)";
         facts[$"{p}.MentionOnly"] = options.MentionOnly.ToString();
         facts[$"{p}.MentionRequiredInDm"] = options.MentionRequiredInDm.ToString();
 
