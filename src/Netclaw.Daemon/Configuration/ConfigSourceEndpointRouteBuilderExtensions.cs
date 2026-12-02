@@ -6,6 +6,7 @@
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.HttpResults;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Configuration;
 using Netclaw.Actors.Channels;
@@ -41,8 +42,10 @@ public static class ConfigSourceEndpointRouteBuilderExtensions
         .WithName("GetConfigSourceReport")
         .WithSummary("List each configuration key and the layer that supplies it. Secret values are never returned.");
 
-        routes.MapGet("/{key}", Results<Ok<ConfigSourceReport.Entry>, NotFound<ConfigSourceReport.KeyNotFound>, ProblemHttpResult> (
-            string key,
+        // The key is a query value, not a route value: ASP.NET Core does not decode %2F in a
+        // route value, so a key that contains "/" would not match.
+        routes.MapGet("/entry", Results<Ok<ConfigSourceReport.Entry>, NotFound<ConfigSourceReport.KeyNotFound>, ProblemHttpResult> (
+            [FromQuery] string? key,
             IConfiguration configuration,
             NetclawConfigurationLayers layers,
             ClaimsPrincipalMapper mapper,
@@ -50,6 +53,13 @@ public static class ConfigSourceEndpointRouteBuilderExtensions
         {
             if (!IsOperator(mapper, httpContext))
                 return OperatorRequired();
+
+            if (string.IsNullOrWhiteSpace(key))
+            {
+                return TypedResults.Problem(
+                    detail: "The query parameter 'key' is required, for example /api/config/entry?key=Slack:Enabled.",
+                    statusCode: StatusCodes.Status400BadRequest);
+            }
 
             var entry = ConfigSourceReportBuilder.Build(RequireRoot(configuration), layers).Entries
                 .FirstOrDefault(candidate => string.Equals(candidate.Key, key, StringComparison.OrdinalIgnoreCase));

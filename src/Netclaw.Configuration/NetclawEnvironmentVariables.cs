@@ -34,13 +34,36 @@ public static class NetclawEnvironmentVariables
     public static bool IsConfigKey(string key) => key.Contains(':', StringComparison.Ordinal);
 
     /// <summary>
-    /// The name of the variable in <paramref name="environment"/> that sets
-    /// <paramref name="key"/>. The provider matches the prefix and the key without case and
-    /// reads <c>__</c> as <c>:</c>. When no variable matches, the result is the canonical name.
+    /// The name of the variable in <paramref name="environment"/> that sets <paramref name="key"/>.
+    /// The provider matches the prefix and the key without case and reads <c>__</c> as <c>:</c>.
+    /// Two variables can differ only in letter case. The provider keeps one value, so the result
+    /// is the variable that holds <paramref name="winningValue"/>. When more than one variable
+    /// holds it, the result names all of them, joined with " or ". When no variable matches, the
+    /// result is the canonical name.
     /// </summary>
-    public static string VariableNameFor(string key, IDictionary environment)
-        => environment.Keys.OfType<string>()
-               .FirstOrDefault(variable => variable.StartsWith(Prefix, StringComparison.OrdinalIgnoreCase)
-                   && string.Equals(variable[Prefix.Length..].Replace("__", ":", StringComparison.Ordinal), key, StringComparison.OrdinalIgnoreCase))
-           ?? Prefix + key.Replace(":", "__", StringComparison.Ordinal);
+    public static string VariableNameFor(string key, string? winningValue, IDictionary environment)
+    {
+        var matches = new List<(string Name, string? Value)>();
+        foreach (DictionaryEntry variable in environment)
+        {
+            if (variable.Key is string name
+                && name.StartsWith(Prefix, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(name[Prefix.Length..].Replace("__", ":", StringComparison.Ordinal), key, StringComparison.OrdinalIgnoreCase))
+            {
+                matches.Add((name, variable.Value as string));
+            }
+        }
+
+        if (matches.Count == 0)
+            return Prefix + key.Replace(":", "__", StringComparison.Ordinal);
+
+        var winners = matches.Where(match => match.Value == winningValue).Select(match => match.Name).ToList();
+        if (winners.Count == 1)
+            return winners[0];
+
+        // The value does not pick one variable. Show every candidate, so the operator sees it.
+        var candidates = winners.Count > 1 ? winners : matches.Select(match => match.Name).ToList();
+        candidates.Sort(StringComparer.Ordinal);
+        return string.Join(" or ", candidates);
+    }
 }

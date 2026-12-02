@@ -6,6 +6,11 @@
 using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Configuration.EnvironmentVariables;
+using Microsoft.Extensions.Configuration.Json;
+using Microsoft.Extensions.Configuration.Memory;
+using Netclaw.Channels.Discord;
+using Netclaw.Channels.Slack;
 using Netclaw.Configuration;
 using Netclaw.Daemon.Services;
 using Netclaw.Security;
@@ -173,18 +178,36 @@ public sealed class ConfigSourceReportTests : IDisposable
     [Fact]
     public void Daemon_baseline_records_captured_netclaw_json_as_the_file_layer()
     {
-        var bytes = Encoding.UTF8.GetBytes("""{ "SrcRpt": { "Name": "captured" } }""");
+        // The daemon wiring: ConfigReloadBaseline.Load adds netclaw.json as captured bytes to the
+        // host ConfigurationManager, after the host providers.
+        var bytes = Encoding.UTF8.GetBytes("""{ "SrcRpt": { "Name": "captured", "Hidden": "file" } }""");
         File.WriteAllText(_paths.SecretsPath, """{ "SrcRpt": { "Token": "x" } }""");
+        SetVariable("NETCLAW_SrcRpt__Hidden", "env");
         var layers = new NetclawConfigurationLayers();
         var manager = new ConfigurationManager();
+        manager.AddInMemoryCollection(new Dictionary<string, string?> { ["SrcRpt:HostOnly"] = "host" });
 
         ConfigReloadBaseline.Load(manager, _paths, bytes, layers);
         var report = ConfigSourceReportBuilder.Build(manager, layers);
 
+        var providers = ((IConfigurationRoot)manager).Providers.ToList();
+        // The baseline keeps the host values in a memory provider of its own, so more than one
+        // memory provider exists. Each one is a host provider.
+        var memoryProviders = providers.OfType<MemoryConfigurationProvider>().ToList();
+        Assert.NotEmpty(memoryProviders);
+        Assert.All(memoryProviders, provider => Assert.Equal(ConfigValueSource.Host, layers.Classify(provider)));
+        Assert.Equal(ConfigValueSource.File, layers.Classify(providers.OfType<JsonStreamConfigurationProvider>().Single()));
+        Assert.Equal(ConfigValueSource.Secrets, layers.Classify(providers.OfType<JsonConfigurationProvider>().Single()));
+        Assert.Equal(ConfigValueSource.Environment, layers.Classify(providers.OfType<EnvironmentVariablesConfigurationProvider>().Single()));
+
         var entry = Single(report, "SrcRpt:Name");
         Assert.Equal(ConfigValueSource.File, entry.Source);
         Assert.Equal("captured", entry.Value);
+        var hidden = Single(report, "SrcRpt:Hidden");
+        Assert.Equal(ConfigValueSource.Environment, hidden.Source);
+        Assert.Equal([ConfigValueSource.File], hidden.ShadowedSources);
         Assert.Equal(ConfigValueSource.Secrets, Single(report, "SrcRpt:Token").Source);
+        Assert.DoesNotContain(report.Entries, e => e.Key == "SrcRpt:HostOnly");
     }
 
     [Theory]
@@ -194,11 +217,63 @@ public sealed class ConfigSourceReportTests : IDisposable
     [InlineData("Search:BraveApiKey", "true", true)]
     [InlineData("Custom:AccessToken", "abc123", true)]
     [InlineData("Custom:AccessToken", "1234567890", true)]
-    public void A_count_or_a_switch_under_a_credential_word_is_not_secret(string key, string value, bool expected)
+    [InlineData("X:Password", "73915542", true)]
+    [InlineData("Providers:corp:VendorOptions:Password", "12345", true)]
+    [InlineData("Slack:BotToken", "123456789", true)]
+    [InlineData("Slack:BotToken", "true", true)]
+    [InlineData("Custom:Tokens", "5", true)]
+    [InlineData("Custom:AccessTokens:0", "12345", true)]
+    [InlineData("Models:Definitions:main:ThinkingBudgetTokens", "8000", false)]
+    [InlineData("Models:Definitions:main:MaxOutputTokens", "not-a-count", true)]
+    public void Only_a_token_count_under_a_credential_word_is_shown(string key, string value, bool expected)
     {
-        // "MaxOutputTokens" has the word "token" in it, but its value is a count. A property of
-        // the SensitiveString type stays secret, whatever its value looks like.
+        // "MaxOutputTokens" has the word "token" in it, but its value is a count. Only a token
+        // count name shows a short integer. Any other credential word hides every value, and a
+        // property of the SensitiveString type stays secret, whatever its value looks like.
         Assert.Equal(expected, ConfigSourceReportBuilder.IsSecret(key, value));
+    }
+
+    [Fact]
+    public void Sensitive_property_scan_finds_channel_option_properties()
+    {
+        // The channel assemblies hold SensitiveString properties that the Configuration
+        // assembly does not. AppToken exists only on SlackChannelOptions.
+        Assert.NotNull(typeof(SlackChannelOptions).GetProperty(nameof(SlackChannelOptions.AppToken)));
+        Assert.NotNull(typeof(DiscordChannelOptions).GetProperty(nameof(DiscordChannelOptions.BotToken)));
+
+        Assert.True(ConfigSourceReportBuilder.IsSensitivePropertyName("AppToken"));
+        Assert.True(ConfigSourceReportBuilder.IsSensitivePropertyName("BotToken"));
+        Assert.False(ConfigSourceReportBuilder.IsSensitivePropertyName("Enabled"));
+    }
+
+    [Fact]
+    public void Mcp_server_command_line_values_are_secret()
+    {
+        const string fileCanary = "CANARY-mcp-file-arg-0d7c11";
+        const string envCanary = "CANARY-mcp-env-arg-58ae03";
+        const string commandCanary = "CANARY-mcp-command-b4f9e2";
+        File.WriteAllText(_paths.NetclawConfigPath, $$"""
+            {
+              "McpServers": {
+                "ctx7": { "Command": "npx", "Arguments": ["-y", "@upstash/context7-mcp", "--api-key", "{{fileCanary}}"] },
+                "x": { "Command": "{{commandCanary}}", "Arguments": ["serve"] }
+              }
+            }
+            """);
+        SetVariable("NETCLAW_McpServers__x__Arguments__3", envCanary);
+
+        var report = Build();
+        var json = JsonSerializer.Serialize(report, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+
+        Assert.DoesNotContain(fileCanary, json, StringComparison.Ordinal);
+        Assert.DoesNotContain(envCanary, json, StringComparison.Ordinal);
+        Assert.DoesNotContain(commandCanary, json, StringComparison.Ordinal);
+        var argument = Single(report, "McpServers:x:Arguments:3");
+        Assert.True(argument.IsSecret);
+        Assert.Equal(ConfigValueSource.Environment, argument.Source);
+        Assert.Equal("NETCLAW_McpServers__x__Arguments__3", argument.EnvironmentVariable);
+        Assert.True(Single(report, "McpServers:ctx7:Arguments:3").IsSecret);
+        Assert.True(Single(report, "McpServers:ctx7:Command").IsSecret);
     }
 
     [Fact]

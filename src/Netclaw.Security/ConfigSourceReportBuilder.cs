@@ -5,6 +5,7 @@
 // -----------------------------------------------------------------------
 using System.Collections;
 using System.Globalization;
+using System.Reflection;
 using Microsoft.Extensions.Configuration;
 using Netclaw.Configuration;
 
@@ -34,11 +35,20 @@ public static class ConfigSourceReportBuilder
     private static readonly HashSet<string> ExcludedRoots =
         new(["DeviceToken", "configVersion"], StringComparer.OrdinalIgnoreCase);
 
-    // The names of SensitiveString properties in the configuration types. A name such as "Url"
+    // The names of SensitiveString properties in the Netclaw assemblies. A name such as "Url"
     // (a webhook URL) or "OAuthAccountId" does not match the credential name rules, but the type
     // says that the value is secret. A key that has one of these names as a segment is secret.
     // This can redact an unrelated key with the same name; that is the safe direction.
-    private static readonly HashSet<string> SensitivePropertyNames = FindSensitivePropertyNames();
+    // The scan runs again when the process loads more assemblies, because a channel assembly
+    // (Slack, Discord, Mattermost) can load after the first report.
+    private static volatile SensitiveNameScan? _sensitiveNames;
+
+    // An MCP server command line can carry a credential as an argument
+    // (["--api-key", "<key>"]). No name rule can see it, so every value is secret.
+    private static readonly HashSet<string> McpCommandLineNames =
+        new(["Command", "Arguments"], StringComparer.OrdinalIgnoreCase);
+
+    private const string TokenCountWord = "Tokens";
 
     public static ConfigSourceReport.Response Build(IConfigurationRoot root, NetclawConfigurationLayers layers)
     {
@@ -110,7 +120,7 @@ public static class ConfigSourceReportBuilder
             Value = isSecret ? null : value,
             Source = source,
             EnvironmentVariable = source is ConfigValueSource.Environment
-                ? NetclawEnvironmentVariables.VariableNameFor(spelled, environment)
+                ? NetclawEnvironmentVariables.VariableNameFor(spelled, value, environment)
                 : null,
             IsSecret = isSecret,
             IsReadOnly = source is ConfigValueSource.Environment,
@@ -125,19 +135,31 @@ public static class ConfigSourceReportBuilder
     internal static bool IsSecret(string key, string? value)
     {
         var segments = key.Split(':');
-        var lastName = key;
-        foreach (var segment in segments)
+        if (IsMcpCommandLine(segments))
+            return true;
+
+        var lastNamed = -1;
+        for (var i = 0; i < segments.Length; i++)
         {
+            if (!IsIndex(segments[i]))
+                lastNamed = i;
+        }
+
+        var lastName = key;
+        for (var i = 0; i < segments.Length; i++)
+        {
+            var segment = segments[i];
             if (IsIndex(segment))
                 continue;
 
             // The type marks the value as secret, whatever the value looks like.
-            if (SensitivePropertyNames.Contains(segment))
+            if (IsSensitivePropertyName(segment))
                 return true;
 
-            // A name such as "MaxOutputTokens" has a credential word in it, but its value is a
-            // count. A short integer or a switch is not a credential, so the report shows it.
-            if (ConfigCredentialRules.IsCredentialName(segment) && !IsCountOrSwitch(value))
+            // "MaxOutputTokens" has a credential word in it, but its value is a count. Only the
+            // last segment of the key can have this shape, and only a short integer is shown.
+            if (ConfigCredentialRules.IsCredentialName(segment)
+                && !(i == segments.Length - 1 && i == lastNamed && IsTokenCountName(segment) && IsShortCount(value)))
                 return true;
 
             lastName = segment;
@@ -146,6 +168,44 @@ public static class ConfigSourceReportBuilder
         return ConfigCredentialRules.IsCredentialUrl(lastName, value)
                || (!string.IsNullOrEmpty(value) && SecretOutputRedactor.ContainsSecretLikeContent(value));
     }
+
+    /// <summary>True when a SensitiveString property in a loaded Netclaw assembly has this name.</summary>
+    internal static bool IsSensitivePropertyName(string name)
+    {
+        var assemblies = AppDomain.CurrentDomain.GetAssemblies();
+        var scan = _sensitiveNames;
+        if (scan is null || scan.AssemblyCount != assemblies.Length)
+        {
+            scan = new SensitiveNameScan(assemblies.Length, FindSensitivePropertyNames(assemblies));
+            _sensitiveNames = scan;
+        }
+
+        return scan.Names.Contains(name);
+    }
+
+    // McpServers:<name>:Command and McpServers:<name>:Arguments:<i>.
+    private static bool IsMcpCommandLine(string[] segments)
+        => segments.Length >= 3
+           && string.Equals(segments[0], "McpServers", StringComparison.OrdinalIgnoreCase)
+           && McpCommandLineNames.Contains(segments[2]);
+
+    // A count of model tokens: the name ends in the plural word "Tokens", and the rest of the
+    // name has no credential word. "MaxOutputTokens" and "ThinkingBudgetTokens" match.
+    // "BotToken", "Password", and "Tokens" alone do not.
+    private static bool IsTokenCountName(string name)
+    {
+        if (name.Length <= TokenCountWord.Length || !name.EndsWith(TokenCountWord, StringComparison.Ordinal))
+            return false;
+
+        var stem = name[..^TokenCountWord.Length];
+        return (char.IsAsciiLetterLower(stem[^1]) || char.IsAsciiDigit(stem[^1]))
+               && !ConfigCredentialRules.IsCredentialName(stem);
+    }
+
+    // At most nine digits: a longer run of digits can be an account id or a numeric key.
+    private static bool IsShortCount(string? value)
+        => value is { Length: > 0 and <= 9 }
+           && int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out _);
 
     private static IEnumerable<string> LeafKeys(IConfigurationProvider provider, string? parentPath)
     {
@@ -183,29 +243,45 @@ public static class ConfigSourceReportBuilder
         return separator < 0 ? key : key[..separator];
     }
 
-    // At most nine digits: a longer run of digits can be an account id or a numeric key.
-    private static bool IsCountOrSwitch(string? value)
-        => value is not null
-           && (bool.TryParse(value, out _)
-               || (value.Length <= 9 && int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out _)));
-
     private static bool IsIndex(string segment)
         => int.TryParse(segment, NumberStyles.None, CultureInfo.InvariantCulture, out _);
 
-    private static HashSet<string> FindSensitivePropertyNames()
+    private static HashSet<string> FindSensitivePropertyNames(Assembly[] assemblies)
     {
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var type in typeof(SensitiveString).Assembly.GetTypes())
+        foreach (var assembly in assemblies)
         {
-            foreach (var property in type.GetProperties())
+            if (assembly.GetName().Name?.StartsWith("Netclaw.", StringComparison.Ordinal) != true)
+                continue;
+
+            Type?[] types;
+            try
             {
-                if (HoldsSensitiveString(property.PropertyType))
-                    names.Add(property.Name);
+                types = assembly.GetTypes();
+            }
+            catch (ReflectionTypeLoadException ex)
+            {
+                // The types that loaded still count. A type that did not load cannot bind config.
+                types = ex.Types;
+            }
+
+            foreach (var type in types)
+            {
+                if (type is null)
+                    continue;
+
+                foreach (var property in type.GetProperties())
+                {
+                    if (HoldsSensitiveString(property.PropertyType))
+                        names.Add(property.Name);
+                }
             }
         }
 
         return names;
     }
+
+    private sealed record SensitiveNameScan(int AssemblyCount, HashSet<string> Names);
 
     // A SensitiveString, or a collection of them such as Dictionary<string, SensitiveString>.
     private static bool HoldsSensitiveString(Type type)

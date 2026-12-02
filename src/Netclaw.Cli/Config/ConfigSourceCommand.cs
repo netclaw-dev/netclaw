@@ -21,6 +21,12 @@ internal static class ConfigSourceCommand
     internal const string SecretPlaceholder = "<secret>";
     internal const string UnavailableHint = "The daemon must run to report the configuration. Start it with `netclaw daemon start`.";
 
+    /// <summary>A usage error or a daemon failure.</summary>
+    internal const int DaemonFailureExitCode = 1;
+
+    /// <summary><c>config get</c>: no layer sets the key.</summary>
+    internal const int KeyNotSetExitCode = 2;
+
     /// <summary>True for the subcommands that this class runs.</summary>
     public static bool Handles(string[] args) => args.Length > 1 && args[1] is "show" or "get";
 
@@ -114,7 +120,7 @@ internal static class ConfigSourceCommand
         {
             error.WriteLine($"'{key}' is not set by netclaw.json, secrets.json, or a NETCLAW_ variable of the daemon.");
             error.WriteLine("The daemon uses the code default for it, if one exists.");
-            return 1;
+            return KeyNotSetExitCode;
         }
 
         if (json)
@@ -174,22 +180,33 @@ internal static class ConfigSourceCommand
 
     private static int ReportUnavailable(DaemonApi daemonApi, Exception ex, TextWriter error)
     {
-        var reason = ex switch
+        var endpoint = daemonApi.Endpoint;
+        var (reason, hint) = ex switch
         {
+            HttpRequestException { StatusCode: HttpStatusCode.Unauthorized } =>
+                ($"the daemon at {endpoint} refused the credentials of this CLI (HTTP 401)",
+                    "Pair this CLI again with `netclaw pair`, or run the command on the daemon host."),
             HttpRequestException { StatusCode: HttpStatusCode.Forbidden } =>
-                $"the daemon at {daemonApi.Endpoint} refused the request: the source report requires Operator authority",
+                ($"the daemon at {endpoint} refused the request: the source report requires Operator authority (HTTP 403)",
+                    "Pair again with a device that has Operator authority, or run the command on the daemon host."),
             HttpRequestException { StatusCode: HttpStatusCode.NotFound } =>
-                $"the daemon at {daemonApi.Endpoint} does not serve /api/config yet. Restart the daemon so it matches this CLI version",
-            HttpRequestException => $"could not reach the daemon at {daemonApi.Endpoint} ({ex.Message})",
-            OperationCanceledException => $"the daemon at {daemonApi.Endpoint} timed out",
-            JsonException => $"the daemon at {daemonApi.Endpoint} returned an unreadable report",
+                ($"the daemon at {endpoint} does not serve /api/config yet",
+                    "Restart the daemon so it matches this CLI version."),
+            HttpRequestException { StatusCode: { } status } when (int)status >= 500 =>
+                ($"the daemon at {endpoint} reported an error (HTTP {(int)status})",
+                    "Read the daemon log with `netclaw doctor`, or look in <NETCLAW_HOME>/logs."),
+            HttpRequestException { StatusCode: { } status } =>
+                ($"the daemon at {endpoint} answered HTTP {(int)status}", UnavailableHint),
+            HttpRequestException => ($"could not reach the daemon at {endpoint} ({ex.Message})", UnavailableHint),
+            OperationCanceledException => ($"the daemon at {endpoint} timed out", UnavailableHint),
+            JsonException => ($"the daemon at {endpoint} returned an unreadable report", UnavailableHint),
             // A malformed endpoint or a device token that no longer decrypts fails before any HTTP.
-            _ => $"the daemon request failed ({ex.Message})",
+            _ => ($"the daemon request failed ({ex.Message})", UnavailableHint),
         };
 
-        error.WriteLine($"Daemon unavailable: {reason}.");
-        error.WriteLine(UnavailableHint);
-        return 1;
+        error.WriteLine($"Daemon request failed: {reason}.");
+        error.WriteLine(hint);
+        return DaemonFailureExitCode;
     }
 
     private static void WriteUsage(TextWriter writer)
@@ -209,6 +226,8 @@ internal static class ConfigSourceCommand
         writer.WriteLine();
         writer.WriteLine("Options:");
         writer.WriteLine("  --json   Print the report as JSON.");
+        writer.WriteLine();
+        writer.WriteLine("Exit codes: 0 success, 1 usage error or daemon failure, 2 the key is not set (get only).");
         return 0;
     }
 }

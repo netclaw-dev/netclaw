@@ -89,23 +89,41 @@ public sealed class ConfigSourceCommandTests : IDisposable
     }
 
     [Fact]
-    public async Task Get_prints_one_entry_and_escapes_the_key_in_the_route()
+    public async Task Get_prints_one_entry_and_sends_the_key_as_a_query_value()
     {
-        string? requested = null;
+        Uri? requested = null;
         var api = CreateDaemonApi(request =>
         {
-            requested = request.RequestUri!.AbsolutePath;
+            requested = request.RequestUri;
             return Json(EnvSecretEntry);
         });
 
         var exitCode = await RunAsync(api, "config", "get", "Slack:BotToken");
 
         Assert.Equal(0, exitCode);
-        Assert.Equal("/api/config/Slack%3ABotToken", requested);
+        Assert.Equal("/api/config/entry", requested!.AbsolutePath);
+        Assert.Equal("?key=Slack%3ABotToken", requested.Query);
         var text = _output.ToString();
         Assert.Contains("Value:    <secret>", text, StringComparison.Ordinal);
         Assert.Contains("Source:   env (NETCLAW_Slack__BotToken)", text, StringComparison.Ordinal);
         Assert.Contains("Shadows:  secrets.json", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Get_sends_a_key_that_contains_a_slash_in_the_query()
+    {
+        Uri? requested = null;
+        var api = CreateDaemonApi(request =>
+        {
+            requested = request.RequestUri;
+            return Json(FileEntry);
+        });
+
+        var exitCode = await RunAsync(api, "config", "get", "Providers:a/b:Type");
+
+        Assert.Equal(0, exitCode);
+        Assert.Equal("/api/config/entry", requested!.AbsolutePath);
+        Assert.Equal("?key=Providers%3Aa%2Fb%3AType", requested.Query);
     }
 
     [Fact]
@@ -122,13 +140,13 @@ public sealed class ConfigSourceCommandTests : IDisposable
     }
 
     [Fact]
-    public async Task Get_of_a_key_that_no_layer_sets_exits_non_zero()
+    public async Task Get_of_a_key_that_no_layer_sets_exits_with_code_2()
     {
         var api = CreateDaemonApi(_ => Json(new ConfigSourceReport.KeyNotFound { Key = "Slack:Missing", Error = "No configuration layer sets 'Slack:Missing'." }, HttpStatusCode.NotFound));
 
         var exitCode = await RunAsync(api, "config", "get", "Slack:Missing");
 
-        Assert.Equal(1, exitCode);
+        Assert.Equal(ConfigSourceCommand.KeyNotSetExitCode, exitCode);
         Assert.Contains("'Slack:Missing' is not set", _error.ToString(), StringComparison.Ordinal);
         Assert.Empty(_output.ToString());
     }
@@ -162,20 +180,32 @@ public sealed class ConfigSourceCommandTests : IDisposable
 
         Assert.Equal(1, exitCode);
         var error = _error.ToString();
-        Assert.Contains("Daemon unavailable: could not reach the daemon", error, StringComparison.Ordinal);
+        Assert.Contains("Daemon request failed: could not reach the daemon", error, StringComparison.Ordinal);
         Assert.Contains(ConfigSourceCommand.UnavailableHint, error, StringComparison.Ordinal);
         Assert.DoesNotContain("LOCAL-FILE-VALUE", _output + error, StringComparison.Ordinal);
     }
 
-    [Fact]
-    public async Task Operator_refusal_is_reported()
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized, "refused the credentials of this CLI (HTTP 401)", "netclaw pair")]
+    [InlineData(HttpStatusCode.Forbidden, "requires Operator authority (HTTP 403)", "Pair again")]
+    [InlineData(HttpStatusCode.InternalServerError, "reported an error (HTTP 500)", "daemon log")]
+    [InlineData(HttpStatusCode.ServiceUnavailable, "reported an error (HTTP 503)", "daemon log")]
+    public async Task Daemon_refusal_or_error_is_not_reported_as_unreachable(HttpStatusCode status, string reason, string hint)
     {
-        var api = CreateDaemonApi(_ => new HttpResponseMessage(HttpStatusCode.Forbidden));
+        foreach (var args in new[] { new[] { "config", "show" }, new[] { "config", "get", "Slack:Enabled" } })
+        {
+            using var error = new StringWriter();
+            var api = CreateDaemonApi(_ => new HttpResponseMessage(status));
 
-        var exitCode = await RunAsync(api, "config", "show");
+            var exitCode = await ConfigSourceCommand.RunAsync(args, () => api, _output, error);
 
-        Assert.Equal(1, exitCode);
-        Assert.Contains("requires Operator authority", _error.ToString(), StringComparison.Ordinal);
+            Assert.Equal(ConfigSourceCommand.DaemonFailureExitCode, exitCode);
+            var text = error.ToString();
+            Assert.Contains(reason, text, StringComparison.Ordinal);
+            Assert.Contains(hint, text, StringComparison.Ordinal);
+            Assert.DoesNotContain("could not reach", text, StringComparison.Ordinal);
+            Assert.DoesNotContain(ConfigSourceCommand.UnavailableHint, text, StringComparison.Ordinal);
+        }
     }
 
     [Fact]
