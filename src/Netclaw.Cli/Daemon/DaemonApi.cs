@@ -309,15 +309,15 @@ public sealed class DaemonApi
     }
 
     /// <summary>
-    /// Fetches one entry of the configuration source report. Returns null when no layer sets
-    /// <paramref name="key"/>. Throws <see cref="HttpRequestException"/> when the daemon is
+    /// Fetches one entry of the configuration source report. The key goes in the query string,
+    /// so a key that contains "/" works. Returns null when no layer sets <paramref name="key"/>. Throws <see cref="HttpRequestException"/> when the daemon is
     /// unreachable or does not serve the route.
     /// </summary>
     public async Task<ConfigSourceReport.Entry?> GetConfigSourceEntryAsync(string key, CancellationToken ct = default)
     {
         using var cts = CreateTimeoutCts(DefaultTimeout, ct);
         var client = CreateHttpClient();
-        using var response = await client.GetAsync($"{_endpoint}/api/config/{Uri.EscapeDataString(key)}", cts.Token);
+        using var response = await client.GetAsync($"{_endpoint}/api/config/entry?key={Uri.EscapeDataString(key)}", cts.Token);
 
         if (response.StatusCode == HttpStatusCode.NotFound)
         {
@@ -325,7 +325,7 @@ public sealed class DaemonApi
             // unset key with a KeyNotFound body. "Not set" for a missing route is a false answer.
             var body = await response.Content.ReadAsStringAsync(cts.Token);
             if (string.IsNullOrWhiteSpace(body))
-                throw new HttpRequestException("the daemon does not serve /api/config/{key} yet", inner: null, response.StatusCode);
+                throw new HttpRequestException("the daemon does not serve /api/config/entry yet", inner: null, response.StatusCode);
 
             return null;
         }

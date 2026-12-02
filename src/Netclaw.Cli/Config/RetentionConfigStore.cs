@@ -48,7 +48,7 @@ internal static class RetentionConfigStore
         if (!HasKey(environment, setting.ConfigKey))
             return null;
 
-        var name = NetclawEnvironmentVariables.VariableNameFor(setting.ConfigKey, Environment.GetEnvironmentVariables());
+        var name = NetclawEnvironmentVariables.VariableNameFor(setting.ConfigKey, environment[setting.ConfigKey], Environment.GetEnvironmentVariables());
         return $"{name} is set and overrides netclaw.json for the daemon.";
     }
 

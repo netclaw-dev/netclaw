@@ -34,7 +34,7 @@ public sealed class ConfigSourceEndpointTests : IDisposable
     {
         _paths = new NetclawPaths(_dir.Path);
         _paths.EnsureDirectoriesExist();
-        File.WriteAllText(_paths.NetclawConfigPath, """{ "SrcRpt": { "Name": "from-file" } }""");
+        File.WriteAllText(_paths.NetclawConfigPath, """{ "SrcRpt": { "Name": "from-file", "a/b": "slash-value" } }""");
         File.WriteAllText(_paths.SecretsPath, $$"""{ "SrcRpt": { "Hook": "{{SecretCanary}}" } }""");
     }
 
@@ -54,7 +54,7 @@ public sealed class ConfigSourceEndpointTests : IDisposable
         var report = await response.Content.ReadFromJsonAsync<ConfigSourceReport.Response>(ct);
         Assert.Contains(report!.Entries, e => e.Key == "SrcRpt:Hook" && e.IsSecret && e.Value is null);
 
-        var entry = await client.GetFromJsonAsync<ConfigSourceReport.Entry>("/api/config/SrcRpt%3AName", ct);
+        var entry = await client.GetFromJsonAsync<ConfigSourceReport.Entry>("/api/config/entry?key=SrcRpt%3AName", ct);
         Assert.Equal("from-file", entry!.Value);
         Assert.Equal(ConfigValueSource.File, entry.Source);
     }
@@ -65,16 +65,54 @@ public sealed class ConfigSourceEndpointTests : IDisposable
         await using var app = await CreateAppAsync();
         var ct = TestContext.Current.CancellationToken;
 
-        var response = await app.GetTestClient().GetAsync("/api/config/SrcRpt%3AMissing", ct);
+        var response = await app.GetTestClient().GetAsync("/api/config/entry?key=SrcRpt%3AMissing", ct);
 
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
         var notFound = await response.Content.ReadFromJsonAsync<ConfigSourceReport.KeyNotFound>(ct);
         Assert.Equal("SrcRpt:Missing", notFound!.Key);
     }
 
+    [Fact]
+    public async Task Operator_reads_a_key_that_contains_a_slash()
+    {
+        await using var app = await CreateAppAsync();
+        var ct = TestContext.Current.CancellationToken;
+
+        var entry = await app.GetTestClient().GetFromJsonAsync<ConfigSourceReport.Entry>(
+            "/api/config/entry?key=" + Uri.EscapeDataString("SrcRpt:a/b"), ct);
+
+        Assert.Equal("SrcRpt:a/b", entry!.Key);
+        Assert.Equal("slash-value", entry.Value);
+    }
+
+    [Fact]
+    public async Task Entry_without_a_key_is_a_bad_request()
+    {
+        await using var app = await CreateAppAsync();
+
+        var response = await app.GetTestClient().GetAsync("/api/config/entry", TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
     [Theory]
     [InlineData("/api/config")]
-    [InlineData("/api/config/SrcRpt%3AName")]
+    [InlineData("/api/config/entry?key=SrcRpt%3AName")]
+    public async Task Unauthenticated_caller_gets_401(string path)
+    {
+        // No loopback address and no credential: no scheme authenticates the caller.
+        await using var app = await CreateAppAsync(spoofLoopback: false);
+
+        var response = await app.GetTestClient().GetAsync(path, TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        var body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        Assert.DoesNotContain("from-file", body, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("/api/config")]
+    [InlineData("/api/config/entry?key=SrcRpt%3AName")]
     public async Task Authenticated_caller_without_operator_classification_is_refused(string path)
     {
         await using var app = await CreateAppAsync();
@@ -88,7 +126,7 @@ public sealed class ConfigSourceEndpointTests : IDisposable
         Assert.DoesNotContain("from-file", body, StringComparison.Ordinal);
     }
 
-    private async Task<WebApplication> CreateAppAsync()
+    private async Task<WebApplication> CreateAppAsync(bool spoofLoopback = true)
     {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
@@ -113,11 +151,14 @@ public sealed class ConfigSourceEndpointTests : IDisposable
 
         var app = builder.Build();
         // The test server has no remote address. The loopback scheme grants Operator only to loopback.
-        app.Use(async (ctx, next) =>
+        if (spoofLoopback)
         {
-            ctx.Connection.RemoteIpAddress = IPAddress.Loopback;
-            await next(ctx);
-        });
+            app.Use(async (ctx, next) =>
+            {
+                ctx.Connection.RemoteIpAddress = IPAddress.Loopback;
+                await next(ctx);
+            });
+        }
         app.UseAuthentication();
         app.UseAuthorization();
         app.MapConfigSourceEndpoints();
