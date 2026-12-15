@@ -22,7 +22,7 @@ namespace Netclaw.Cli.Tests.Cli;
 public sealed class HeadlessNoticeTests : IAsyncDisposable
 {
     private const string Session = "fake/session";
-    private const string Status = "Still working: 5 min so far, 5 tool calls. Latest step: Read notes part 5.";
+    private const string Status = "Still working: 5 min so far, 5 tool calls.";
 
     private readonly DisposableTempDir _directory = new();
     private readonly FakeDaemonHubTransport _transport = new();

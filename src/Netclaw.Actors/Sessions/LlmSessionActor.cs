@@ -443,7 +443,7 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
     {
         TurnLog().Info("turn_check_in_status trigger={Trigger} elapsedSeconds={ElapsedSeconds} toolCalls={ToolCalls}",
             trigger, (long)_silence.Elapsed.TotalSeconds, _silence.ToolCallCount);
-        EmitCheckInNotice(CheckInMessages.StatusLine(_silence.Elapsed, _silence.ToolCallCount, _silence.LatestStep));
+        EmitCheckInNotice(CheckInMessages.StatusLine(_silence.Elapsed, _silence.ToolCallCount));
     }
 
     // Netclaw text for the person. The Notice flag keeps it out of model-only consumers, and EmitOutput does not
@@ -1655,12 +1655,7 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
         }
 
         RecordIntermediateUsage(usage);
-        if (toolCalls.Count > 0)
-        {
-            var latest = toolCalls[^1];
-            var (meta, _) = ToolCallMetaExtractor.Extract(latest);
-            _silence.ObserveToolCalls(toolCalls.Count, CheckInMessages.LatestStep(latest.Name, meta?.Rationale));
-        }
+        _silence.ObserveToolCalls(toolCalls.Count);
 
         var repeatNudge = ToolCycleMessages.ForRefusedRepeat(cycleDecision, toolCalls, childRun: false);
         DispatchToolBatch(toolCalls, cycleDecision.RefusedCallIds,

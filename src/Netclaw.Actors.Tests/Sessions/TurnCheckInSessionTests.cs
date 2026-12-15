@@ -60,7 +60,7 @@ public sealed class TurnCheckInSessionTests(ITestOutputHelper output) : LlmSessi
         var outputs = await RunTurnAsync(sessionId, "Read the notes.");
 
         var notice = Assert.Single(Notices(outputs));
-        Assert.Equal("Still working: 5 min so far, 5 tool calls. Latest step: Read notes part 5.", notice);
+        Assert.Equal("Still working: 5 min so far, 5 tool calls.", notice);
         Assert.Equal(6, _executor.Count);
         // The status line is for the person. The model never reads it.
         Assert.DoesNotContain(_client.Calls, static call => call.Messages.Any(static m => m.Text.Contains("Still working")));

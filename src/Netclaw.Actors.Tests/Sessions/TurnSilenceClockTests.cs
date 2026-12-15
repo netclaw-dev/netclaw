@@ -211,7 +211,7 @@ public sealed class TurnSilenceClockTests
     public void A_new_turn_clears_the_counts_and_the_spent_withdrawal()
     {
         var clock = Started();
-        clock.ObserveToolCalls(3, "read");
+        clock.ObserveToolCalls(3);
         _time.Advance(Withdraw);
         clock.Evaluate(approvalPending: false);
         clock.TakeWithdrawal(CallId, approvalPending: false);
@@ -219,7 +219,6 @@ public sealed class TurnSilenceClockTests
         clock.StartTurn();
 
         Assert.Equal(0, clock.ToolCallCount);
-        Assert.Null(clock.LatestStep);
         _time.Advance(Withdraw);
         Assert.True(clock.Evaluate(approvalPending: false).Withdraw);
     }
@@ -234,46 +233,11 @@ public sealed class TurnSilenceClockTests
 
 public sealed class CheckInMessagesTests
 {
-    [Fact]
-    public void Status_line_gives_elapsed_time_count_and_latest_step()
-    {
-        var line = CheckInMessages.StatusLine(TimeSpan.FromMinutes(12.7), 40, "Check the latest Sdkbin releases.");
-
-        Assert.Equal("Still working: 12 min so far, 40 tool calls. Latest step: Check the latest Sdkbin releases.", line);
-    }
-
-    [Fact]
-    public void Status_line_without_a_step_omits_it()
-    {
-        Assert.Equal("Still working: 1 h 5 min so far, 1 tool call.",
-            CheckInMessages.StatusLine(TimeSpan.FromMinutes(65), 1, null));
-    }
-
-    [Fact]
-    public void A_secret_in_the_rationale_does_not_reach_the_status_line()
-    {
-        const string token = "ghp_abcdefghijklmnopqrstuvwxyz0123456789";
-
-        var step = CheckInMessages.LatestStep("shell_execute", $"Call the API with {token} to list releases");
-
-        Assert.DoesNotContain(token, step);
-        Assert.StartsWith("Call the API with", step);
-    }
-
-    [Fact]
-    public void A_call_without_a_rationale_names_the_tool()
-    {
-        Assert.Equal("file_read", CheckInMessages.LatestStep("file_read", null));
-        Assert.Equal("file_read", CheckInMessages.LatestStep("file_read", "  \n "));
-    }
-
-    [Fact]
-    public void A_long_multiline_rationale_is_flattened_and_truncated()
-    {
-        var step = CheckInMessages.LatestStep("shell_execute", "first line\nsecond line " + new string('x', 300));
-
-        Assert.DoesNotContain('\n', step);
-        Assert.StartsWith("first line second line", step);
-        Assert.True(step.Length <= CheckInMessages.MaxStepChars + 3);
-    }
+    // The status line names only time and count. A rationale can quote private content from the work.
+    [Theory]
+    [InlineData(12.7, 40, "Still working: 12 min so far, 40 tool calls.")]
+    [InlineData(65, 1, "Still working: 1 h 5 min so far, 1 tool call.")]
+    [InlineData(120, 300, "Still working: 2 h so far, 300 tool calls.")]
+    public void Status_line_gives_only_elapsed_time_and_count(double minutes, int toolCalls, string expected)
+        => Assert.Equal(expected, CheckInMessages.StatusLine(TimeSpan.FromMinutes(minutes), toolCalls));
 }

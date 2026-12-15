@@ -3,9 +3,6 @@
 //      Copyright (C) 2026 - 2026 Petabridge, LLC <https://petabridge.com>
 // </copyright>
 // -----------------------------------------------------------------------
-using System.Text.RegularExpressions;
-using Netclaw.Security;
-
 namespace Netclaw.Actors.Sessions.Handlers;
 
 /// <summary>
@@ -50,8 +47,6 @@ internal sealed class TurnSilenceClock
 
     public int ToolCallCount { get; private set; }
 
-    public string? LatestStep { get; private set; }
-
     public TimeSpan Elapsed => _time.GetUtcNow() - _turnStart;
 
     public void StartTurn()
@@ -64,7 +59,6 @@ internal sealed class TurnSilenceClock
         _withdrawTaken = false;
         _withdrawnCallId = null;
         ToolCallCount = 0;
-        LatestStep = null;
     }
 
     public void EndTurn()
@@ -91,12 +85,11 @@ internal sealed class TurnSilenceClock
         _approvalPending = approvalPending;
     }
 
-    public void ObserveToolCalls(int count, string? latestStep)
+    public void ObserveToolCalls(int count)
     {
         if (!Active)
             return;
         ToolCallCount += count;
-        LatestStep = latestStep;
     }
 
     /// <summary>
@@ -177,16 +170,12 @@ internal sealed class CheckInTick : Akka.Actor.INoSerializationVerificationNeede
 }
 
 /// <summary>Person-facing and model-facing text of the check-in rule.</summary>
-internal static partial class CheckInMessages
+internal static class CheckInMessages
 {
-    internal const int MaxStepChars = 140;
-
-    // Person-facing. Netclaw text, not model text. It never shows tool arguments or results.
-    public static string StatusLine(TimeSpan elapsed, int toolCalls, string? latestStep)
-    {
-        var line = $"Still working: {FormatDuration(elapsed)} so far, {toolCalls} tool {(toolCalls == 1 ? "call" : "calls")}.";
-        return latestStep is null ? line : $"{line} Latest step: {latestStep}";
-    }
+    // Person-facing. Netclaw text, not model text. It shows no rationale, argument, or result: a step narration
+    // reads as noise, and it can quote private content from the work into the thread.
+    public static string StatusLine(TimeSpan elapsed, int toolCalls)
+        => $"Still working: {FormatDuration(elapsed)} so far, {toolCalls} tool {(toolCalls == 1 ? "call" : "calls")}.";
 
     // Person-facing. The model ended a withdrawn-tools turn without text.
     public static string FallbackLine(TimeSpan withdrawAfter)
@@ -201,19 +190,6 @@ internal static partial class CheckInMessages
            + "- what you did not finish\n"
            + "- what you need from the person to continue";
 
-    /// <summary>
-    /// The latest step for a status line: the model's <c>_rationale</c> for the call, or the tool name. The
-    /// rationale is model text for this audience, but it can quote a value from the work, so it passes the shared
-    /// secret redactor before it reaches the channel.
-    /// </summary>
-    public static string LatestStep(string toolName, string? rationale)
-    {
-        if (string.IsNullOrWhiteSpace(rationale))
-            return toolName;
-        var flat = Whitespace().Replace(SecretOutputRedactor.Redact(rationale), " ").Trim();
-        return flat.Length == 0 ? toolName : TextTruncation.EllipsisAppend(flat, MaxStepChars);
-    }
-
     internal static string FormatDuration(TimeSpan span)
     {
         var minutes = Math.Max(0, (int)span.TotalMinutes);
@@ -223,7 +199,4 @@ internal static partial class CheckInMessages
         var rest = minutes % 60;
         return rest == 0 ? $"{hours} h" : $"{hours} h {rest} min";
     }
-
-    [GeneratedRegex(@"\s+")]
-    private static partial Regex Whitespace();
 }
