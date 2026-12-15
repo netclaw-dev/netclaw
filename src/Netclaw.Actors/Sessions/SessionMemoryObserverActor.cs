@@ -585,7 +585,7 @@ public sealed class SessionMemoryObserverActor : ReceivePersistentActor
 
     private static string? FormatOutput(SessionOutput output) => output switch
     {
-        // A check-in status line is Netclaw text. The distiller must not learn it as something the assistant said.
+        // A check-in fallback line is Netclaw text. The distiller must not learn it as something the assistant said.
         TextOutput { Notice: true } notice when !string.IsNullOrWhiteSpace(notice.Text)
             => $"[netclaw] {notice.Text}",
         TextOutput text when !string.IsNullOrWhiteSpace(text.Text)

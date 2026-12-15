@@ -327,28 +327,33 @@ Owner: `HeadlessChannel` maps the category. `LlmSessionActor` assigns `ModelBeha
 
 ### Check-in notices
 
-A silent tool loop gets Netclaw text, not model text. The session posts a status line after 5 minutes
-with no output for the person, and again each 5 minutes. After 20 minutes the next model request has no
-tools. If the model then writes no text, the session posts a fallback notice and the turn ends.
-`Session.Tuning.CheckInStatusSeconds` and `Session.Tuning.CheckInWithdrawSeconds` set the two limits.
+A silent tool loop gets a check-in. After 5 minutes with no output for the person, the next model request
+asks the model for a short update in plain words. The model writes it, so it is ordinary model text. The
+ask repeats each 5 minutes of silence. After 20 minutes the next model request has no tools, and the turn
+ends after it. `Session.Tuning.CheckInStatusSeconds` and `Session.Tuning.CheckInWithdrawSeconds` set the
+two limits.
 
-- The wire output is a `TextOutput` with `notice: true`. An old daemon omits the field, and an absent
-  or `null` field means `false`.
+Netclaw writes text of its own only in one case: the model writes no text in the request without tools.
+Netclaw then posts a fallback notice.
+
+- The wire output of the fallback is a `TextOutput` with `notice: true`. An old daemon omits the field,
+  and an absent or `null` field means `false`.
 - `--json`: the envelope `response` and `turnResponses` never hold notice text. The run writes no
   notice to stdout or stderr.
 - Text mode: stdout never holds notice text. Stderr has one `[netclaw] <text>` line for each notice.
 - The session log has a `NETCLAW_NOTICE: <text>` record for each notice.
 - A withdrawal is not a failure. The run exits `0`, with no `[turn:failed]` line, and the JSON envelope
-  has no `errorCategory`. The fallback notice is the only output when the model writes no text.
+  has no `errorCategory`.
 
-Positive example: a turn runs 20 tool rounds in 6 minutes and then answers `Done.`. Stderr has
-`[netclaw] Still working: 5 min so far, ...`, and the JSON `response` is `Done.`.
+Positive example: a turn runs 20 tool rounds in 6 minutes. At minute 5 the model writes `I read five
+files. Next I check the build log.`, and then answers `Done.`. Both texts are model text in `response`.
 
-Negative example: a script that reads `response` must not get `Still working: ...` in it. A reader that
-sees notice text in `response` found a defect.
+Negative example: a model ignores the asks and calls tools for 20 minutes with no text. The turn ends
+without tools. If the model then writes nothing, stderr has `[netclaw] I stopped after 20 min ...`, and
+the JSON `response` does not hold that line.
 
-Owner: `LlmSessionActor` and `TurnSilenceClock` decide when a notice goes out. `HeadlessChannel` keeps
-notice text out of the reply.
+Owner: `LlmSessionActor` and `TurnSilenceClock` decide when to ask and when to withdraw tools.
+`HeadlessChannel` keeps notice text out of the reply.
 
 ### Waiting for child runs
 

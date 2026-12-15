@@ -11,7 +11,7 @@ using static Netclaw.Actors.Sessions.SessionProtocol;
 namespace Netclaw.Actors.Tests.Protocol;
 
 /// <summary>
-/// <see cref="TextOutput.Notice"/> marks text that Netclaw wrote, such as a status line during a long tool loop.
+/// <see cref="TextOutput.Notice"/> marks text that Netclaw wrote, such as the check-in fallback line.
 /// A remote client must keep that text out of a model-only result, such as the headless JSON response. The flag
 /// crosses the hub in <see cref="SessionOutputDto.Notice"/> (wire name <c>notice</c>). An absent field comes from
 /// an old daemon and reads as false, so text from an old daemon stays model text.
@@ -27,14 +27,14 @@ public sealed class TextOutputNoticeWireTests
     [InlineData(false)]
     public void The_flag_round_trips(bool notice)
     {
-        // Planted bug: the mapper drops the flag, so a status line reaches a remote client as model text.
-        var original = new TextOutput("Still working") { SessionId = Session, Notice = notice };
+        // Planted bug: the mapper drops the flag, so a fallback line reaches a remote client as model text.
+        var original = new TextOutput("I stopped after 20 min.") { SessionId = Session, Notice = notice };
 
         var result = Assert.IsType<TextOutput>(
             SessionOutputDtoMapper.FromDto(SessionOutputDtoMapper.ToDto(original)));
 
         Assert.Equal(notice, result.Notice);
-        Assert.Equal("Still working", result.Text);
+        Assert.Equal("I stopped after 20 min.", result.Text);
     }
 
     [Fact]

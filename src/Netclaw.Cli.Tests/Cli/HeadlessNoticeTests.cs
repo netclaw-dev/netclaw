@@ -14,15 +14,16 @@ using static Netclaw.Actors.Sessions.SessionProtocol;
 namespace Netclaw.Cli.Tests.Cli;
 
 /// <summary>
-/// A check-in status line is Netclaw text. A script reads <c>response</c> and stdout as the model reply, so the
-/// status line must stay out of both. The outputs go through the wire mapper, so the tests also cover the
+/// The check-in fallback line is Netclaw text. A script reads <c>response</c> and stdout as the model reply, so the
+/// fallback line must stay out of both. The outputs go through the wire mapper, so the tests also cover the
 /// <c>notice</c> field.
 /// </summary>
 [Collection(HeadlessProcessStateCollection.Name)]
 public sealed class HeadlessNoticeTests : IAsyncDisposable
 {
     private const string Session = "fake/session";
-    private const string Status = "Still working: 5 min so far, 5 tool calls.";
+    private const string Fallback =
+        "I stopped after 20 min without an update, and I did not write a summary. Reply in this thread to continue the work.";
 
     private readonly DisposableTempDir _directory = new();
     private readonly FakeDaemonHubTransport _transport = new();
@@ -49,7 +50,7 @@ public sealed class HeadlessNoticeTests : IAsyncDisposable
     [Fact]
     public async Task Json_response_holds_only_model_text()
     {
-        var run = await RunTurnWithStatusLineAsync(json: true);
+        var run = await RunTurnWithFallbackLineAsync(json: true);
 
         Assert.Equal(0, run.ExitCode);
         var envelope = run.Stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries)
@@ -57,28 +58,28 @@ public sealed class HeadlessNoticeTests : IAsyncDisposable
             .Single(static line => line.StartsWith('{') && line.Contains("\"sessionId\"", StringComparison.Ordinal));
         using var document = JsonDocument.Parse(envelope);
         Assert.Equal("Done.", document.RootElement.GetProperty("response").GetString());
-        Assert.DoesNotContain("Still working", run.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("I stopped after", run.Stdout, StringComparison.Ordinal);
     }
 
     [Fact]
-    public async Task Text_mode_prints_the_status_line_on_stderr_only()
+    public async Task Text_mode_prints_the_fallback_line_on_stderr_only()
     {
-        var run = await RunTurnWithStatusLineAsync(json: false);
+        var run = await RunTurnWithFallbackLineAsync(json: false);
 
         Assert.Equal(0, run.ExitCode);
         Assert.Contains("Done.", run.Stdout, StringComparison.Ordinal);
-        Assert.DoesNotContain("Still working", run.Stdout, StringComparison.Ordinal);
-        Assert.Contains($"[netclaw] {Status}", run.Stderr, StringComparison.Ordinal);
+        Assert.DoesNotContain("I stopped after", run.Stdout, StringComparison.Ordinal);
+        Assert.Contains($"[netclaw] {Fallback}", run.Stderr, StringComparison.Ordinal);
     }
 
-    private Task<HeadlessRun> RunTurnWithStatusLineAsync(bool json)
+    private Task<HeadlessRun> RunTurnWithFallbackLineAsync(bool json)
         => HeadlessRunHarness.RunAsync(
             _client, _directory, json, TestContext.Current.CancellationToken,
             drive: async _ =>
             {
                 await _promptSent.Task;
                 var sessionId = new SessionId(Session);
-                Push(SessionOutputDtoMapper.ToDto(new TextOutput(Status) { SessionId = sessionId, Notice = true }));
+                Push(SessionOutputDtoMapper.ToDto(new TextOutput(Fallback) { SessionId = sessionId, Notice = true }));
                 Push(SessionOutputDtoMapper.ToDto(new TextOutput("Done.") { SessionId = sessionId }));
                 Push(SessionOutputDtoMapper.ToDto(new TurnCompleted
                 {

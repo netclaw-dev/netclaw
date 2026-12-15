@@ -306,7 +306,7 @@
               "type": "integer",
               "minimum": 1,
               "default": 300,
-              "description": "Seconds of silence in a turn before Netclaw posts a status line, and between later status lines. A pending approval does not count as silence."
+              "description": "Seconds of silence in a turn before the next model request asks the model for a short update, and between later asks. A pending approval does not count as silence."
             },
             "CheckInWithdrawSeconds": {
               "type": "integer",

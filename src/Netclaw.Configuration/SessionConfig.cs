@@ -153,8 +153,8 @@ public sealed record SessionConfig
         };
     }
 
-    // A zero or negative value would post a status line on every tick or withdraw tools at once. A withdrawal
-    // threshold below the status threshold would end a turn before the person saw any status line. Fail at bind
+    // A zero or negative value would ask for an update on every request or withdraw tools at once. A withdrawal
+    // threshold below the status threshold would end a turn before the model got any ask. Fail at bind
     // time, so the daemon does not start with a check-in rule that misbehaves.
     private static void ValidateCheckIn(SessionTuning tuning)
     {

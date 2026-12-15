@@ -89,15 +89,15 @@ public sealed class SessionLogActorTests : TestKit
         try
         {
             var dispatcher = SpawnDispatcher(Sys, basePath, timeProvider);
-            dispatcher.Tell(new TextOutput("Still working: 5 min so far.") { SessionId = sessionId, Notice = true },
+            dispatcher.Tell(new TextOutput("I stopped after 20 min.") { SessionId = sessionId, Notice = true },
                 ActorRefs.NoSender);
             dispatcher.Tell(new TextOutput("done") { SessionId = sessionId }, ActorRefs.NoSender);
 
             await AwaitAssertAsync(async () =>
             {
                 var text = await ReadLogAsync(GetLegacyLogPath(sessionId, basePath), TestContext.Current.CancellationToken);
-                Assert.Contains("Netclaw: Still working: 5 min so far.", text, StringComparison.Ordinal);
-                Assert.DoesNotContain("Assistant: Still working", text, StringComparison.Ordinal);
+                Assert.Contains("Netclaw: I stopped after 20 min.", text, StringComparison.Ordinal);
+                Assert.DoesNotContain("Assistant: I stopped", text, StringComparison.Ordinal);
                 Assert.Contains("Assistant: done", text, StringComparison.Ordinal);
             }, cancellationToken: TestContext.Current.CancellationToken);
         }

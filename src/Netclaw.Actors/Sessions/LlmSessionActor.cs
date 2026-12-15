@@ -90,7 +90,8 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
     // Per-turn transient counters (tool budget, duplicate detection, empty-response retries)
     private readonly TurnStateTracker _turnState = new();
 
-    // The check-in rule: a Netclaw status line during a silent turn, then a model request without tools. Actor-local.
+    // The check-in rule: a model request that asks for an update during a silent turn, then one without tools.
+    // Actor-local.
     private const string CheckInTimerKey = "check-in";
     private static readonly TimeSpan CheckInTickInterval = TimeSpan.FromSeconds(30);
     private readonly TurnSilenceClock _silence;
@@ -432,22 +433,20 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
 
     private bool CheckInApprovalPending => _toolWorkflow.HasPendingApprovals() || _toolWorkflow.IsChildConsentPaused;
 
+    // The tick posts nothing. It only marks an update as due; the next model request asks the model to write it.
     private void HandleCheckInTick()
     {
         var decision = _silence.Evaluate(CheckInApprovalPending);
-        if (decision.PostStatus)
-            EmitCheckInStatus("silence");
+        if (decision.UpdateDue)
+            LogCheckInUpdateDue(CheckInUpdateReason.Silence);
     }
 
-    private void EmitCheckInStatus(string trigger)
-    {
-        TurnLog().Info("turn_check_in_status trigger={Trigger} elapsedSeconds={ElapsedSeconds} toolCalls={ToolCalls}",
-            trigger, (long)_silence.Elapsed.TotalSeconds, _silence.ToolCallCount);
-        EmitCheckInNotice(CheckInMessages.StatusLine(_silence.Elapsed, _silence.ToolCallCount));
-    }
+    private void LogCheckInUpdateDue(CheckInUpdateReason reason)
+        => TurnLog().Info("turn_check_in_update_due reason={Reason} silenceSeconds={SilenceSeconds} toolCalls={ToolCalls}",
+            reason, (long)_silence.Silence.TotalSeconds, _silence.ToolCallCount);
 
-    // Netclaw text for the person. The Notice flag keeps it out of model-only consumers, and EmitOutput does not
-    // count it as visible output, so a status line cannot reset silence and delay the tool withdrawal.
+    // Netclaw text for the person, used only for the fallback after a withdrawal. The Notice flag keeps it out of
+    // model-only consumers, and EmitOutput does not count it as visible output.
     private void EmitCheckInNotice(string text)
         => EmitOutput(new TextOutput(text) { SessionId = _sessionId, Notice = true }, OutputFilter.Text);
 
@@ -2446,12 +2445,12 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
 
             _deliveryRetry.Clear();
             _log.Info("Buffering user message (LLM call in progress)");
-            // A person who writes into a silent turn gets a status line at once. Automation input and child notices
-            // have no reader waiting for an answer.
+            // A person who writes into a silent turn gets an answer from the model in its next response. Automation
+            // input and child notices have no reader waiting for an answer.
             if (command is { Notice: null, AdmittedAuthority: { IsChildConsentNotice: false } authority }
                 && !SessionToolWorkflow.IsAutomation(authority.RequesterPrincipal)
-                && _silence.RequestStatusForPerson(CheckInApprovalPending))
-                EmitCheckInStatus("person_input");
+                && _silence.RequestUpdateForPerson(CheckInApprovalPending))
+                LogCheckInUpdateDue(CheckInUpdateReason.PersonWrote);
         }
         else if (placement == InputPlacement.BufferDuringApproval)
         {
@@ -3302,6 +3301,8 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
         var (callId, modelToken) = _execution.ModelDispatch();
         if (_silence.TakeWithdrawal(callId, CheckInApprovalPending))
             WithdrawToolsForCall(request, callId);
+        else if (_silence.TakeUpdateRequest(CheckInApprovalPending) is { } updateReason)
+            AskForUpdate(request, callId, updateReason);
         _execution.StartModelWatchdog(_config.PrefillTimeout, _config.NoProgressTimeout);
         TurnLog().Info("turn_llm_call_start messages={MessageCount} toolsEnabled={ToolsEnabled} callId={CallId}",
             request.Messages.Count,
@@ -3315,6 +3316,16 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
             callId,
             _sessionId,
             modelToken));
+    }
+
+    // The ask goes to this request only and does not enter the history. The model keeps its tools, so it can write the
+    // update and go on with the work in one response. The update is model text, so it resets the silence.
+    private void AskForUpdate(PreparedModelRequest request, long callId, CheckInUpdateReason reason)
+    {
+        request.Messages.Add(new AiChatMessage(Microsoft.Extensions.AI.ChatRole.User,
+            $"[system: {CheckInMessages.UpdateNudge(reason, _silence.Silence)}]"));
+        TurnLog().Info("turn_check_in_update_ask callId={CallId} reason={Reason} silenceSeconds={SilenceSeconds}",
+            callId, reason, (long)_silence.Silence.TotalSeconds);
     }
 
     // The request keeps its tool definitions, because some providers reject tool calls in history without them. The

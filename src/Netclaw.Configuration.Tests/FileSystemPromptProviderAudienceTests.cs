@@ -257,8 +257,8 @@ public sealed class FileSystemPromptProviderAudienceTests : IDisposable
         Assert.Contains("Use the deployment review checklist.", rules);
     }
 
-    // The check-in rule posts a status line for a silent tool loop, but only model text tells the person what the
-    // work found. Every audience reads in a thread, so every embedded rule set carries the progress rule.
+    // The check-in rule asks the model for an update during a silent tool loop. The rule in the prompt says what a
+    // good update is, and asks for one before Netclaw has to. Every audience reads in a thread, so every embedded rule set carries the progress rule.
     [Theory]
     [InlineData(TrustAudience.Public)]
     [InlineData(TrustAudience.Team)]

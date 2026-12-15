@@ -51,19 +51,28 @@ public sealed class TurnCheckInSessionTests(ITestOutputHelper output) : LlmSessi
     }
 
     [Fact]
-    public async Task A_silent_tool_loop_gets_one_status_line_after_five_minutes()
+    public async Task After_five_silent_minutes_the_next_request_asks_the_model_for_an_update()
     {
-        var sessionId = new SessionId("check-in/status");
-        _client.Respond = n => n <= 6 ? Calls(n) : Text("Done.");
+        var sessionId = new SessionId("check-in/update-ask");
+        const string update = "I read five of the note files. Next I read the rest.";
+        _client.Respond = n => n switch
+        {
+            6 => Calls(n, text: update),
+            <= 7 => Calls(n),
+            _ => Text("Done.")
+        };
         _executor.OnExecute = _ => MinuteThenTickAsync(sessionId);
 
         var outputs = await RunTurnAsync(sessionId, "Read the notes.");
 
-        var notice = Assert.Single(Notices(outputs));
-        Assert.Equal("Still working: 5 min so far, 5 tool calls.", notice);
-        Assert.Equal(6, _executor.Count);
-        // The status line is for the person. The model never reads it.
-        Assert.DoesNotContain(_client.Calls, static call => call.Messages.Any(static m => m.Text.Contains("Still working")));
+        // The ask goes with request 6, after five silent minutes. The model text resets the silence, so no other
+        // request carries an ask.
+        Assert.Equal([6], AskedRequests());
+        Assert.Contains("The person has seen no update from you for 5 min.", LastText(_client.Calls[5]));
+        Assert.Contains(outputs, static o => o is TextOutput { Notice: false, Text: update });
+        // Netclaw posts no text of its own, and the ask never enters the history.
+        Assert.Empty(Notices(outputs));
+        Assert.DoesNotContain(_client.Calls[6].Messages, static m => m.Text.Contains(UpdateAsk));
     }
 
     [Fact]
@@ -79,35 +88,36 @@ public sealed class TurnCheckInSessionTests(ITestOutputHelper output) : LlmSessi
         };
         _executor.OnExecute = _ => MinuteThenTickAsync(sessionId);
 
-        var outputs = await RunTurnAsync(sessionId, "Read the notes.");
+        await RunTurnAsync(sessionId, "Read the notes.");
 
-        // Without the reset the status line comes at minute 5. With it, the line comes 5 minutes after minute 2.
-        var notice = Assert.Single(Notices(outputs));
-        Assert.StartsWith("Still working: 7 min so far, 7 tool calls.", notice);
+        // Without the reset the ask goes with request 6, at minute 5. With it, the ask comes 5 minutes after minute 2.
+        Assert.Equal([8], AskedRequests());
     }
 
     [Fact]
-    public async Task Person_input_that_joins_a_silent_turn_gets_a_status_line_at_once()
+    public async Task Person_input_that_joins_a_silent_turn_asks_the_model_to_answer_it()
     {
         var sessionId = new SessionId("check-in/person-input");
-        _client.Respond = n => n <= 2 ? Calls(n) : Text("Done.");
+        _client.Respond = n => n <= 2 ? Calls(n) : Text("I read two note files so far. I am almost done.");
         _executor.OnExecute = async count =>
         {
             if (count != 2)
                 return;
             _time.Advance(TimeSpan.FromMinutes(2));
-            // The ack comes after the session handles the input, so the status line is out before the run ends.
             await SendAsync(sessionId, "hmm?", source: null);
         };
 
         var outputs = await RunTurnAsync(sessionId, "Read the notes.");
 
-        var notice = Assert.Single(Notices(outputs));
-        Assert.StartsWith("Still working: 2 min so far, 2 tool calls.", notice);
+        Assert.Equal([3], AskedRequests());
+        var request = _client.Calls[2];
+        Assert.Contains("The person wrote to you while you worked.", LastText(request));
+        Assert.Contains(request.Messages, static m => m.Text == "hmm?");
+        Assert.Empty(Notices(outputs));
     }
 
     [Fact]
-    public async Task Automation_input_that_waits_on_a_silent_turn_gets_no_status_line()
+    public async Task Automation_input_that_waits_on_a_silent_turn_asks_for_no_update()
     {
         var sessionId = new SessionId("check-in/automation-input");
         _client.Respond = n => n <= 2 ? Calls(n) : Text("Done.");
@@ -124,6 +134,7 @@ public sealed class TurnCheckInSessionTests(ITestOutputHelper output) : LlmSessi
         // The reminder runs its own turn after the person turn.
         var outputs = await CollectAsync(subscriber, turns: 2);
 
+        Assert.Empty(AskedRequests());
         Assert.Empty(Notices(outputs));
     }
 
@@ -147,9 +158,11 @@ public sealed class TurnCheckInSessionTests(ITestOutputHelper output) : LlmSessi
 
         Assert.DoesNotContain(outputs, static o => o is ErrorOutput);
         Assert.Equal(TurnOutcome.Completed, Assert.IsType<TurnCompleted>(outputs[^1]).Outcome);
+        // The model ignored the asks with requests 6, 11, and 16. The only Netclaw text is the fallback.
+        Assert.Equal([6, 11, 16], AskedRequests());
         Assert.Equal(
             "I stopped after 20 min without an update, and I did not write a summary. Reply in this thread to continue the work.",
-            Notices(outputs)[^1]);
+            Assert.Single(Notices(outputs)));
     }
 
     [Fact]
@@ -259,6 +272,17 @@ public sealed class TurnCheckInSessionTests(ITestOutputHelper output) : LlmSessi
         }, timeout ?? TimeSpan.FromSeconds(20), cancellationToken: TestContext.Current.CancellationToken);
         return outputs;
     }
+
+    private const string UpdateAsk = "write one or two plain sentences for the person";
+
+    private static string LastText(ModelCall call) => call.Messages[^1].Text;
+
+    // The 1-based numbers of the turn requests that carried an update ask as their last message.
+    private int[] AskedRequests()
+        => _client.Calls.Select(static (call, i) => (call, number: i + 1))
+            .Where(static c => LastText(c.call).Contains(UpdateAsk))
+            .Select(static c => c.number)
+            .ToArray();
 
     private static List<string> Notices(IEnumerable<object> outputs)
         => outputs.OfType<TextOutput>().Where(static o => o.Notice).Select(static o => o.Text).ToList();
@@ -376,7 +400,7 @@ public sealed class TurnCheckInApprovalWaitTests(ITestOutputHelper output) : App
     }
 
     [Fact]
-    public async Task A_thirty_minute_approval_wait_posts_no_status_line_and_withdraws_no_tools()
+    public async Task A_thirty_minute_approval_wait_asks_for_no_update_and_withdraws_no_tools()
     {
         var sessionId = new SessionId("check-in/approval-wait");
         var subscriber = CreateTestProbe();
@@ -396,5 +420,7 @@ public sealed class TurnCheckInApprovalWaitTests(ITestOutputHelper output) : App
 
         Assert.DoesNotContain(outputs, static o => o is TextOutput { Notice: true });
         Assert.All(FakeChat.ReceivedOptions, static options => Assert.IsNotType<NoneChatToolMode>(options?.ToolMode));
+        Assert.DoesNotContain(FakeChat.ReceivedMessages,
+            static request => request.Any(static m => m.Text.Contains("write one or two plain sentences")));
     }
 }

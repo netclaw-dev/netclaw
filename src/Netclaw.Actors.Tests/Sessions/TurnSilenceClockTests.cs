@@ -10,7 +10,7 @@ using Xunit;
 namespace Netclaw.Actors.Tests.Sessions;
 
 /// <summary>
-/// The check-in rule: a status line after 5 minutes of silence and each 5 minutes after, tool withdrawal after
+/// The check-in rule: an update ask after 5 minutes of silence and each 5 minutes after, tool withdrawal after
 /// 20 minutes. Silence is time since the person saw output. A pending approval is not silence.
 /// </summary>
 public sealed class TurnSilenceClockTests
@@ -29,7 +29,7 @@ public sealed class TurnSilenceClockTests
     }
 
     [Fact]
-    public void No_status_line_before_the_threshold()
+    public void No_update_ask_before_the_threshold()
     {
         var clock = Started();
         _time.Advance(Status - TimeSpan.FromSeconds(1));
@@ -38,18 +38,18 @@ public sealed class TurnSilenceClockTests
     }
 
     [Fact]
-    public void A_status_line_at_the_threshold_and_each_interval_after_it()
+    public void An_update_ask_at_the_threshold_and_each_interval_after_it()
     {
         var clock = Started();
 
         _time.Advance(Status);
-        Assert.True(clock.Evaluate(approvalPending: false).PostStatus);
-        Assert.False(clock.Evaluate(approvalPending: false).PostStatus); // recorded as posted
+        Assert.True(clock.Evaluate(approvalPending: false).UpdateDue);
+        Assert.False(clock.Evaluate(approvalPending: false).UpdateDue); // recorded as asked
 
         _time.Advance(Status - TimeSpan.FromSeconds(1));
-        Assert.False(clock.Evaluate(approvalPending: false).PostStatus);
+        Assert.False(clock.Evaluate(approvalPending: false).UpdateDue);
         _time.Advance(TimeSpan.FromSeconds(1));
-        Assert.True(clock.Evaluate(approvalPending: false).PostStatus);
+        Assert.True(clock.Evaluate(approvalPending: false).UpdateDue);
     }
 
     [Fact]
@@ -64,15 +64,15 @@ public sealed class TurnSilenceClockTests
     }
 
     [Fact]
-    public void Status_lines_do_not_delay_withdrawal()
+    public void Update_asks_do_not_delay_withdrawal()
     {
-        // Planted bug: a status line resets silence, so a loop that gets status lines never loses its tools.
+        // Planted bug: an ask resets silence, so a model that ignores the asks never loses its tools.
         var clock = Started();
         for (var i = 0; i < 3; i++)
         {
             _time.Advance(Status);
             var decision = clock.Evaluate(approvalPending: false);
-            Assert.True(decision.PostStatus);
+            Assert.True(decision.UpdateDue);
             Assert.False(decision.Withdraw);
         }
 
@@ -157,14 +157,14 @@ public sealed class TurnSilenceClockTests
         _time.Advance(TimeSpan.FromMinutes(30));
         Assert.Equal(default, clock.Evaluate(approvalPending: true));
         Assert.False(clock.TakeWithdrawal(CallId, approvalPending: true));
-        Assert.False(clock.RequestStatusForPerson(approvalPending: true));
+        Assert.False(clock.RequestUpdateForPerson(approvalPending: true));
 
         // Resolved: silence counts from this check, not from the turn start or the time before the prompt.
         Assert.Equal(default, clock.Evaluate(approvalPending: false));
         _time.Advance(Status - TimeSpan.FromSeconds(1));
         Assert.Equal(default, clock.Evaluate(approvalPending: false));
         _time.Advance(TimeSpan.FromSeconds(1));
-        Assert.True(clock.Evaluate(approvalPending: false).PostStatus);
+        Assert.True(clock.Evaluate(approvalPending: false).UpdateDue);
     }
 
     [Fact]
@@ -180,19 +180,19 @@ public sealed class TurnSilenceClockTests
     }
 
     [Fact]
-    public void Person_input_gets_a_status_line_unless_output_came_in_the_last_minute()
+    public void Person_input_asks_for_an_update_unless_output_came_in_the_last_minute()
     {
         var clock = Started();
         _time.Advance(TimeSpan.FromSeconds(30));
-        Assert.False(clock.RequestStatusForPerson(approvalPending: false));
+        Assert.False(clock.RequestUpdateForPerson(approvalPending: false));
 
         _time.Advance(TimeSpan.FromMinutes(2));
-        Assert.True(clock.RequestStatusForPerson(approvalPending: false));
-        Assert.False(clock.RequestStatusForPerson(approvalPending: false)); // the status line just posted
+        Assert.True(clock.RequestUpdateForPerson(approvalPending: false));
+        Assert.False(clock.RequestUpdateForPerson(approvalPending: false)); // the ask is already recorded
 
         // The person request restarts the status cadence.
         _time.Advance(Status - TimeSpan.FromSeconds(1));
-        Assert.False(clock.Evaluate(approvalPending: false).PostStatus);
+        Assert.False(clock.Evaluate(approvalPending: false).UpdateDue);
     }
 
     [Fact]
@@ -203,7 +203,7 @@ public sealed class TurnSilenceClockTests
         _time.Advance(Withdraw);
 
         Assert.Equal(default, clock.Evaluate(approvalPending: false));
-        Assert.False(clock.RequestStatusForPerson(approvalPending: false));
+        Assert.False(clock.RequestUpdateForPerson(approvalPending: false));
         Assert.False(clock.TakeWithdrawal(CallId, approvalPending: false));
     }
 
@@ -224,20 +224,54 @@ public sealed class TurnSilenceClockTests
     }
 
     [Fact]
+    public void A_due_update_is_taken_once_by_the_next_request()
+    {
+        var clock = Started();
+        Assert.Null(clock.TakeUpdateRequest(approvalPending: false));
+        _time.Advance(Status);
+        clock.Evaluate(approvalPending: false);
+
+        Assert.Equal(CheckInUpdateReason.Silence, clock.TakeUpdateRequest(approvalPending: false));
+        Assert.Null(clock.TakeUpdateRequest(approvalPending: false));
+    }
+
+    [Fact]
+    public void Model_text_before_the_request_cancels_a_due_update()
+    {
+        var clock = Started();
+        _time.Advance(Status);
+        clock.Evaluate(approvalPending: false);
+
+        clock.ObserveVisibleOutput();
+
+        Assert.Null(clock.TakeUpdateRequest(approvalPending: false));
+    }
+
+    [Fact]
+    public void Person_input_asks_with_its_own_reason()
+    {
+        var clock = Started();
+        _time.Advance(TimeSpan.FromMinutes(2));
+
+        Assert.True(clock.RequestUpdateForPerson(approvalPending: false));
+
+        Assert.Equal(CheckInUpdateReason.PersonWrote, clock.TakeUpdateRequest(approvalPending: false));
+    }
+
+    [Fact]
+    public void No_update_ask_goes_out_while_an_approval_is_open()
+    {
+        var clock = Started();
+        _time.Advance(Status);
+        clock.Evaluate(approvalPending: false);
+
+        Assert.Null(clock.TakeUpdateRequest(approvalPending: true));
+    }
+
+    [Fact]
     public void Thresholds_are_validated()
     {
         Assert.Throws<ArgumentOutOfRangeException>(() => new TurnSilenceClock(_time, TimeSpan.Zero, Withdraw));
         Assert.Throws<ArgumentOutOfRangeException>(() => new TurnSilenceClock(_time, Withdraw, Status));
     }
-}
-
-public sealed class CheckInMessagesTests
-{
-    // The status line names only time and count. A rationale can quote private content from the work.
-    [Theory]
-    [InlineData(12.7, 40, "Still working: 12 min so far, 40 tool calls.")]
-    [InlineData(65, 1, "Still working: 1 h 5 min so far, 1 tool call.")]
-    [InlineData(120, 300, "Still working: 2 h so far, 300 tool calls.")]
-    public void Status_line_gives_only_elapsed_time_and_count(double minutes, int toolCalls, string expected)
-        => Assert.Equal(expected, CheckInMessages.StatusLine(TimeSpan.FromMinutes(minutes), toolCalls));
 }

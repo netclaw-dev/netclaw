@@ -156,7 +156,7 @@ public sealed class SessionMemoryObserverActorTests : TestKit
         var parentProbe = CreateTestProbe("parent-notice");
 
         observer.Tell(new SendUserMessage { SessionId = sessionId, Content = "Read the notes." });
-        observer.Tell(new TextOutput("Still working: 5 min so far.") { SessionId = sessionId, Notice = true });
+        observer.Tell(new TextOutput("I stopped after 20 min.") { SessionId = sessionId, Notice = true });
         observer.Tell(new TextOutput("done") { SessionId = sessionId });
         observer.Tell(new DistillMemories(), parentProbe.Ref);
         await parentProbe.ExpectMsgAsync<SessionDistillationCompleted>(TimeSpan.FromSeconds(5),
@@ -164,8 +164,8 @@ public sealed class SessionMemoryObserverActorTests : TestKit
 
         var prompt = client.ReceivedMessages[0]
             .Last(static msg => msg.Role == Microsoft.Extensions.AI.ChatRole.User).Text;
-        Assert.Contains("[netclaw] Still working: 5 min so far.", prompt, StringComparison.Ordinal);
-        Assert.DoesNotContain("[assistant] Still working", prompt, StringComparison.Ordinal);
+        Assert.Contains("[netclaw] I stopped after 20 min.", prompt, StringComparison.Ordinal);
+        Assert.DoesNotContain("[assistant] I stopped", prompt, StringComparison.Ordinal);
         Assert.Contains("[assistant] done", prompt, StringComparison.Ordinal);
     }
 

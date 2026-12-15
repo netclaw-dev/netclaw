@@ -7,15 +7,16 @@ namespace Netclaw.Actors.Sessions.Handlers;
 
 /// <summary>
 /// Owns the check-in decision for one parent session turn. Silence is the time since the person last saw output
-/// from the turn. After <c>statusEvery</c> of silence the turn posts a Netclaw status line, and again after each
-/// further <c>statusEvery</c>. After <c>withdrawAfter</c> of silence the next model request has its tools withdrawn.
-/// A status line restarts the status cadence but does not reset silence, so status lines cannot delay withdrawal.
-/// Time while an approval is pending is not silence: the person sees the prompt and controls the wait.
-/// The state is actor-local and not durable. Process recovery starts a new clock.
+/// from the turn. After <c>statusEvery</c> of silence the next model request asks the model for a short update in
+/// plain words, and again after each further <c>statusEvery</c>. The model writes the update, so the person reads
+/// model text, not a Netclaw status line. After <c>withdrawAfter</c> of silence the next model request has its tools
+/// withdrawn. An ask does not reset silence; only output that the person sees does, so a model that ignores the asks
+/// still reaches the withdrawal. Time while an approval is pending is not silence: the person sees the prompt and
+/// controls the wait.
 /// </summary>
 internal sealed class TurnSilenceClock
 {
-    // A person who writes "hmm?" right after an update has the update. Skip the status line in that window.
+    // A person who writes "hmm?" right after an update has the update. Skip the ask in that window.
     internal static readonly TimeSpan PersonRequestQuietWindow = TimeSpan.FromMinutes(1);
 
     private readonly TimeProvider _time;
@@ -24,7 +25,8 @@ internal sealed class TurnSilenceClock
 
     private DateTimeOffset _turnStart;
     private DateTimeOffset _lastVisible;
-    private DateTimeOffset _lastStatus;
+    private DateTimeOffset _lastAsk;
+    private CheckInUpdateReason? _updateDue;
     private bool _approvalPending;
     private bool _withdrawPending;
     private bool _withdrawTaken;
@@ -49,11 +51,14 @@ internal sealed class TurnSilenceClock
 
     public TimeSpan Elapsed => _time.GetUtcNow() - _turnStart;
 
+    public TimeSpan Silence => _time.GetUtcNow() - _lastVisible;
+
     public void StartTurn()
     {
         var now = _time.GetUtcNow();
         Active = true;
-        _turnStart = _lastVisible = _lastStatus = now;
+        _turnStart = _lastVisible = _lastAsk = now;
+        _updateDue = null;
         _approvalPending = false;
         _withdrawPending = false;
         _withdrawTaken = false;
@@ -72,8 +77,9 @@ internal sealed class TurnSilenceClock
     {
         if (!Active)
             return;
-        _lastVisible = _lastStatus = _time.GetUtcNow();
+        _lastVisible = _lastAsk = _time.GetUtcNow();
         _withdrawPending = false;
+        _updateDue = null;
     }
 
     // The caller reads the approval state from its owner on each check, so a missed request or decision cannot
@@ -93,8 +99,8 @@ internal sealed class TurnSilenceClock
     }
 
     /// <summary>
-    /// The periodic check. A true <see cref="CheckInDecision.PostStatus"/> records the status line as posted, so the
-    /// caller must post it. A withdrawal stays pending until <see cref="TakeWithdrawal"/> or visible output.
+    /// The periodic check. A true <see cref="CheckInDecision.UpdateDue"/> means the check recorded a new ask for the
+    /// next model request. An ask and a withdrawal stay pending until the next request or visible output.
     /// </summary>
     public CheckInDecision Evaluate(bool approvalPending)
     {
@@ -108,16 +114,19 @@ internal sealed class TurnSilenceClock
         if (!_withdrawTaken && now - _lastVisible >= _withdrawAfter)
             _withdrawPending = true;
 
-        var postStatus = now - Latest(_lastVisible, _lastStatus) >= _statusEvery;
-        if (postStatus)
-            _lastStatus = now;
-        return new CheckInDecision(postStatus, _withdrawPending);
+        var updateDue = now - Latest(_lastVisible, _lastAsk) >= _statusEvery;
+        if (updateDue)
+        {
+            _lastAsk = now;
+            _updateDue ??= CheckInUpdateReason.Silence;
+        }
+        return new CheckInDecision(updateDue, _withdrawPending);
     }
 
     /// <summary>
-    /// Person input joined the running turn. True means post a status line now. The clock records it as posted.
+    /// Person input joined the running turn. True means the next model request asks the model to answer the person.
     /// </summary>
-    public bool RequestStatusForPerson(bool approvalPending)
+    public bool RequestUpdateForPerson(bool approvalPending)
     {
         if (!Active)
             return false;
@@ -125,10 +134,24 @@ internal sealed class TurnSilenceClock
         if (_approvalPending)
             return false;
         var now = _time.GetUtcNow();
-        if (now - Latest(_lastVisible, _lastStatus) < PersonRequestQuietWindow)
+        if (now - Latest(_lastVisible, _lastAsk) < PersonRequestQuietWindow)
             return false;
-        _lastStatus = now;
+        _lastAsk = now;
+        _updateDue = CheckInUpdateReason.PersonWrote;
         return true;
+    }
+
+    /// <summary>The reason to ask the next model request for an update, once. Null when no ask is due.</summary>
+    public CheckInUpdateReason? TakeUpdateRequest(bool approvalPending)
+    {
+        if (!Active)
+            return null;
+        SyncApproval(approvalPending);
+        if (_approvalPending)
+            return null;
+        var reason = _updateDue;
+        _updateDue = null;
+        return reason;
     }
 
     // <check-in-withdrawal>
@@ -159,7 +182,13 @@ internal sealed class TurnSilenceClock
     private static DateTimeOffset Latest(DateTimeOffset a, DateTimeOffset b) => a > b ? a : b;
 }
 
-internal readonly record struct CheckInDecision(bool PostStatus, bool Withdraw);
+internal readonly record struct CheckInDecision(bool UpdateDue, bool Withdraw);
+
+internal enum CheckInUpdateReason
+{
+    Silence,
+    PersonWrote
+}
 
 /// <summary>The periodic check of the turn's silence clock. Local to the session actor; never persisted.</summary>
 internal sealed class CheckInTick : Akka.Actor.INoSerializationVerificationNeeded
@@ -172,10 +201,16 @@ internal sealed class CheckInTick : Akka.Actor.INoSerializationVerificationNeede
 /// <summary>Person-facing and model-facing text of the check-in rule.</summary>
 internal static class CheckInMessages
 {
-    // Person-facing. Netclaw text, not model text. It shows no rationale, argument, or result: a step narration
-    // reads as noise, and it can quote private content from the work into the thread.
-    public static string StatusLine(TimeSpan elapsed, int toolCalls)
-        => $"Still working: {FormatDuration(elapsed)} so far, {toolCalls} tool {(toolCalls == 1 ? "call" : "calls")}.";
+    // Model-facing. Sent with one request only; it does not enter the history. The model writes the update, so the
+    // person reads plain words about the work, not a Netclaw status line.
+    public static string UpdateNudge(CheckInUpdateReason reason, TimeSpan silence)
+    {
+        var why = reason == CheckInUpdateReason.PersonWrote
+            ? "The person wrote to you while you worked."
+            : $"The person has seen no update from you for {FormatDuration(silence)}.";
+        return why + " In this response, write one or two plain sentences for the person: what you found so far and "
+               + "what you do next. Do not list tool calls. You can call tools in the same response.";
+    }
 
     // Person-facing. The model ended a withdrawn-tools turn without text.
     public static string FallbackLine(TimeSpan withdrawAfter)
