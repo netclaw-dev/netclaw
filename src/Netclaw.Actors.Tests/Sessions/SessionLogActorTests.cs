@@ -79,6 +79,34 @@ public sealed class SessionLogActorTests : TestKit
         return await reader.ReadToEndAsync(cancellationToken);
     }
 
+    [Fact]
+    public async Task A_netclaw_notice_is_not_logged_as_assistant_text()
+    {
+        var basePath = Path.Combine(Path.GetTempPath(), $"netclaw-session-log-tests-{Guid.NewGuid():N}");
+        var timeProvider = new FakeTimeProvider(DateTimeOffset.Parse("2026-12-15T16:02:00Z"));
+        var sessionId = new SessionId("channel/thread");
+
+        try
+        {
+            var dispatcher = SpawnDispatcher(Sys, basePath, timeProvider);
+            dispatcher.Tell(new TextOutput("Still working: 5 min so far.") { SessionId = sessionId, Notice = true },
+                ActorRefs.NoSender);
+            dispatcher.Tell(new TextOutput("done") { SessionId = sessionId }, ActorRefs.NoSender);
+
+            await AwaitAssertAsync(async () =>
+            {
+                var text = await ReadLogAsync(GetLegacyLogPath(sessionId, basePath), TestContext.Current.CancellationToken);
+                Assert.Contains("Netclaw: Still working: 5 min so far.", text, StringComparison.Ordinal);
+                Assert.DoesNotContain("Assistant: Still working", text, StringComparison.Ordinal);
+                Assert.Contains("Assistant: done", text, StringComparison.Ordinal);
+            }, cancellationToken: TestContext.Current.CancellationToken);
+        }
+        finally
+        {
+            await TryDeleteDirectoryAsync(basePath);
+        }
+    }
+
     /// <summary>
     /// A secret can span two thinking deltas. Each delta alone matches no pattern, so the log
     /// joins the deltas of one run and redacts the whole run at once.

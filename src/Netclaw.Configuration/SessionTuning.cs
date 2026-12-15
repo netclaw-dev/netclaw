@@ -131,6 +131,20 @@ public sealed record SessionTuning
     public int MaxToolSchemaWarnChars { get; init; } = 8000;
 
     /// <summary>
+    /// Seconds of silence in a turn before Netclaw posts a status line, and between
+    /// later status lines. Silence is the time since the person last saw output from
+    /// the turn. A pending approval does not count. Must be positive.
+    /// </summary>
+    public int CheckInStatusSeconds { get; init; } = 300;
+
+    /// <summary>
+    /// Seconds of silence in a turn before the next model request has its tools
+    /// withdrawn, so that the model must report to the person. Status lines do not
+    /// reset this budget. Must be at least <see cref="CheckInStatusSeconds"/>.
+    /// </summary>
+    public int CheckInWithdrawSeconds { get; init; } = 1200;
+
+    /// <summary>
     /// Retry policy for transient streaming LLM failures (5xx, 429).
     /// Only applies when no data has been streamed yet — mid-stream failures
     /// are not retried because the partial response cannot be reconstructed.

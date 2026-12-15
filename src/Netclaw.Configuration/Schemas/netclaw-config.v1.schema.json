@@ -302,6 +302,18 @@
               "default": 2000,
               "description": "Character budget for memory content injected by automatic recall per turn. Items are admitted in rank order until the budget is exhausted; whole items are dropped, never truncated. Set to 0 to disable."
             },
+            "CheckInStatusSeconds": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 300,
+              "description": "Seconds of silence in a turn before Netclaw posts a status line, and between later status lines. A pending approval does not count as silence."
+            },
+            "CheckInWithdrawSeconds": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1200,
+              "description": "Seconds of silence in a turn before Netclaw withdraws tools for the next model request, so that the model reports to the person. Must be at least CheckInStatusSeconds."
+            },
             "StreamingRetryPolicy": {
               "type": "object",
               "description": "Retry policy for transient streaming LLM failures (HTTP 408, 429 and 5xx). It applies only before the first streamed data arrives.",

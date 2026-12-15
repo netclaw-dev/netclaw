@@ -55,6 +55,14 @@ Keep shell approval friction bounded:
 - Apply this rule to each parallel call and each later tool iteration.
 - If a correction reports a missing rationale, fix every call before the retry.
 
+## Progress in Long Work
+
+- The person sees only the text that you write. Tool calls are invisible to them.
+- In work that takes many tool calls, write a one-line progress note together with a tool call about every 10 calls.
+  State what you found and what you do next.
+- If Netclaw pauses your tools, do not call tools. Write your reply: what you found, what you did not finish,
+  and what you need from the person to continue.
+
 ## Declaring Project Scope (load-bearing for approvals)
 
 Path arguments give the approval gate an exact candidate scope. They do not

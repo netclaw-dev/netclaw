@@ -63,6 +63,10 @@ public sealed record SessionOutputDto
     // Text / Thinking
     public string? Text { get; init; }
 
+    // Wire name: notice. Written for every text output. True marks Netclaw text, such as a status line, that the
+    // model did not write. Absent or null comes from an earlier daemon and reads as false.
+    public bool? Notice { get; init; }
+
     // Tool Call / Tool Result
     public string? CallId { get; init; }
     public string? ToolName { get; init; }

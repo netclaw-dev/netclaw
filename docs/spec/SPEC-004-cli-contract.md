@@ -262,8 +262,8 @@ run. See [Waiting for child runs](#waiting-for-child-runs).
 
 A failed turn or a failed run exits `1`. A run whose last turn completes exits `0`. The exit code does not carry
 the reason. A tool loop has no fixed ceiling: `Session.MaxToolIterationsPerTurn` is a legacy field. A
-model that keeps changing its tool arguments runs until the operator cancels the run or an outside
-`timeout` stops it. A run that an outside `timeout` kills exits `124`. `timeout` sends SIGTERM, and the CLI handles
+loop that posts no text for 20 minutes loses its tools for one model request, and the turn then ends. See
+[Check-in notices](#check-in-notices). A run that an outside `timeout` kills exits `124`. `timeout` sends SIGTERM, and the CLI handles
 SIGTERM like SIGINT, so stderr usually also has `[turn:failed] category=infra kind=Cancelled`. A reader must
 check the exit code first: `124` means `timeout`, whatever stderr holds.
 
@@ -324,6 +324,31 @@ Negative example: the provider returns HTTP 503. The kind is `ProviderFailure` a
 `infra`. A harness must not score this run as a model failure.
 
 Owner: `HeadlessChannel` maps the category. `LlmSessionActor` assigns `ModelBehavior`.
+
+### Check-in notices
+
+A silent tool loop gets Netclaw text, not model text. The session posts a status line after 5 minutes
+with no output for the person, and again each 5 minutes. After 20 minutes the next model request has no
+tools. If the model then writes no text, the session posts a fallback notice and the turn ends.
+`Session.Tuning.CheckInStatusSeconds` and `Session.Tuning.CheckInWithdrawSeconds` set the two limits.
+
+- The wire output is a `TextOutput` with `notice: true`. An old daemon omits the field, and an absent
+  or `null` field means `false`.
+- `--json`: the envelope `response` and `turnResponses` never hold notice text. The run writes no
+  notice to stdout or stderr.
+- Text mode: stdout never holds notice text. Stderr has one `[netclaw] <text>` line for each notice.
+- The session log has a `NETCLAW_NOTICE: <text>` record for each notice.
+- A withdrawal is not a failure. The run exits `0`, with no `[turn:failed]` line, and the JSON envelope
+  has no `errorCategory`. The fallback notice is the only output when the model writes no text.
+
+Positive example: a turn runs 20 tool rounds in 6 minutes and then answers `Done.`. Stderr has
+`[netclaw] Still working: 5 min so far, ...`, and the JSON `response` is `Done.`.
+
+Negative example: a script that reads `response` must not get `Still working: ...` in it. A reader that
+sees notice text in `response` found a defect.
+
+Owner: `LlmSessionActor` and `TurnSilenceClock` decide when a notice goes out. `HeadlessChannel` keeps
+notice text out of the reply.
 
 ### Waiting for child runs
 

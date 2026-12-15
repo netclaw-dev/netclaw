@@ -52,6 +52,46 @@ public sealed class SessionConfigDefaultsTests
     }
 
     [Fact]
+    public void Check_in_defaults_are_five_minutes_status_and_twenty_minutes_withdrawal()
+    {
+        var tuning = new SessionTuning();
+        Assert.Equal(300, tuning.CheckInStatusSeconds);
+        Assert.Equal(1200, tuning.CheckInWithdrawSeconds);
+    }
+
+    [Fact]
+    public void BindFromConfiguration_binds_nested_check_in_thresholds()
+    {
+        var bound = SessionConfig.BindFromConfiguration(Section(new()
+        {
+            ["Session:Tuning:CheckInStatusSeconds"] = "60",
+            ["Session:Tuning:CheckInWithdrawSeconds"] = "240"
+        }));
+
+        Assert.Equal(60, bound.Tuning.CheckInStatusSeconds);
+        Assert.Equal(240, bound.Tuning.CheckInWithdrawSeconds);
+    }
+
+    [Theory]
+    [InlineData("0", "1200")]
+    [InlineData("-5", "1200")]
+    [InlineData("600", "300")]
+    public void BindFromConfiguration_rejects_invalid_check_in_thresholds(string status, string withdraw)
+    {
+        var section = Section(new()
+        {
+            ["Session:Tuning:CheckInStatusSeconds"] = status,
+            ["Session:Tuning:CheckInWithdrawSeconds"] = withdraw
+        });
+
+        var ex = Assert.Throws<InvalidOperationException>(() => SessionConfig.BindFromConfiguration(section));
+        Assert.Contains("CheckIn", ex.Message);
+    }
+
+    private static IConfigurationSection Section(Dictionary<string, string?> values)
+        => new ConfigurationBuilder().AddInMemoryCollection(values).Build().GetSection("Session");
+
+    [Fact]
     public void BindFromConfiguration_supports_legacy_root_level_tuning_keys()
     {
         var config = new ConfigurationBuilder()

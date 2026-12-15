@@ -257,6 +257,20 @@ public sealed class FileSystemPromptProviderAudienceTests : IDisposable
         Assert.Contains("Use the deployment review checklist.", rules);
     }
 
+    // The check-in rule posts a status line for a silent tool loop, but only model text tells the person what the
+    // work found. Every audience reads in a thread, so every embedded rule set carries the progress rule.
+    [Theory]
+    [InlineData(TrustAudience.Public)]
+    [InlineData(TrustAudience.Team)]
+    [InlineData(TrustAudience.Personal)]
+    public void Every_audience_prompt_asks_for_progress_notes_in_long_work(TrustAudience audience)
+    {
+        var prompt = _provider.GetSystemPrompt(audience);
+
+        Assert.Contains("## Progress in Long Work", prompt, StringComparison.Ordinal);
+        Assert.Contains("If Netclaw pauses your tools, do not call tools.", prompt, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void Missing_deployment_playbook_uses_embedded_rules_only()
     {

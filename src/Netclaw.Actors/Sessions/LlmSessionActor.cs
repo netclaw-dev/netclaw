@@ -90,6 +90,11 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
     // Per-turn transient counters (tool budget, duplicate detection, empty-response retries)
     private readonly TurnStateTracker _turnState = new();
 
+    // The check-in rule: a Netclaw status line during a silent turn, then a model request without tools. Actor-local.
+    private const string CheckInTimerKey = "check-in";
+    private static readonly TimeSpan CheckInTickInterval = TimeSpan.FromSeconds(30);
+    private readonly TurnSilenceClock _silence;
+
     // Delivery retry handler (eligibility tracking, retry counting, nudge builders)
     private readonly DeliveryRetryHandler _deliveryRetry = new();
 
@@ -184,6 +189,10 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
         _memoryVectorIndexHolder = memory?.VectorIndexHolder;
         _memoryConfig = memory?.MemoryConfig ?? new MemoryConfig();
         _timeProvider = services.TimeProvider;
+        _silence = new TurnSilenceClock(
+            _timeProvider,
+            TimeSpan.FromSeconds(config.Tuning.CheckInStatusSeconds),
+            TimeSpan.FromSeconds(config.Tuning.CheckInWithdrawSeconds));
         _notificationSink = notificationSink;
         _sessionStorage = services.StorageResolver.Resolve(_sessionId);
         _trustContextDeriver = tools?.TrustDeriver;
@@ -361,6 +370,7 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
         _log.Info("session_phase_transition from={From} to={To}", from, target);
 
         EmitProcessingStateForPhase(from, target);
+        UpdateCheckInClock(target);
 
         _observerActor?.Tell(new SessionPhaseChanged(target));
 
@@ -395,6 +405,51 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
             SessionId = _sessionId
         }, OutputFilter.ProcessingState);
     }
+
+    // ── Check-in rule ──
+
+    // Compaction inside a turn is still the turn, so the clock runs through it. Ready and Passivating end the turn.
+    private void UpdateCheckInClock(SessionPhase target)
+    {
+        var processing = target is SessionPhase.Processing or SessionPhase.Compacting;
+        if (processing && !_silence.Active)
+            StartCheckInClock();
+        else if (!processing && _silence.Active)
+            StopCheckInClock();
+    }
+
+    private void StartCheckInClock()
+    {
+        _silence.StartTurn();
+        Timers.StartPeriodicTimer(CheckInTimerKey, CheckInTick.Instance, CheckInTickInterval);
+    }
+
+    private void StopCheckInClock()
+    {
+        _silence.EndTurn();
+        Timers.Cancel(CheckInTimerKey);
+    }
+
+    private bool CheckInApprovalPending => _toolWorkflow.HasPendingApprovals() || _toolWorkflow.IsChildConsentPaused;
+
+    private void HandleCheckInTick()
+    {
+        var decision = _silence.Evaluate(CheckInApprovalPending);
+        if (decision.PostStatus)
+            EmitCheckInStatus("silence");
+    }
+
+    private void EmitCheckInStatus(string trigger)
+    {
+        TurnLog().Info("turn_check_in_status trigger={Trigger} elapsedSeconds={ElapsedSeconds} toolCalls={ToolCalls}",
+            trigger, (long)_silence.Elapsed.TotalSeconds, _silence.ToolCallCount);
+        EmitCheckInNotice(CheckInMessages.StatusLine(_silence.Elapsed, _silence.ToolCallCount, _silence.LatestStep));
+    }
+
+    // Netclaw text for the person. The Notice flag keeps it out of model-only consumers, and EmitOutput does not
+    // count it as visible output, so a status line cannot reset silence and delay the tool withdrawal.
+    private void EmitCheckInNotice(string text)
+        => EmitOutput(new TextOutput(text) { SessionId = _sessionId, Notice = true }, OutputFilter.Text);
 
     // ── Command behaviors ──
 
@@ -725,6 +780,15 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
             analysis.ThinkingChars,
             analysis.ToolCalls.Count,
             response.FinishReason?.ToString() ?? "null");
+
+        // The model answered a request without tools. Text is the reply. Tool calls never run, and an empty answer
+        // gets no retry: either would continue the silent loop that the withdrawal ended.
+        if (_silence.IsWithdrawnCall(msg.CallId)
+            && analysis.Kind is LlmResponseKind.ToolCalls or LlmResponseKind.ThinkingOnly or LlmResponseKind.Empty)
+        {
+            EndTurnAfterWithdrawal(lastMessage, response.Usage, analysis.ToolCalls.Count);
+            return;
+        }
 
         if (analysis.Kind == LlmResponseKind.ToolCalls && _toolExecutor is not null)
         {
@@ -1591,6 +1655,12 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
         }
 
         RecordIntermediateUsage(usage);
+        if (toolCalls.Count > 0)
+        {
+            var latest = toolCalls[^1];
+            var (meta, _) = ToolCallMetaExtractor.Extract(latest);
+            _silence.ObserveToolCalls(toolCalls.Count, CheckInMessages.LatestStep(latest.Name, meta?.Rationale));
+        }
 
         var repeatNudge = ToolCycleMessages.ForRefusedRepeat(cycleDecision, toolCalls, childRun: false);
         DispatchToolBatch(toolCalls, cycleDecision.RefusedCallIds,
@@ -1605,13 +1675,36 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
     /// </summary>
     private void EndTurnAfterIgnoredEscalation(AiChatMessage lastMessage, UsageDetails? usage)
     {
-        var withoutCalls = new AiChatMessage(lastMessage.Role,
-            lastMessage.Contents.Where(static content => content is not FunctionCallContent).ToList());
-        var hasText = withoutCalls.Contents.OfType<TextContent>()
-            .Any(static text => !string.IsNullOrWhiteSpace(text.Text));
+        var (withoutCalls, hasText) = WithoutToolCalls(lastMessage);
         TurnLog().Warning("turn_refused_repeat_end refusedRepeats={RefusedRepeats} hasText={HasText}",
             TurnStateTracker.EscalatedRefusedRepeat + 1, hasText);
+        EndTurnWithoutDispatch(withoutCalls, hasText, usage, fallbackNotice: null);
+    }
 
+    /// <summary>
+    /// The model answered the request that had its tools withdrawn. No call of the response runs, and no model
+    /// request follows. Text is the reply. Without text the person gets the Netclaw fallback line, never silence.
+    /// </summary>
+    private void EndTurnAfterWithdrawal(AiChatMessage lastMessage, UsageDetails? usage, int droppedCalls)
+    {
+        var (withoutCalls, hasText) = WithoutToolCalls(lastMessage);
+        TurnLog().Warning("turn_check_in_withdrawal_end droppedCalls={DroppedCalls} hasText={HasText}",
+            droppedCalls, hasText);
+        EndTurnWithoutDispatch(withoutCalls, hasText, usage,
+            fallbackNotice: CheckInMessages.FallbackLine(_silence.WithdrawAfter));
+    }
+
+    private static (AiChatMessage WithoutCalls, bool HasText) WithoutToolCalls(AiChatMessage message)
+    {
+        var withoutCalls = new AiChatMessage(message.Role,
+            message.Contents.Where(static content => content is not FunctionCallContent).ToList());
+        var hasText = withoutCalls.Contents.OfType<TextContent>()
+            .Any(static text => !string.IsNullOrWhiteSpace(text.Text));
+        return (withoutCalls, hasText);
+    }
+
+    private void EndTurnWithoutDispatch(AiChatMessage withoutCalls, bool hasText, UsageDetails? usage, string? fallbackNotice)
+    {
         if (hasText)
         {
             // The normal text path records the text as the reply, sends it, and completes the turn.
@@ -1622,6 +1715,8 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
         // No text. An empty assistant reply is not safe, because some providers reject an empty text block.
         // So the turn records no reply. The person keeps the text that the model wrote before.
         RecordIntermediateUsage(usage);
+        if (fallbackNotice is not null)
+            EmitCheckInNotice(fallbackNotice);
         CloseActiveInputs(FinishTurnWithoutReply);
     }
 
@@ -1870,6 +1965,8 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
         if (next is { Action: InputProgressAction.FollowUp, Batch: { } batch })
         {
             TurnLog().Info("turn_buffer_drain count={BufferCount}", batch.Messages.Count);
+            // A new turn starts without a phase change, so the check-in clock starts again here.
+            StartCheckInClock();
             ApplyBufferedBatch(batch);
             FireLlmCall();
             // Already in Processing — no transition needed, just fired a new LLM call
@@ -2354,6 +2451,12 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
 
             _deliveryRetry.Clear();
             _log.Info("Buffering user message (LLM call in progress)");
+            // A person who writes into a silent turn gets a status line at once. Automation input and child notices
+            // have no reader waiting for an answer.
+            if (command is { Notice: null, AdmittedAuthority: { IsChildConsentNotice: false } authority }
+                && !SessionToolWorkflow.IsAutomation(authority.RequesterPrincipal)
+                && _silence.RequestStatusForPerson(CheckInApprovalPending))
+                EmitCheckInStatus("person_input");
         }
         else if (placement == InputPlacement.BufferDuringApproval)
         {
@@ -2695,6 +2798,8 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
     private void CommandCommonMessages()
     {
         CommandChildMessages();
+        // Every phase takes the tick: a late tick after the turn ended finds the clock inactive and does nothing.
+        Command<CheckInTick>(_ => HandleCheckInTick());
         Command<ToolInteractionRequest>(msg => HandleToolInteractionRequestDispatch(
             new ToolInteractionRequestDispatch(msg)));
         Command<ToolInteractionRequestDispatch>(HandleToolInteractionRequestDispatch);
@@ -3200,6 +3305,8 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
                 exposure.Loaded);
 
         var (callId, modelToken) = _execution.ModelDispatch();
+        if (_silence.TakeWithdrawal(callId, CheckInApprovalPending))
+            WithdrawToolsForCall(request, callId);
         _execution.StartModelWatchdog(_config.PrefillTimeout, _config.NoProgressTimeout);
         TurnLog().Info("turn_llm_call_start messages={MessageCount} toolsEnabled={ToolsEnabled} callId={CallId}",
             request.Messages.Count,
@@ -3213,6 +3320,18 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
             callId,
             _sessionId,
             modelToken));
+    }
+
+    // The request keeps its tool definitions, because some providers reject tool calls in history without them. The
+    // none mode asks the model for text, and the nudge tells it what to report. The nudge goes to this request only
+    // and does not enter the history. A provider that ignores the mode still gets no tool run: see the response path.
+    private void WithdrawToolsForCall(PreparedModelRequest request, long callId)
+    {
+        request.Options.ToolMode = ChatToolMode.None;
+        request.Messages.Add(new AiChatMessage(Microsoft.Extensions.AI.ChatRole.User,
+            $"[system: {CheckInMessages.WithdrawNudge(_silence.WithdrawAfter)}]"));
+        TurnLog().Warning("turn_check_in_withdraw_tools callId={CallId} elapsedSeconds={ElapsedSeconds} toolCalls={ToolCalls}",
+            callId, (long)_silence.Elapsed.TotalSeconds, _silence.ToolCallCount);
     }
 
     private void HandleWorkingContextSnapshotFailed(WorkingContextSnapshotFailed message)
@@ -4310,6 +4429,10 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
 
     private void EmitOutput(SessionOutput output, OutputFilter requiredFlag = OutputFilter.None)
     {
+        // Output that the person sees resets the silence of the check-in rule. A Netclaw notice does not.
+        if (output is TextOutput { Notice: false } or FileOutput or ToolInteractionRequest
+            || output is TextDeltaOutput delta && !string.IsNullOrWhiteSpace(delta.Delta))
+            _silence.ObserveVisibleOutput();
         _subscribers.Emit(output, requiredFlag);
         _logActor?.Tell(output);
         _observerActor?.Tell(output);
