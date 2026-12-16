@@ -1,5 +1,41 @@
 # NetClaw Release Notes
 
+## 0.28.4 (2026-12-16)
+
+This is a stable patch release for 0.28.3. A long tool loop with no text now gets a short update from the model, and it stops after 20 minutes without one. Netclaw now runs on .NET 11. Reminders move to the official Akka.Reminders packages.
+
+**Upgrade impact:** none for the database. 0.28.4 uses the same database format as 0.28.0 through 0.28.3. The config format stays valid. Two behaviors change:
+
+- The x64 binaries and the x64 Docker image require an `x86-64-v2` CPU. The Linux Arm64 hardware minimum does not change. See the [.NET 11 hardware requirements](https://learn.microsoft.com/en-us/dotnet/core/compatibility/jit/11/minimum-hardware-requirements).
+- A turn that shows the person no output for 20 minutes now ends with a report. The person replies in the thread to continue the work.
+
+### Sessions
+
+- **A silent tool loop gives the person an update.** Some models make tool calls for 20 minutes or more and write no text, so the person sees silence. One turn made 107 model calls in 28 minutes and ignored a "hmm?" from the person. Each turn now has a silence budget ([#2831](https://github.com/netclaw-dev/netclaw/pull/2831)).
+  - After 5 minutes with no visible output, the next model request asks the model for one or two plain sentences: what it found and what it does next. The model can call tools in the same response. The ask repeats each 5 minutes of silence.
+  - A message from the person during a silent turn makes the next model request ask the model to answer the person.
+  - After 20 minutes of silence, the next model request sets the tool mode to none and asks for a report. No tool call in that response runs. Its text is the reply. Without text, Netclaw posts one line that says the work stopped, and the turn ends.
+  - Model text, a file, and an approval prompt reset the silence. A pending approval pauses it. The ask goes into one request only and does not enter the history.
+  - `Session.Tuning.CheckInStatusSeconds` (default `300`) and `Session.Tuning.CheckInWithdrawSeconds` (default `1200`) set the two limits. Startup fails unless both are positive and the second is at least the first.
+  - The OpenAI-compatible client now sends `tool_choice: "none"` for the tool mode none.
+  - A Netclaw line now carries `notice: true` on the session output wire. `netclaw chat -p` keeps it out of the JSON `response` and prints it to stderr in text mode.
+  - The embedded operating rules ask the model for a one-line progress note in long work.
+
+### Channels
+
+- **A replaced channel pipeline can no longer act on its replacement.** Slack, Discord, and Mattermost replace the message pipeline of a conversation when its input queue fails or its output stream ends. Output from the old pipeline during its drain could reach the transport, move the cursor, post a prompt, or stop the new pipeline. Now each output carries the pipeline generation and the actor incarnation, and the actor drops output from an old pipeline before any effect ([#2807](https://github.com/netclaw-dev/netclaw/pull/2807)). One lifecycle owner now serves all three providers, and each provider keeps its own admission order ([#2804](https://github.com/netclaw-dev/netclaw/pull/2804)).
+
+### Runtime
+
+- **Netclaw runs on .NET 11.** The daemon, the CLI, and the Docker image move from .NET 10 to .NET 11 (SDK 11.0.100). Journal records, snapshots, and the config format do not change. A database from 0.28.3 recovers without a migration ([#2799](https://github.com/netclaw-dev/netclaw/pull/2799)).
+
+### Dependency Updates
+
+- **Akka.Reminders 1.5.75 and Akka.Reminders.Sqlite 1.5.75.** These official packages replace `Aaron.Akka.Reminders` and `Aaron.Akka.Reminders.Sqlite` 1.5.73.3. The SQLite schema is the same, so existing reminders stay ([#2809](https://github.com/netclaw-dev/netclaw/pull/2809)).
+- **Akka.Hosting 1.5.75** (from 1.5.73) and **Akka.Persistence.Sql.Hosting 1.5.73** (from 1.5.70) ([#2793](https://github.com/netclaw-dev/netclaw/pull/2793), [#2809](https://github.com/netclaw-dev/netclaw/pull/2809)).
+- **Aspire.Hosting 13.6.5** (from 13.6.4) ([#2799](https://github.com/netclaw-dev/netclaw/pull/2799)).
+- **HtmlAgilityPack 1.13.1** (from 1.13.0) ([#2767](https://github.com/netclaw-dev/netclaw/pull/2767)).
+
 ## 0.28.3 (2026-11-07)
 
 This is a stable patch release for 0.28.2. The daemon now redacts secrets in every log record. Notification webhook URLs move to `secrets.json`. The default output limit no longer shrinks after a session holds an image. A scripted uninstall for Linux, macOS, and Windows is new.
