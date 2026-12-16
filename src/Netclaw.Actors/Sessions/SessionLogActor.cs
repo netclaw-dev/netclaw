@@ -260,6 +260,7 @@ public sealed class SessionLogActor : ReceiveActor, IWithTimers
             WriteThinkingRun();
             var line = output switch
             {
+                TextOutput { Notice: true } notice => $"Netclaw: {Clip(notice.Text)}",
                 TextOutput text => $"Assistant: {Clip(text.Text)}",
                 ToolCallOutput toolCall => FormatToolCall(toolCall),
                 ToolResultOutput toolResult => $"Tool result: {toolResult.ToolName} (call={toolResult.CallId}) → {Clip(toolResult.Result)}",

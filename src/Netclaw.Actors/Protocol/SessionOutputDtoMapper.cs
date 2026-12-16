@@ -24,7 +24,8 @@ public static class SessionOutputDtoMapper
             Type = SessionOutputTypes.Text,
             SessionId = msg.SessionId.Value,
             TimestampMs = msg.TimestampMs,
-            Text = msg.Text
+            Text = msg.Text,
+            Notice = msg.Notice
         },
 
         TextDeltaOutput msg => new SessionOutputDto
@@ -252,7 +253,8 @@ public static class SessionOutputDtoMapper
             SessionOutputTypes.Text => new TextOutput(dto.Text ?? string.Empty)
             {
                 SessionId = sessionId,
-                TimestampMs = dto.TimestampMs
+                TimestampMs = dto.TimestampMs,
+                Notice = dto.Notice ?? false
             },
             SessionOutputTypes.TextDelta => new TextDeltaOutput(dto.Text ?? string.Empty)
             {

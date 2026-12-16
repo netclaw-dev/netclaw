@@ -254,6 +254,10 @@ public sealed class OpenAiCompatibleChatClient : IChatClient
             body["stop"] = new JsonArray(stop.Select(s => (JsonNode)JsonValue.Create(s)!).ToArray());
         if (options?.Tools is { Count: > 0 } tools)
             body["tools"] = new JsonArray(tools.Select(ToTool).ToArray<JsonNode>());
+        // The session keeps the tool definitions and sets the "none" mode when it withdraws tools, because some
+        // servers reject a history with tool calls and no definitions. Other modes keep the server default.
+        if (options?.ToolMode is NoneChatToolMode)
+            body["tool_choice"] = "none";
 
         // Pass through additional properties as top-level JSON fields.
         // Enables provider-specific options like chat_template_kwargs for llama.cpp.

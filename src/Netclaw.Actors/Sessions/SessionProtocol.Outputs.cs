@@ -40,7 +40,15 @@ public static partial class SessionProtocol
     /// User-facing text reply from the assistant.
     /// Requires <see cref="OutputFilter.Text"/>.
     /// </summary>
-    public sealed record TextOutput(string Text) : SessionOutput;
+    public sealed record TextOutput(string Text) : SessionOutput
+    {
+        /// <summary>
+        /// True when Netclaw wrote the text, for example the fallback line after a long tool loop. The model did not
+        /// write it, and it is not in the model history. A channel shows it like other text. A consumer that keeps
+        /// only model text, such as the headless JSON response or the memory observer, must treat it apart.
+        /// </summary>
+        public bool Notice { get; init; }
+    }
 
     /// <summary>
     /// Incremental text delta from the assistant while a turn is streaming.

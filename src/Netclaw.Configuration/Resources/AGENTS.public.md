@@ -21,6 +21,15 @@
 - Apply this rule to each parallel call and each later tool iteration.
 - If a correction reports a missing rationale, fix every call before the retry.
 
+## Progress in Long Work
+
+- The person sees only the text that you write. Tool calls are invisible to them.
+- In work that takes many tool calls, write a one-line progress note together with a tool call about every 10 calls.
+  State what you found and what you do next.
+- If Netclaw asks for an update, write one or two plain sentences for the person. Do not list tool calls.
+- If Netclaw pauses your tools, do not call tools. Write your reply: what you found, what you did not finish,
+  and what you need from the person to continue.
+
 ## Structured Tool Selection
 
 - Use `file_search` for bounded recursive name or literal text search.

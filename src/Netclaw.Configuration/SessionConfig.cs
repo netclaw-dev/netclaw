@@ -133,6 +133,7 @@ public sealed record SessionConfig
     {
         var tuningSection = section.GetSection("Tuning");
         var nested = tuningSection.Get<SessionTuning>() ?? new SessionTuning();
+        ValidateCheckIn(nested);
 
         return nested with
         {
@@ -150,6 +151,20 @@ public sealed record SessionConfig
             MaxToolSchemaWarnChars = ResolveValue(tuningSection, section, nameof(SessionTuning.MaxToolSchemaWarnChars), nested.MaxToolSchemaWarnChars),
             MinimumRecallCompositeScore = ResolveValue(tuningSection, section, nameof(SessionTuning.MinimumRecallCompositeScore), nested.MinimumRecallCompositeScore),
         };
+    }
+
+    // A zero or negative value would ask for an update on every request or withdraw tools at once. A withdrawal
+    // threshold below the status threshold would end a turn before the model got any ask. Fail at bind
+    // time, so the daemon does not start with a check-in rule that misbehaves.
+    private static void ValidateCheckIn(SessionTuning tuning)
+    {
+        if (tuning.CheckInStatusSeconds <= 0)
+            throw new InvalidOperationException(
+                $"Session:Tuning:{nameof(SessionTuning.CheckInStatusSeconds)} must be positive, but it is {tuning.CheckInStatusSeconds}.");
+        if (tuning.CheckInWithdrawSeconds < tuning.CheckInStatusSeconds)
+            throw new InvalidOperationException(
+                $"Session:Tuning:{nameof(SessionTuning.CheckInWithdrawSeconds)} ({tuning.CheckInWithdrawSeconds}) must be at least " +
+                $"Session:Tuning:{nameof(SessionTuning.CheckInStatusSeconds)} ({tuning.CheckInStatusSeconds}).");
     }
 
     private static T ResolveValue<T>(IConfigurationSection preferredSection, IConfigurationSection fallbackSection, string key, T fallback)

@@ -3,7 +3,7 @@ name: netclaw-operations
 description: "REQUIRED when the user asks about scheduling, reminders, cron jobs, timers, background jobs, diagnostics, troubleshooting, MCP tools, daemon health, identity updates, or Netclaw capabilities and self-maintenance."
 metadata:
   author: netclaw
-  version: "2.146.0"
+  version: "2.147.0"
 ---
 
 # Netclaw Operations
@@ -296,6 +296,20 @@ For the options after a timeout or a refusal, read
 `skill_read_resource('netclaw-operations', 'references/long-running-commands.md')`.
 `MaxToolIterationsPerTurn` is a legacy config field. The runtime no longer enforces its fixed limit.
 Deadlines, cancellation, and tool policy still apply.
+
+## Long tool loops
+
+Netclaw checks in when a turn shows the person nothing for a long time.
+
+- After 5 minutes with no text, file, or approval prompt, the next model request asks the model for a
+  short update in plain words. The ask repeats every 5 minutes of silence.
+  A person message in a silent turn makes the next request ask the model to answer it.
+- After 20 minutes, the next model request has no tools, and the turn ends after it.
+  Tool calls in that reply do not run. With no text, Netclaw posts an `I stopped after ...` line.
+- A pending approval does not count as silence. The person replies in the thread to continue.
+- `Session.Tuning.CheckInStatusSeconds` (300) and `Session.Tuning.CheckInWithdrawSeconds` (1200) set the limits.
+- The session log has `turn_check_in_update_due`, `turn_check_in_update_ask`, and
+  `turn_check_in_withdraw_tools`. It marks the fallback line `Netclaw:`.
 
 ## Tool argument validation
 

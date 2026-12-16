@@ -283,6 +283,15 @@ public sealed class ChildConsentNoticeTurnSpecs(ITestOutputHelper output) : Chil
         var foreign = row == "notice-cancels-run-of-another-session"
             ? (await StartConsentChildAsync(foreignSession, await JoinAsync(foreignSession), Operator(Alice), "plain", hold: false)).Accepted
             : null;
+        if (foreign is not null)
+        {
+            // Both children use Clients.A, and a model call takes whatever gate is set when it reaches the client.
+            // A foreign call still in flight could take the gate of Alice's child below. Alice's child would then
+            // prompt before the gate opens, and ExpectTurnsAsync would drop the prompt.
+            await AwaitAssertAsync(() => Assert.Contains(journal.Committed.OfType<ChildRunEvent.TerminalRecorded>(),
+                evt => evt.RunId == foreign.Run.RunId), Deadline, cancellationToken: Cancellation);
+            await SettleNoticesAsync(journal, foreignSession);
+        }
         var subscriber = await JoinAsync(sessionId);
         var (alice, gate) = await StartConsentChildAsync(sessionId, subscriber, Operator(Alice), "ask-control");
         var aliceRun = alice.Run.RunId.Value;

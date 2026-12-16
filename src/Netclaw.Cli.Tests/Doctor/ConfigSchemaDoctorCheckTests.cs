@@ -914,6 +914,34 @@ public sealed class ConfigSchemaDoctorCheckTests : IDisposable
     }
 
     [Fact]
+    public async Task ReturnsPass_WhenSessionTuningCheckInThresholdsSet()
+    {
+        // The binder reads these keys. additionalProperties: false would otherwise reject them, and
+        // doctor --fix would delete them without a backup.
+        var basePath = CreateTempBasePath();
+        var paths = new NetclawPaths(basePath);
+        paths.EnsureDirectoriesExist();
+
+        await File.WriteAllTextAsync(paths.NetclawConfigPath,
+            """
+            {
+              "configVersion": 1,
+              "Session": {
+                "Tuning": {
+                  "CheckInStatusSeconds": 120,
+                  "CheckInWithdrawSeconds": 900
+                }
+              }
+            }
+            """, TestContext.Current.CancellationToken);
+
+        var check = new ConfigSchemaDoctorCheck(paths);
+        var result = await check.RunAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal(DoctorSeverity.Pass, result.Severity);
+    }
+
+    [Fact]
     public async Task ReturnsError_WhenStaleSessionMaxToolCallsPerTurnPresent()
     {
         // Regression guard for the rename: the old MaxToolCallsPerTurn property

@@ -147,6 +147,29 @@ public sealed class SessionMemoryObserverActorTests : TestKit
     }
 
     [Fact]
+    public async Task A_netclaw_notice_reaches_the_distiller_as_netclaw_text_not_assistant_text()
+    {
+        var client = new FakeChatClient();
+        client.PlannedResponses.Enqueue([new TextContent("{ \"proposals\": [] }")]);
+        var sessionId = new SessionId("test-channel/notice");
+        var observer = CreateObserver("notice", client: client);
+        var parentProbe = CreateTestProbe("parent-notice");
+
+        observer.Tell(new SendUserMessage { SessionId = sessionId, Content = "Read the notes." });
+        observer.Tell(new TextOutput("I stopped after 20 min.") { SessionId = sessionId, Notice = true });
+        observer.Tell(new TextOutput("done") { SessionId = sessionId });
+        observer.Tell(new DistillMemories(), parentProbe.Ref);
+        await parentProbe.ExpectMsgAsync<SessionDistillationCompleted>(TimeSpan.FromSeconds(5),
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        var prompt = client.ReceivedMessages[0]
+            .Last(static msg => msg.Role == Microsoft.Extensions.AI.ChatRole.User).Text;
+        Assert.Contains("[netclaw] I stopped after 20 min.", prompt, StringComparison.Ordinal);
+        Assert.DoesNotContain("[assistant] I stopped", prompt, StringComparison.Ordinal);
+        Assert.Contains("[assistant] done", prompt, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task DistillMemories_with_content_triggers_distillation_and_replies()
     {
         var client = new FakeChatClient();

@@ -330,6 +330,14 @@ public sealed class HeadlessChannel : IChannel
                 Log(log, $"SESSION_JOINED turn_count={msg.TurnCount} title={msg.Title ?? "(none)"}");
                 break;
 
+            // Netclaw wrote this text, not the model. A script reads the JSON response as the model reply, and a
+            // text-mode reader reads stdout as the reply, so the notice goes to the log and to stderr only.
+            case TextOutput { Notice: true } notice:
+                if (!_jsonOutput)
+                    Console.Error.WriteLine($"[netclaw] {notice.Text}");
+                Log(log, $"NETCLAW_NOTICE: {notice.Text}");
+                break;
+
             case TextOutput msg:
                 if (_receivedTextDeltaInCurrentTurn)
                 {

@@ -32,6 +32,45 @@ public sealed class OpenAiCompatibleChatClientTests
         Assert.Equal("hi", response.Text);
     }
 
+    public static TheoryData<string, string?> ToolModes => new()
+    {
+        { "none", "none" },
+        { "auto", null },
+        { "required", null },
+        { "unset", null }
+    };
+
+    [Theory]
+    [MemberData(nameof(ToolModes))]
+    public async Task WritesToolChoiceNone_OnlyForTheNoneMode(string mode, string? expectedToolChoice)
+    {
+        // The session withdraws tools by keeping the definitions and setting the none mode. A dropped mapping lets
+        // the model call tools again; a broad mapping changes the server default for every other request.
+        using var handler = new RecordingHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent("{\"id\":\"1\",\"model\":\"test\",\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"role\":\"assistant\",\"content\":\"hi\"}}]}", Encoding.UTF8, "application/json")
+        });
+        using var httpClient = new HttpClient(handler) { BaseAddress = new Uri("http://localhost:8000") };
+        var client = new OpenAiCompatibleChatClient(httpClient, OpenAiCompatibleEndpoint.FromBaseUrl("http://localhost:8000"), "test-model");
+        var options = new ChatOptions
+        {
+            Tools = [AIFunctionFactory.Create(() => "ok", "probe_tool")],
+            ToolMode = mode switch
+            {
+                "none" => ChatToolMode.None,
+                "auto" => ChatToolMode.Auto,
+                "required" => ChatToolMode.RequireAny,
+                _ => null
+            }
+        };
+
+        await client.GetResponseAsync([new ChatMessage(ChatRole.User, "hello")], options, TestContext.Current.CancellationToken);
+
+        var body = JsonNode.Parse(handler.RequestBodies.Single())!.AsObject();
+        Assert.Equal(expectedToolChoice, body["tool_choice"]?.GetValue<string>());
+        Assert.Single(body["tools"]!.AsArray());
+    }
+
     [Fact]
     public async Task StreamsReasoningAndTextDeltas_FromOfficialSpectrum()
     {
