@@ -417,8 +417,8 @@ public sealed class SQLiteMemoryRecallCoordinator(
                     }
                 }
 
-                // Char budget: admit items in rank order until the next item's
-                // content would blow the per-turn budget. Whole items are
+                // Check every item against the remaining budget, including the first.
+                // A smaller item later in the ranking can still fit. Whole items are
                 // dropped, never truncated — a truncated memory reads as
                 // complete while missing its distinguishing detail.
                 var charBudget = _sessionTuning.MaxRecallInjectedChars;
@@ -430,7 +430,7 @@ public sealed class SQLiteMemoryRecallCoordinator(
                     if (budgeted.Count >= deterministicMaxItems)
                         break;
                     var content = x.Item.Content ?? string.Empty;
-                    if (charBudget > 0 && budgeted.Count > 0 && injectedChars + content.Length > charBudget)
+                    if (charBudget > 0 && content.Length > charBudget - injectedChars)
                     {
                         droppedByBudget++;
                         continue;

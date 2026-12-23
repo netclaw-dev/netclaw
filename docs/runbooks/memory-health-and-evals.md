@@ -99,6 +99,16 @@ Passing a larger hosted model run does not waive a failing local Ollama run.
 The daemon restores system skills from its own binary before the first scan.
 Run evals against a binary that contains the skill changes under test.
 
+## Automatic recall size
+
+`Session.Tuning.MaxRecallInjectedChars` limits the combined length of memory bodies per turn.
+The default is 2,000 characters. Set it to `0` to disable the character limit.
+Titles and formatting add extra characters to the prompt.
+
+Recall checks each candidate in rank order. It skips a whole memory if the body exceeds the remaining budget.
+This includes the top result. A smaller candidate can still fit.
+Check `injectedChars` and `droppedByBudget` in `memory_retrieval_final` to distinguish a size rejection from a low score.
+
 ## Relevance Gate Health
 
 The relevance gate (`memory-relevance-gate`) is a post-floor cross-encoder

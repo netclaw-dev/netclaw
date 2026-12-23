@@ -3,7 +3,7 @@ name: netclaw-memory
 description: "REQUIRED when the user asks what you remember, recall, or know from past conversations, previous sessions, cross-session memory, memory classes, or memory types. Also before using memory tools: find_memories, get_memories, store_memory, update_memory."
 metadata:
   author: netclaw
-  version: "1.14.3"
+  version: "1.14.4"
 ---
 
 # Netclaw Memory
@@ -32,12 +32,10 @@ Both gates must pass for memory to function.
   `durable_fact` (and occasionally `evidence`) memories into the conversation.
 - Recall is **selective by design**: candidates must clear a relevance floor
   and a per-turn character budget, so **many turns inject nothing at all**.
-  An absent `[memory-recall]` block means nothing relevant cleared the bar —
-  this is the normal, healthy outcome for most turns, not a malfunction and
-  not evidence that memory is broken. Never tell the user "my memory isn't
-  working" just because a turn had no `[memory-recall]` block. Use
-  `find_memories` when you believe relevant memories exist that automatic
-  recall did not surface.
+  Recall skips a memory that exceeds the remaining budget, even if it ranks
+  first. A smaller memory can still fit. An absent `[memory-recall]` block
+  is normal. Do not report a memory failure on that basis alone.
+  Use `find_memories` if you expect other relevant memories.
 - Recall is **policy-aware**: `audience` and `boundary` still govern what
   can be surfaced for the current turn.
 - Recall resolves once at turn start and the same bundle is reused during

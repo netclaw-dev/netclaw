@@ -270,8 +270,9 @@ public sealed class DeterministicRetrievalPlanningTests : IAsyncDisposable
 
         var anchor = store.CreateDefaultAnchor("budget-fixture");
         var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        // Three durable facts that all match the query strongly; each body is
-        // ~600 chars so two of them exceed a 700-char budget.
+        // Only the oversized item matches "production", so it ranks ahead of the two smaller items.
+        const string body = "Grafana dashboard provisioning convention.";
+        var oversized = body + " Production " + new string('x', 152_000);
         for (var i = 1; i <= 3; i++)
         {
             await store.UpsertDocumentAsync(new SQLiteMemoryDocument(
@@ -279,7 +280,7 @@ public sealed class DeterministicRetrievalPlanningTests : IAsyncDisposable
                 Anchor: anchor,
                 MemoryClass: "durable_fact",
                 Title: $"Grafana dashboard convention {i}",
-                MarkdownBody: "Grafana dashboard provisioning convention. " + new string('x', 560),
+                MarkdownBody: i == 1 ? oversized : body,
                 AliasesJson: null,
                 FacetsJson: null,
                 SlotsJson: null,
@@ -293,33 +294,35 @@ public sealed class DeterministicRetrievalPlanningTests : IAsyncDisposable
                 UpdatedAtMs: now), TestContext.Current.CancellationToken);
         }
 
+        const string query = "what is our production grafana dashboard provisioning convention?";
         var request = new AutomaticRecallRequest(
             SessionId: (SessionId)"D0AC6CKBK5K/1774371415.126439",
-            Query: "what is our grafana dashboard provisioning convention?",
-            RecentUserMessages: ["what is our grafana dashboard provisioning convention?"],
+            Query: query,
+            RecentUserMessages: [query],
             MaxItems: 3);
 
-        var budgeted = new SQLiteMemoryRecallCoordinator(
-            store,
-            NullLogger<SQLiteMemoryRecallCoordinator>.Instance,
-            new MemoryConfig(),
-            TimeProvider.System,
-            sessionTuning: new SessionTuning { MaxRecallInjectedChars = 700 });
-        var budgetedResult = await budgeted.RecallAsync(request, TestContext.Current.CancellationToken);
+        async Task<AutomaticRecallResult> Recall(int budget)
+        {
+            var coordinator = new SQLiteMemoryRecallCoordinator(
+                store,
+                NullLogger<SQLiteMemoryRecallCoordinator>.Instance,
+                new MemoryConfig(),
+                TimeProvider.System,
+                sessionTuning: new SessionTuning { MaxRecallInjectedChars = budget });
+            var result = await coordinator.RecallAsync(request, TestContext.Current.CancellationToken);
+            Assert.False(result.Degraded);
+            return result;
+        }
 
-        // First-ranked item is always admitted; the rest exceed the budget and
-        // are dropped whole (never truncated).
-        var single = Assert.Single(budgetedResult.Items);
-        Assert.EndsWith("x", single.Content);
+        var unbounded = await Recall(0);
+        Assert.Equal(3, unbounded.Items.Count);
+        Assert.Equal(oversized, unbounded.Items[0].Content);
 
-        var unbounded = new SQLiteMemoryRecallCoordinator(
-            store,
-            NullLogger<SQLiteMemoryRecallCoordinator>.Instance,
-            new MemoryConfig(),
-            TimeProvider.System,
-            sessionTuning: new SessionTuning { MaxRecallInjectedChars = 0 });
-        var unboundedResult = await unbounded.RecallAsync(request, TestContext.Current.CancellationToken);
-        Assert.Equal(3, unboundedResult.Items.Count);
+        var exactFit = await Recall(body.Length);
+        Assert.Equal(body, Assert.Single(exactFit.Items).Content);
+
+        var noneFit = await Recall(body.Length - 1);
+        Assert.Empty(noneFit.Items);
     }
 
     [Fact]
