@@ -57,6 +57,7 @@ internal sealed class SessionModelContext
     private readonly ILoggingAdapter _log;
     private readonly SessionRecallManager _recall = new();
     private InspectionIntent? _inspection;
+    private readonly PromptDiagnostics _diagnostics = new();
     private bool _startupContextInjected;
     private string? _overlay;
     private ToolExposureDiagnostic? _lastExposure;
@@ -184,12 +185,14 @@ internal sealed class SessionModelContext
 
         var intent = _inspection!;
         _inspection = null;
+        var recallCharacters = 0;
         var volatileBlock = SessionMessageAssembler.BuildVolatileContextBlock(
-            BuildAssemblyInput(currentState, currentAudience, intent.SkillBody, intent.RestartNotice, result.Snapshot.ToContextBlock()));
+            BuildAssemblyInput(currentState, currentAudience, intent.SkillBody, intent.RestartNotice, result.Snapshot.ToContextBlock()),
+            length => recallCharacters = length);
         var updated = string.IsNullOrEmpty(volatileBlock)
             ? currentState
             : currentState.AddVolatileContextNudge(volatileBlock);
-        return PrepareRequest(updated, currentAudience, currentToolTrust, intent.RestartNotice);
+        return PrepareRequest(updated, currentAudience, currentToolTrust, intent.RestartNotice, recallCharacters);
     }
 
     internal PreparedModelRequest? CompleteInspection(
@@ -214,10 +217,10 @@ internal sealed class SessionModelContext
         SessionState state,
         TrustAudience audience,
         EffectiveTrustContext? toolTrust,
-        string? restartNotice)
+        string? restartNotice, int recallCharacters = 0)
     {
         var messages = SessionMessageAssembler.Assemble(
-            BuildAssemblyInput(state, audience, null, restartNotice, string.Empty));
+            BuildAssemblyInput(state, audience, null, restartNotice, string.Empty), out var context, out var skillCharacters);
         _startupContextInjected = true;
 
         var exposed = ResolveExposedTools(toolTrust);
@@ -225,6 +228,26 @@ internal sealed class SessionModelContext
         var options = new SessionScopedChatOptions { SessionId = _sessionId.Value };
         if (exposed.Count > 0)
             options.Tools = [.. exposed];
+        if (PromptTelemetry.PromptEnabled || _log.IsDebugEnabled)
+        {
+            try
+            {
+                var sample = _diagnostics.Measure(messages, exposed, context);
+                var skills = PromptTokenEstimate.FromCharacters(skillCharacters);
+                var recall = PromptTokenEstimate.FromCharacters(recallCharacters);
+                PromptTelemetry.RecordPrompt(sample.Tokens, sample.PrefixTokens, sample.Change, skills, recall);
+                if (_log.IsDebugEnabled)
+                {
+                    var sizes = string.Join(" ", sample.Tokens.Select(pair => $"{pair.Key}={pair.Value}"));
+                    _log.Debug($"prompt_estimate {sizes} skill_index={skills} new_recall={recall} prefix={sample.PrefixTokens} change={sample.Change}");
+                }
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                // A third-party tool can fail during schema inspection. Never log its payload.
+                _log.Warning("Prompt diagnostics unavailable ({ErrorType})", ex.GetType().Name);
+            }
+        }
         return new PreparedModelRequest(state, messages, options, exposure);
     }
 

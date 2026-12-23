@@ -116,7 +116,12 @@ public static class SessionMessageAssembler
         "even if you cannot fully process it.";
 
     public static List<AiChatMessage> Assemble(ContextAssemblyInput input)
+        => Assemble(input, out _, out _);
+
+    internal static List<AiChatMessage> Assemble(ContextAssemblyInput input, out AiChatMessage? context,
+        out int skillCharacters)
     {
+        context = null;
         var sessionDir = input.Storage.SessionDirectory.Value;
         var messages = ChatMessageConverter.ToAiMessages(
             input.State.History,
@@ -135,7 +140,7 @@ public static class SessionMessageAssembler
                 notice));
         }
 
-        var staticBlock = BuildStaticContextBlock(input, sessionDir);
+        var staticBlock = BuildStaticContextBlock(input, sessionDir, out skillCharacters);
         if (!string.IsNullOrEmpty(staticBlock))
         {
             var staticMessage = new AiChatMessage(Microsoft.Extensions.AI.ChatRole.System, staticBlock);
@@ -147,6 +152,7 @@ public static class SessionMessageAssembler
                 else
                     break;
             }
+            context = staticMessage;
             messages.Insert(insertIndex, staticMessage);
         }
 
@@ -161,8 +167,9 @@ public static class SessionMessageAssembler
         return messages;
     }
 
-    private static string BuildStaticContextBlock(ContextAssemblyInput input, string sessionDir)
+    private static string BuildStaticContextBlock(ContextAssemblyInput input, string sessionDir, out int skillCharacters)
     {
+        skillCharacters = 0;
         var parts = new List<string>();
 
         foreach (var layer in input.ContextLayers)
@@ -179,7 +186,12 @@ public static class SessionMessageAssembler
 
             var content = layer.GetContextLayer(input.Audience);
             if (!string.IsNullOrWhiteSpace(content))
-                parts.Add(content.Trim());
+            {
+                var trimmed = content.Trim();
+                parts.Add(trimmed);
+                if (layer is SkillIndexContextLayer)
+                    skillCharacters += trimmed.Length;
+            }
         }
 
         // Public audience sees only session id — no filesystem paths.
@@ -209,13 +221,15 @@ public static class SessionMessageAssembler
     /// itself no longer injects this block — it just emits the assembled
     /// history verbatim, with the nudge already in place.
     /// </summary>
-    internal static string BuildVolatileContextBlock(ContextAssemblyInput input)
+    internal static string BuildVolatileContextBlock(ContextAssemblyInput input, Action<int>? recordRecall = null)
     {
         var parts = new List<string>();
 
         if (input.ActiveRecall is { } recall && !recall.Degraded && recall.Items.Count > 0)
         {
-            parts.Add(FormatRecallForLlm(recall));
+            var formatted = FormatRecallForLlm(recall);
+            parts.Add(formatted);
+            recordRecall?.Invoke(formatted.Length);
         }
         else if (input.ActiveRecall is { Degraded: true })
         {
