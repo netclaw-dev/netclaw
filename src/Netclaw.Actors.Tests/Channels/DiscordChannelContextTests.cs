@@ -4,7 +4,7 @@
 // </copyright>
 // -----------------------------------------------------------------------
 using Netclaw.Channels.Discord.Transport;
-using static Netclaw.Channels.Discord.Transport.DiscordNetGatewayClient;
+using static Netclaw.Channels.Discord.Transport.DiscordNetGatewayLifecycleActor;
 using Xunit;
 
 namespace Netclaw.Actors.Tests.Channels;

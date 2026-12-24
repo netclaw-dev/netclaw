@@ -30,11 +30,7 @@ internal sealed class MattermostNetGatewayClient : IMattermostGatewayClient, IMa
     public event Func<MattermostGatewayMessage, Task>? MessageReceived;
     public event Func<string, Task>? CleanReconnectRequired;
     public event Func<MattermostGatewaySnapshot, Task>? ConnectionRestored;
-
-    public bool IsConnected => _latestSnapshot.IsConnected;
-    public bool IsReady => _latestSnapshot.IsReady;
     public MattermostUserId? BotUserId => _latestSnapshot.BotUserId;
-    public string? BotUsername => _latestSnapshot.BotUsername;
 
     public MattermostNetGatewayClient(
         ActorSystem actorSystem,

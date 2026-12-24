@@ -115,8 +115,6 @@ public static class MimeTypeCatalog
     public static MediaKind GetMediaKind(MimeType mimeType) =>
         TryGet(mimeType, out var definition) ? definition.MediaKind : MediaKind.Unknown;
 
-    public static MediaContentKind GetContentKind(string? mimeType) => GetContentKind(new MimeType(mimeType));
-
     public static MediaContentKind GetContentKind(MimeType mimeType) =>
         TryGet(mimeType, out var definition) ? definition.ContentKind : MediaContentKind.Unknown;
 
@@ -125,18 +123,10 @@ public static class MimeTypeCatalog
     public static bool IsText(MimeType mimeType) =>
         TryGet(mimeType, out var definition) && definition.ContentKind == MediaContentKind.Text;
 
-    public static bool RequiresBinarySignature(string? mimeType) => RequiresBinarySignature(new MimeType(mimeType));
-
     public static bool RequiresBinarySignature(MimeType mimeType) =>
         TryGet(mimeType, out var definition)
         && definition.SupportsNativeSignatureValidation
         && definition.ContentKind == MediaContentKind.Binary;
-
-    public static bool SupportsNativeSignatureValidation(string? mimeType) =>
-        SupportsNativeSignatureValidation(new MimeType(mimeType));
-
-    public static bool SupportsNativeSignatureValidation(MimeType mimeType) =>
-        TryGet(mimeType, out var definition) && definition.SupportsNativeSignatureValidation;
 
     public static IEnumerable<string> GetNativeSignatureValidatedMimeTypes() => Definitions
         .Where(static d => d.SupportsNativeSignatureValidation)

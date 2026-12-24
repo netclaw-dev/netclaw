@@ -48,9 +48,6 @@ public enum OutputFilter
     /// <summary>Final text replies only — suitable for adapters that post once (Slack).</summary>
     TextOnly = Text,
 
-    /// <summary>Streaming deltas only — suitable for adapters that render live (TUI).</summary>
-    StreamingOnly = TextStreaming,
-
     /// <summary>Text + token usage — for adapters that show context window indicators.</summary>
     TextAndUsage = Text | Usage,
 

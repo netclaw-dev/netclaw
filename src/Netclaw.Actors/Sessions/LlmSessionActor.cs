@@ -1780,7 +1780,8 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
         // Capture subscriber snapshot for subagent activity notifications.
         // These are emitted directly from the tool execution thread via Tell(),
         // which is thread-safe. The snapshot ensures we don't read _subscribers
-        // from a non-actor thread.
+        // from a non-actor thread. The tool pipeline no longer calls this callback;
+        // it stays because SessionToolWorkflow.CreateBatch still takes it.
         var subscriberSnapshot = _subscribers.Snapshot();
         var logActor = _logActor;
         Action<SubAgentOutput> emitSubAgentOutput = output =>
@@ -2863,21 +2864,6 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
                 new InvalidOperationException(msg.ErrorMessage),
                 ErrorCategory.ToolFailure);
         });
-        Command<RoutedSkillSubAgentActivity>(msg =>
-        {
-            EmitOutput(new SubAgentOutput
-            {
-                SessionId = _sessionId,
-                TimestampMs = msg.TimestampMs,
-                AgentName = msg.AgentName,
-                Phase = msg.Phase,
-                ToolCount = msg.ToolCount,
-                Success = msg.Success ?? false,
-                Duration = msg.Duration ?? TimeSpan.Zero,
-                FindingsCount = msg.FindingsCount
-            }, OutputFilter.ToolCalls);
-        });
-
         Command<WarmSession>(cmd =>
         {
             _pendingRestartNotice = cmd.RestartNotice;
@@ -3637,17 +3623,6 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
                     timeout: _config.ToolExecutionTimeout,
                     cancellationToken: ct);
             };
-            var outputs = new ToolExecutionOutputs(info =>
-            {
-                self.Tell(new RoutedSkillSubAgentActivity(
-                    _timeProvider.GetUtcNow().ToUnixTimeMilliseconds(),
-                    new AgentName(info.AgentName),
-                    info.IsStarted ? SubAgentPhase.Started : SubAgentPhase.Completed,
-                    info.ToolCount,
-                    info.Success,
-                    info.Duration,
-                    info.Findings.Count), ActorRefs.NoSender);
-            });
             var context = new ToolExecutionContext(new ToolRunScope
             {
                 Session = new ToolSessionScope.Bound(_sessionId.Value, _sessionStorage),
@@ -3662,7 +3637,7 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
                 RecentFiles = _state.WorkingContext.RecentFiles,
                 InteractiveApproval = new InteractiveApprovalCapability.Unavailable(),
                 SpawnChildActor = spawnChildActor,
-            }, new ToolExecutionTimeout(_config.ToolExecutionTimeout), outputs);
+            }, new ToolExecutionTimeout(_config.ToolExecutionTimeout));
 
             var result = await _subAgentSpawner!.StartRunAsync(
                 profile,
@@ -3731,13 +3706,6 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
             MaybeGenerateTitle();
             DrainBufferedMessagesOrBecomeReady();
         });
-    }
-
-    private void MergeSuccessfulSubAgentWorkingContext(ChildRunCompletion completion)
-    {
-        var updated = WorkingContextUpdater.MergeSuccessfulSubAgentWorkingContext(_state.WorkingContext, completion);
-        if (!ReferenceEquals(updated, _state.WorkingContext))
-            _state = _state with { WorkingContext = updated };
     }
 
     private void EnqueueCheckpointFireAndForget(MemoryCheckpointRequest request)
@@ -4513,30 +4481,6 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
     {
         _toolWorkflow.ApplyCorrection(result.ManagedTemporaryCorrectionUpdate);
 
-        var emittedRunIds = ProcessChildFindings(result.CompletedSubAgentRuns, result.AcceptedSubAgentFindings);
-
-        foreach (var run in result.CompletedSubAgentRuns)
-        {
-            MergeSuccessfulSubAgentWorkingContext(run.Completion);
-            if (!emittedRunIds.Add(run.RunId))
-                continue;
-
-            EmitOutput(new SubAgentOutput
-            {
-                SessionId = _sessionId,
-                TimestampMs = _timeProvider.GetUtcNow().ToUnixTimeMilliseconds(),
-                AgentName = run.AgentName,
-                Phase = Netclaw.Actors.SubAgents.SubAgentPhase.Completed,
-                Success = run.Success,
-                Outcome = run.Outcome,
-                OutcomeReason = run.OutcomeReason,
-                Duration = run.Duration,
-                MemoryDecision = run.MemoryDecision,
-                MemoryDecisionReason = run.MemoryDecisionReason,
-                FindingsCount = run.FindingsCount
-            }, OutputFilter.ToolCalls);
-        }
-
         var toolMessage = result.Message;
         var toolCallId = _toolWorkflow.RecordOutcome(result);
 
@@ -4735,15 +4679,6 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
         string SubagentName,
         ChildRunStartKey.Slash StartKey,
         string ErrorMessage) : INoSerializationVerificationNeeded;
-
-    private sealed record RoutedSkillSubAgentActivity(
-        long TimestampMs,
-        AgentName AgentName,
-        SubAgentPhase Phase,
-        int ToolCount,
-        bool? Success,
-        TimeSpan? Duration,
-        int FindingsCount) : INoSerializationVerificationNeeded;
 
     private void UpdateCrashContext()
     {

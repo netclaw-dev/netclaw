@@ -86,53 +86,16 @@ public sealed class InboxWriterTests : IDisposable
     }
 
     [Fact]
-    public async Task WriteAtomicAsync_writes_expected_bytes()
+    public async Task SanitizeReserveAndMove_strips_path_components_and_traversal()
     {
-        var target = Path.Combine(_inboxDir, "hello.txt");
-        var payload = "hello world"u8.ToArray();
+        var source = Path.Combine(_inboxDir, "upload.tmp");
+        await File.WriteAllBytesAsync(source, "malicious"u8.ToArray(), TestContext.Current.CancellationToken);
 
-        await InboxWriter.WriteAtomicAsync(target, payload, TestContext.Current.CancellationToken);
-
-        Assert.True(File.Exists(target));
-        Assert.Equal(payload, await File.ReadAllBytesAsync(target, TestContext.Current.CancellationToken));
-    }
-
-    [Fact]
-    public async Task WriteAtomicAsync_leaves_no_temp_file_on_success()
-    {
-        var target = Path.Combine(_inboxDir, "hello.txt");
-        await InboxWriter.WriteAtomicAsync(target, "hi"u8.ToArray(), TestContext.Current.CancellationToken);
-
-        var stragglers = Directory.GetFiles(_inboxDir).Where(f => Path.GetFileName(f).Contains(".tmp"));
-        Assert.Empty(stragglers);
-    }
-
-    [Fact]
-    public async Task SanitizeReserveAndWrite_strips_path_components_and_traversal()
-    {
-        var written = await InboxWriter.SanitizeReserveAndWriteAsync(
-            _inboxDir,
-            "../../../etc/passwd",
-            "malicious"u8.ToArray(),
-            TestContext.Current.CancellationToken);
+        var written = InboxWriter.SanitizeReserveAndMove(_inboxDir, "../../../etc/passwd", source);
 
         var directory = Path.GetDirectoryName(written)!;
         Assert.Equal(_inboxDir, directory);
         Assert.DoesNotContain("..", Path.GetFileName(written), StringComparison.Ordinal);
         Assert.False(File.Exists(Path.Combine("/", "etc", "passwd_suffix_that_should_not_exist")));
-    }
-
-    [Fact]
-    public async Task SanitizeReserveAndWrite_round_trips_bytes()
-    {
-        var payload = Encoding.UTF8.GetBytes("roundtrip content");
-
-        var written = await InboxWriter.SanitizeReserveAndWriteAsync(
-            _inboxDir,
-            "note.txt",
-            payload,
-            TestContext.Current.CancellationToken);
-
-        Assert.Equal(payload, await File.ReadAllBytesAsync(written, TestContext.Current.CancellationToken));
     }
 }

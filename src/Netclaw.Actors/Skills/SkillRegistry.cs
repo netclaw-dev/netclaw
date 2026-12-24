@@ -39,21 +39,6 @@ public sealed class SkillRegistry
         }
     }
 
-    /// <summary>
-    /// Remove all registered skills so the registry can be re-populated
-    /// (e.g. after a feed sync updates on-disk skill files).
-    /// </summary>
-    public void Clear()
-    {
-        lock (_writeLock)
-        {
-            _fileSkills = [];
-            _mcpPromptSkills.Clear();
-            _scanIssues = [];
-            _snapshot = Snapshot.Empty;
-        }
-    }
-
     public void ReplaceAll(IEnumerable<SkillEntry> skills, IReadOnlyList<SkillScanIssue>? issues = null)
     {
         var fileSkills = skills.ToArray();
@@ -243,7 +228,6 @@ public sealed class SkillRegistry
             .ToArray();
     }
 
-
     // --- Slash-command dispatch ---
 
     /// <summary>
@@ -307,5 +291,4 @@ public sealed class SkillRegistry
             return new Snapshot(skillList, byName, byFile, slashCommands, issues.ToArray());
         }
     }
-
 }

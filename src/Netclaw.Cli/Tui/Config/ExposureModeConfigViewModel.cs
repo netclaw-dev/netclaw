@@ -41,7 +41,6 @@ public sealed class ExposureModeConfigViewModel : ReactiveViewModel
 
     internal Action<string>? RouteRequested { get; set; }
     public WizardContext Context => _context;
-    public WizardOrchestrator Orchestrator => _orchestrator;
     public ExposureModeStepViewModel Step => _step;
     public ExposureModeStepView StepView { get; } = new();
     public ReactiveProperty<bool> IsSaved { get; } = new(false);

@@ -453,23 +453,6 @@ public sealed class ProviderStepViewModel : IWizardStepViewModel, ISectionEditor
     public Task SubmitRedirectUrlAsync(string? pastedUrl)
         => OAuth.SubmitRedirectUrlAsync(pastedUrl);
 
-    internal void ClearFromProvider()
-    {
-        CancelProbe();
-        OAuth.Reset();
-        SelectedAuthMethod = AuthMethod.None;
-        ApiKeyInput = null;
-        EndpointInput = null;
-        VendorOptions = null;
-        GitHubCopilotHostMode = GitHubCopilotAuthHostMode.GitHubCom;
-        GitHubCopilotHostInput = null;
-        GitHubCopilotApiBaseInput = null;
-        ProbeResult.Value = null;
-        ProbeElapsedSeconds.Value = 0;
-        SelectedModelId = null;
-        DiscoveredModels.Clear();
-    }
-
     // ── Config ──
 
     public void ContributeConfig(WizardConfigBuilder builder)

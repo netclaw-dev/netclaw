@@ -232,25 +232,6 @@ public abstract record ChildRunCompletion
 }
 
 /// <summary>
-/// Lightweight subagent activity notification for the tools abstraction layer.
-/// Tools emit these through <see cref="ToolExecutionOutputs"/>;
-/// the session actor converts them to output events.
-/// </summary>
-public sealed record SubAgentNotificationInfo
-{
-    public required SubAgentRunId RunId { get; init; }
-    public required string AgentName { get; init; }
-    public required bool IsStarted { get; init; }
-    public int ToolCount { get; init; }
-    public bool Success { get; init; }
-    public SubAgentRunOutcome? Outcome { get; init; }
-    public SubAgentOutcomeReason? OutcomeReason { get; init; }
-    public TimeSpan Duration { get; init; }
-    public IReadOnlyList<SubAgentFinding> Findings { get; init; } = [];
-    public WorkingContextDelta? WorkingContext { get; init; }
-}
-
-/// <summary>
 /// Structured candidate surfaced by a subagent for parent-session durable-memory review.
 /// </summary>
 public sealed record SubAgentFinding
@@ -378,20 +359,9 @@ public sealed record ToolRunScope
 /// </summary>
 public sealed class ToolExecutionOutputs
 {
-    private readonly Action<SubAgentNotificationInfo>? _subAgentActivitySink;
     private List<FileAttachmentInfo>? _fileAttachments;
     private List<ModelInputFileInfo>? _modelInputFiles;
     private ToolInvocationReceipt? _receipt;
-
-    public ToolExecutionOutputs()
-    {
-    }
-
-    public ToolExecutionOutputs(Action<SubAgentNotificationInfo> subAgentActivitySink)
-    {
-        ArgumentNullException.ThrowIfNull(subAgentActivitySink);
-        _subAgentActivitySink = subAgentActivitySink;
-    }
 
     public IReadOnlyList<FileAttachmentInfo> FileAttachments
         => _fileAttachments?.AsReadOnly() ?? (IReadOnlyList<FileAttachmentInfo>)[];
@@ -413,17 +383,13 @@ public sealed class ToolExecutionOutputs
         _modelInputFiles.Add(new ModelInputFileInfo(filePath, fileName, mimeType));
     }
 
-    public void ReportSubAgentActivity(SubAgentNotificationInfo notification)
-        => _subAgentActivitySink?.Invoke(notification);
-
     internal bool TryComplete(ToolInvocationReceipt receipt)
     {
         ArgumentNullException.ThrowIfNull(receipt);
         return Interlocked.CompareExchange(ref _receipt, receipt, null) is null;
     }
 
-    public ToolExecutionOutputs Fork()
-        => _subAgentActivitySink is null ? new ToolExecutionOutputs() : new ToolExecutionOutputs(_subAgentActivitySink);
+    public ToolExecutionOutputs Fork() => new();
 }
 
 /// <summary>
@@ -492,7 +458,6 @@ public sealed class ToolApprovalAttempt
 
         AuthorizationAttemptId = authorizationAttemptId;
     }
-
 }
 
 /// <summary>
@@ -552,7 +517,6 @@ public sealed class ToolInvocationContext
     /// Tools that have their own internal timeout should honor this when set.
     /// </summary>
     public ToolExecutionTimeout ExecutionTimeout { get; }
-
 
     public string? ChannelType => RunScope.ChannelType;
 
@@ -679,32 +643,8 @@ public sealed class ToolInvocationContext
         return null;
     }
 
-    /// <summary>
-    /// File attachments registered by tools during execution.
-    /// </summary>
-    internal IReadOnlyList<FileAttachmentInfo> FileAttachments
-        => Outputs.FileAttachments;
-
-    /// <summary>
-    /// Files registered by tools for model-visible input on the next LLM call.
-    /// </summary>
-    internal IReadOnlyList<ModelInputFileInfo> ModelInputFiles
-        => Outputs.ModelInputFiles;
-
-    /// <summary>
-    /// Register a file attachment to be emitted as <c>FileOutput</c> after tool execution.
-    /// </summary>
-    internal void AddFileAttachment(string filePath, string fileName, string mimeType)
-        => AddFileAttachment(filePath, fileName, new MimeType(mimeType));
-
     internal void AddFileAttachment(string filePath, string fileName, MimeType mimeType)
         => Outputs.AddFileAttachment(filePath, fileName, mimeType);
-
-    /// <summary>
-    /// Register a file to be copied into session media and supplied to the model.
-    /// </summary>
-    internal void AddModelInputFile(string filePath, string fileName, string mimeType)
-        => AddModelInputFile(filePath, fileName, new MimeType(mimeType));
 
     internal void AddModelInputFile(string filePath, string fileName, MimeType mimeType)
         => Outputs.AddModelInputFile(filePath, fileName, mimeType);
@@ -713,7 +653,6 @@ public sealed class ToolInvocationContext
 
     internal bool TryComplete(ToolInvocationReceipt receipt)
         => Outputs.TryComplete(receipt);
-
 }
 
 /// <summary>
@@ -746,7 +685,6 @@ public sealed class ToolExecutionContext
 
     public ToolRunScope RunScope => Invocation.RunScope;
     public ToolExecutionOutputs Outputs => Invocation.Outputs;
-    public IReadOnlyList<ModelInputFileInfo> ModelInputFiles => Outputs.ModelInputFiles;
     public ToolExecutionTimeout ExecutionTimeout => Invocation.ExecutionTimeout;
     public TrustAudience Audience => Invocation.Audience;
     public TrustBoundary? Boundary => Invocation.Boundary;
@@ -758,12 +696,7 @@ public sealed class ToolExecutionContext
     public string? ProjectDirectory => Invocation.ProjectDirectory;
     public ModelModality ModelInputModalities => Invocation.ModelInputModalities;
 
-    internal IReadOnlyList<FileAttachmentInfo> FileAttachments => Invocation.FileAttachments;
-
     internal ToolInvocationReceipt? Receipt => Outputs.Receipt;
-
-    internal void AddModelInputFile(string filePath, string fileName, string mimeType)
-        => Invocation.AddModelInputFile(filePath, fileName, mimeType);
 
     public string? ResolveShellCwd(string? explicitArg)
         => Invocation.ResolveShellCwd(explicitArg);

@@ -19,7 +19,4 @@ public static class IdGen
 
     /// <summary>6-character suffix for reminder IDs and similar short suffixes.</summary>
     public static string Suffix() => Guid.NewGuid().ToString("N")[..6];
-
-    /// <summary>Full 32-character hex string for state tokens, temp directories, and other non-truncated uses.</summary>
-    public static string Full() => Guid.NewGuid().ToString("N");
 }

@@ -14,21 +14,14 @@ controls.
 
 ## Current implementation status
 
-Discord runtime policy, reminder routing, and init wizard support are in place,
-but the default transport registrations are still placeholders.
-
-- `UnconfiguredDiscordGatewayClient` fails loud on connect
-- `UnconfiguredDiscordReplyClient` fails loud on outbound post
-
-If `Discord.Enabled = true` and you do not register concrete transport clients,
-daemon startup fails by design.
+Discord runtime policy, reminder routing, and init wizard support are in place.
+The daemon registers `DiscordNetGatewayClient` and `DiscordNetReplyClient` as
+the transport clients.
 
 ## Prerequisites
 
 - A Discord bot token
 - Discord snowflake IDs for channels and/or users you plan to allow
-- Concrete implementations of `IDiscordGatewayClient` and
-  `IDiscordReplyClient` registered in daemon DI
 
 ## Configuration
 

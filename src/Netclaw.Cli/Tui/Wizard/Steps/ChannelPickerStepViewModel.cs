@@ -74,7 +74,6 @@ public sealed class ChannelPickerStepViewModel : IWizardStepViewModel
     internal IWizardStepView? ActiveAdapterView => _activeAdapter?.View;
     internal ChannelType? ActiveAdapterType => _activeAdapter?.Type;
     internal ChannelType SelectedAdapterType => _adapters[CursorIndex].Type;
-    internal string SelectedAdapterDisplayName => _adapters[CursorIndex].DisplayName;
     internal int PickerRowCount => _adapters.Count + (ShowDonePickerRow ? 1 : 0);
     internal bool IsAdapterRowSelected => CursorIndex < _adapters.Count;
     internal bool IsDonePickerRowSelected => ShowDonePickerRow && CursorIndex == _adapters.Count;
@@ -128,15 +127,6 @@ public sealed class ChannelPickerStepViewModel : IWizardStepViewModel
             _summaries.Remove(type);
         else
             _summaries[type] = summary;
-    }
-
-    internal void ResetAdapterState(ChannelType type)
-    {
-        var adapter = _adapters.Single(a => a.Type == type);
-        _enabled[type] = false;
-        _knownAdapters.Remove(type);
-        _summaries.Remove(type);
-        ResetChildConfig(adapter);
     }
 
     internal string? GetAdapterSummary(int index) =>

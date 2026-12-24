@@ -20,8 +20,6 @@ internal sealed class SessionSubscriberManager
 {
     private readonly Dictionary<IActorRef, OutputFilter> _subscribers = [];
 
-    public int Count => _subscribers.Count;
-
     public bool IsReJoin(IActorRef subscriber, OutputFilter filter)
         => _subscribers.TryGetValue(subscriber, out var existingFilter)
            && existingFilter == filter;

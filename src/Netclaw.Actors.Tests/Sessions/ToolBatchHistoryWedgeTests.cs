@@ -204,9 +204,6 @@ internal sealed class PartialFailureToolExecutor : IToolExecutor
         return new ToolCallInterpretation(null, null, toolCall);
     }
 
-    public Task AuthorizeAsync(FunctionCallContent toolCall, Netclaw.Tools.ToolExecutionContext context, CancellationToken ct = default)
-        => Task.CompletedTask;
-
     public Task<string> ExecuteAsync(FunctionCallContent toolCall, Netclaw.Tools.ToolExecutionContext context, CancellationToken ct = default)
         => Task.FromResult($"{toolCall.Name}-ok");
 }

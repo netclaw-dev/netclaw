@@ -8,8 +8,9 @@ using Xunit;
 namespace Netclaw.Daemon.Tests.Mcp;
 
 /// <summary>
-/// Serializes the MCP test classes that start a real child process — the
-/// deterministic <c>Netclaw.SmokeMcpServer</c> or the python prompt server.
+/// Serializes the test classes that start a real child process: the
+/// deterministic <c>Netclaw.SmokeMcpServer</c>, the python prompt server, or a
+/// real <c>netclawd</c> daemon (<c>ConfigStartupGapProcessTests</c>).
 /// The invariant: a child-process cold start must not share a small CI runner
 /// with another child-process cold start.
 /// <para>
@@ -23,6 +24,14 @@ namespace Netclaw.Daemon.Tests.Mcp;
 /// <c>SmokeMcpServerHttpHeaderTests.ConfiguredHeader_WhenOAuthProbeReturnsMetadata_StillReachesServer</c>
 /// then failed with "Smoke MCP server did not publish a listening URL within 30s".
 /// The readiness signal itself is correct. The runner simply had no CPU left.
+/// </para>
+/// <para>
+/// xunit runs a collection with <c>DisableParallelization</c> after all
+/// parallel collections complete, and it runs such collections one at a time.
+/// A class in this collection therefore also does not share the runner with
+/// the rest of this test assembly. The daemon start test needs that: the
+/// parallel pool of this assembly does many file syncs, and the daemon start
+/// does 45 of its own between "migration began" and "watcher started".
 /// </para>
 /// <para>
 /// <c>DisableParallelization</c> changes the schedule only. It runs these

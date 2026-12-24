@@ -251,9 +251,6 @@ public sealed class BackgroundJobReapSupersededTests : LlmSessionTestBase
                 new Netclaw.Security.ToolPathPolicy(TestShellEnvironment.Current, []),
                 static _ => Task.CompletedTask));
 
-        public Task AuthorizeAsync(FunctionCallContent toolCall, ToolExecutionContext? context = null, CancellationToken ct = default)
-            => Task.CompletedTask;
-
         public Task<string> ExecuteAsync(FunctionCallContent toolCall, ToolExecutionContext? context = null, CancellationToken ct = default)
             => Task.FromResult("ok");
     }

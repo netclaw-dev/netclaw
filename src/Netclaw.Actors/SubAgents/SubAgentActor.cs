@@ -40,7 +40,6 @@ namespace Netclaw.Actors.SubAgents;
 /// </summary>
 public sealed class SubAgentActor : ReceiveActor, IWithTimers
 {
-
     private const string EmptyResponseMarker = "(no response)";
     private const string TruncatedOutputArtifactName = "truncated-output.md";
     private const string MalformedFinalOutputMessage = "Subagent produced malformed final output: it emitted unexecuted tool calls as text. This was not a timeout.";
@@ -125,7 +124,6 @@ public sealed class SubAgentActor : ReceiveActor, IWithTimers
     private CancellationTokenSource? _externalCts;
 
     private IParentApprovalBridge? _approvalBridge;
-    private ChannelWriter<ToolActivityUpdate>? _activitySink;
 
     // Parent session id (scopeId with the "/subagent/..." suffix stripped) and the full
     // sub-session scope id. Carried on the sub-agent's ChatOptions so its LLM-pipeline lines
@@ -399,7 +397,6 @@ public sealed class SubAgentActor : ReceiveActor, IWithTimers
             // unset prefill defaults to the session budget rather than collapsing
             // to the inter-delta budget; an unset no-progress deadline is
             // unbounded (only direct/test callers leave it unset).
-            _activitySink = msg.ActivitySink;
             _interDeltaBudget = msg.Timeout;
             _prefillBudget = msg.PrefillTimeout > TimeSpan.Zero ? msg.PrefillTimeout : DefaultPrefillBudget;
             _noProgressBudget = msg.NoProgressTimeout > TimeSpan.Zero ? msg.NoProgressTimeout : null;
@@ -1157,9 +1154,7 @@ public sealed class SubAgentActor : ReceiveActor, IWithTimers
         => _watchdog.Start(ProcessingWatchdog.LlmCall, budget, Timers);
 
     /// <summary>
-    /// Emit a liveness/progress item to the spawning tool's stream (if any) and log
-    /// the phase so it is visible in Seq even on non-streaming spawn paths (where
-    /// <see cref="_activitySink"/> is null), correlated by SessionId/SubSessionId.
+    /// Log the phase so it is visible in Seq, correlated by SessionId/SubSessionId.
     /// The per-delta streaming ping passes <paramref name="log"/> = false because the
     /// <see cref="SubAgentStreamPing"/> handler already logs that liveness at Debug —
     /// logging it here too would emit one Info line per streamed delta.
@@ -1168,8 +1163,6 @@ public sealed class SubAgentActor : ReceiveActor, IWithTimers
     {
         if (log)
             _log.Info("SubAgent [{AgentName}] {Phase}", _definition.Name, phase);
-
-        _activitySink?.TryWrite(new ToolActivityUpdate(phase));
     }
 
     /// <summary>
@@ -1378,15 +1371,6 @@ public sealed class SubAgentActor : ReceiveActor, IWithTimers
     }
 
     // ── Static async helpers (same pattern as LlmSessionActor) ──
-
-    internal static Task InvokeLlmAsync(
-        IChatClient client,
-        List<AiChatMessage> messages,
-        ChatOptions? options,
-        IActorRef self,
-        ITimeProvider clock,
-        CancellationToken ct)
-        => InvokeLlmAsync(client, messages, options, self, clock, callId: 0, ct);
 
     internal static async Task InvokeLlmAsync(
         IChatClient client,
@@ -2006,7 +1990,6 @@ public sealed class SubAgentActor : ReceiveActor, IWithTimers
             ConfirmedChangedFiles = _confirmedChangedFiles.Order(StringComparer.Ordinal).ToArray(),
             ObservedChangedFiles = []
         };
-
     }
 
     private sealed class SubAgentCancelled

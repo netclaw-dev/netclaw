@@ -140,51 +140,6 @@ public enum DiscordButtonStyle
 }
 
 /// <summary>
-/// Placeholder transport client that fails loud until the real Discord gateway
-/// wiring is added in follow-up implementation tasks.
-/// </summary>
-public sealed class UnconfiguredDiscordGatewayClient : IDiscordGatewayClient
-{
-    public event Func<DiscordGatewayMessage, Task>? MessageReceived
-    {
-        add { }
-        remove { }
-    }
-
-    public event Func<DiscordGatewayInteraction, Task>? InteractionReceived
-    {
-        add { }
-        remove { }
-    }
-
-    public event Func<string, Task>? CleanReconnectRequired
-    {
-        add { }
-        remove { }
-    }
-
-    public event Func<DiscordGatewaySnapshot, Task>? ConnectionRestored
-    {
-        add { }
-        remove { }
-    }
-
-    public Task<DiscordGatewaySnapshot> GetSnapshotAsync(CancellationToken cancellationToken = default) =>
-        Task.FromResult(new DiscordGatewaySnapshot(
-            IsConnected: false,
-            IsReady: false,
-            HealthDetail: "Discord gateway client is not configured.",
-            BotUserId: null));
-
-    public Task<DiscordGatewaySnapshot> ConnectAsync(string botToken, CancellationToken cancellationToken = default)
-        => Task.FromException<DiscordGatewaySnapshot>(new InvalidOperationException(
-            "Discord channel is enabled, but no Discord gateway client is configured."));
-
-    public Task DisconnectAsync(CancellationToken cancellationToken = default)
-        => Task.CompletedTask;
-}
-
-/// <summary>
 /// Placeholder reply client that fails loud until Discord outbound delivery is wired.
 /// </summary>
 public sealed class UnconfiguredDiscordReplyClient : IDiscordReplyClient

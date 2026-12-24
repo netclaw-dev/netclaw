@@ -472,11 +472,11 @@ public class SubAgentActorTests : SubAgentActorTestBase
         var firstTool = new FakeNetclawTool(
             "load_first_image",
             "first image loaded",
-            onExecute: context => context.AddModelInputFile(firstImagePath, "first.png", "image/png"));
+            onExecute: context => context.Outputs.AddModelInputFile(firstImagePath, "first.png", new Netclaw.Media.MimeType("image/png")));
         var secondTool = new FakeNetclawTool(
             "load_second_image",
             "second image loaded",
-            onExecute: context => context.AddModelInputFile(secondImagePath, "second.png", "image/png"));
+            onExecute: context => context.Outputs.AddModelInputFile(secondImagePath, "second.png", new Netclaw.Media.MimeType("image/png")));
         var fakeClient = new FakeChatClient
         {
             ToolCallsOnFirstCall =

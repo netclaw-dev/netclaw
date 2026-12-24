@@ -3,7 +3,6 @@
 //      Copyright (C) 2026 - 2026 Petabridge, LLC <https://petabridge.com>
 // </copyright>
 // -----------------------------------------------------------------------
-using System.Threading.Channels;
 using Akka.Actor;
 using Microsoft.Extensions.AI;
 using Netclaw.Actors.Sessions;
@@ -131,14 +130,6 @@ public static class SubAgentProtocol
         /// subagent promptly when the parent turn is cancelled or times out.
         /// </summary>
         public CancellationToken Cancellation { get; init; }
-
-        /// <summary>
-        /// Optional sink for liveness/progress activity emitted while the sub-agent
-        /// runs. Streaming <c>spawn_agent</c> calls provide this so the parent's
-        /// per-call watchdog sees a long-but-healthy run as alive. Non-streaming
-        /// callers leave it null because no parent stream is observing activity.
-        /// </summary>
-        public ChannelWriter<ToolActivityUpdate>? ActivitySink { get; init; }
     }
 
     /// <summary>Immutable authority, storage, and working context assigned to one child run.</summary>

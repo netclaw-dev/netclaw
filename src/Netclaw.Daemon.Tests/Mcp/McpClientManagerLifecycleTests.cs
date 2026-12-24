@@ -1016,7 +1016,6 @@ public sealed class McpClientManagerLifecycleTests
     {
         private readonly McpOAuthFlowBroker _flowBroker;
         private readonly DisposableTempDir _temp = new();
-        private bool _stopFailureObserved;
         private bool _managerDisposed;
 
         public ManagerHarness(
@@ -1105,8 +1104,6 @@ public sealed class McpClientManagerLifecycleTests
 
         public RecordingLogger<McpClientManager> Logger { get; }
 
-        public void MarkStopFailureObserved() => _stopFailureObserved = true;
-
         public void DisposeManagerWithoutStop()
         {
             Manager.Dispose();
@@ -1117,7 +1114,7 @@ public sealed class McpClientManagerLifecycleTests
         {
             try
             {
-                if (!_stopFailureObserved && !_managerDisposed)
+                if (!_managerDisposed)
                     await Manager.StopAsync(TestContext.Current.CancellationToken);
                 if (!_managerDisposed)
                     Manager.Dispose();
@@ -1369,5 +1366,4 @@ public sealed class McpClientManagerLifecycleTests
 
         public void Emit(OperationalAlert alert) => Alerts.Add(alert);
     }
-
 }

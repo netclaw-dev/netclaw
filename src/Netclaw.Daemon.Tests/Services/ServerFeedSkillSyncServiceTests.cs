@@ -568,8 +568,6 @@ public sealed class ServerFeedSkillSyncServiceTests : IDisposable
 
         public int IndexRequestCount => Volatile.Read(ref _indexRequestCount);
 
-        public void ReleaseIndex() => _releaseIndex.TrySetResult();
-
         protected override async Task<HttpResponseMessage> SendAsync(
             HttpRequestMessage request,
             CancellationToken cancellationToken)

@@ -29,14 +29,6 @@ public sealed class ProviderOAuthRefreshingProbe(
         CancellationToken ct = default)
         => registry.ProbeAsync(entry, ct);
 
-    public Task<ProviderProbeResult> ProbeAsync(
-        string providerType,
-        string? endpoint,
-        string? credential,
-        AuthMethod authMethod,
-        CancellationToken ct = default)
-        => registry.ProbeAsync(providerType, endpoint, credential, authMethod, ct);
-
     public async Task<ProviderProbeResult> ProbeConfiguredAsync(
         string providerName,
         ProviderEntry entry,
