@@ -182,6 +182,102 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
         Assert.DoesNotContain("DefaultChannelId", File.ReadAllText(_paths.NetclawConfigPath), StringComparison.Ordinal);
     }
 
+    // The operator can edit the saved setup of a disabled channel. The editor reports a save, so the
+    // edit must reach the file. Here the removed channel must stay closed after a later enable.
+    [Theory]
+    [MemberData(nameof(ChannelTypes))]
+    public async Task Channel_removed_while_the_adapter_is_disabled_stays_removed_after_enable(ChannelType type)
+    {
+        var removed = ChannelIdFor(type, "111");
+        var kept = ChannelIdFor(type, "222");
+        WriteOneChannelConfig(type, allowed: [removed, kept], defaultId: removed, enabled: false);
+        WriteAllChannelSecrets();
+        using var vm = CreateViewModel();
+        vm.OpenAdapterManagement(type);
+        Assert.Equal(removed, vm.GetChannelRows()[vm.ChannelRowIndex].Id);
+
+        vm.RemoveSelectedChannel();
+        await vm.PendingConfigWrite;
+        Assert.False(StoredEnabled(type));
+        ActivateMenuAction(vm, type, ChannelsManagementAction.ToggleEnabled);
+        await vm.PendingConfigWrite;
+
+        Assert.True(StoredEnabled(type));
+        var access = DaemonChannelAccess.Load(_paths);
+        Assert.False(access.Allows(type, removed));
+        Assert.True(access.Allows(type, kept));
+    }
+
+    // A save of one channel type, or a plain toggle, must not rewrite the saved setup of a disabled type.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Disabled_adapter_without_an_edit_keeps_its_stored_section(bool disableSlackFirst)
+    {
+        const string storedDiscord = """{"Enabled":false,"AllowedChannelIds":["111"],"DefaultChannelId":"999","AllowDirectMessages":true}""";
+        File.WriteAllText(_paths.NetclawConfigPath,
+            $$"""
+            { "configVersion": 1, "Slack": { "Enabled": true, "AllowedChannelIds": ["C01", "C02"] }, "Discord": {{storedDiscord}} }
+            """);
+        WriteAllChannelSecrets();
+        using var vm = CreateViewModel();
+
+        if (disableSlackFirst)
+        {
+            ActivateMenuAction(vm, ChannelType.Slack, ChannelsManagementAction.ToggleEnabled);
+            await vm.PendingConfigWrite;
+        }
+
+        vm.OpenAdapterManagement(ChannelType.Slack);
+        vm.RemoveSelectedChannel();
+        await vm.PendingConfigWrite;
+
+        using var config = JsonDocument.Parse(File.ReadAllText(_paths.NetclawConfigPath));
+        Assert.Equal(storedDiscord, JsonSerializer.Serialize(config.RootElement.GetProperty("Discord")));
+        Assert.Equal("C02", Assert.Single(config.RootElement.GetProperty("Slack").GetProperty("AllowedChannelIds").EnumerateArray()).GetString());
+    }
+
+    public static TheoryData<ChannelType, string, bool> MissingAudienceCases()
+    {
+        var cases = new TheoryData<ChannelType, string, bool>();
+        foreach (var type in new[] { ChannelType.Slack, ChannelType.Discord, ChannelType.Mattermost })
+            foreach (var posture in new[] { "Personal", "Team", "Public" })
+                foreach (var hasUsers in new[] { false, true })
+                    cases.Add(type, posture, hasUsers);
+        return cases;
+    }
+
+    // A hand-written file can lack audiences. The daemon then derives one for each conversation. A save
+    // that does not touch the audience must keep that value, and the screen must show it.
+    [Theory]
+    [MemberData(nameof(MissingAudienceCases))]
+    public async Task Save_keeps_the_audience_that_the_daemon_gives_when_the_file_has_none(ChannelType type, string posture, bool hasUsers)
+    {
+        var listed = ChannelIdFor(type, "111");
+        var defaultOnly = ChannelIdFor(type, "999");
+        string[] users = hasUsers ? ["U1"] : [];
+        WriteOneChannelConfig(type, allowed: [listed], defaultId: defaultOnly, posture: posture, users: users, allowDirectMessages: true);
+        WriteAllChannelSecrets();
+        var before = Audiences();
+        using var vm = CreateViewModel();
+        vm.OpenAdapterManagement(type);
+        var shown = vm.GetChannelRows(includeAddAction: false).ToDictionary(static row => row.Id, static row => row.Audience);
+
+        Assert.True(await vm.SaveAsync(TestContext.Current.CancellationToken));
+
+        Assert.Equal(before, Audiences());
+        Assert.Equal(before, (shown[listed], shown[defaultOnly], shown["dm"]));
+
+        (TrustAudience Listed, TrustAudience DefaultOnly, TrustAudience DirectMessage) Audiences()
+        {
+            var access = DaemonChannelAccess.Load(_paths);
+            var sender = hasUsers ? "U1" : "U-other";
+            return (access.AudienceOf(type, listed, sender, isDirectMessage: false),
+                access.AudienceOf(type, defaultOnly, sender, isDirectMessage: false),
+                access.AudienceOf(type, "D0123", sender, isDirectMessage: true));
+        }
+    }
+
     // An explicit false stops the Slack channel, so a save repairs it. A save adds no SocketMode key,
     // and it does not touch an existing true.
     [Theory]
@@ -208,16 +304,39 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
     private static string ChannelIdFor(ChannelType type, string digits)
         => type == ChannelType.Slack ? $"C{digits}" : digits;
 
-    private void WriteOneChannelConfig(ChannelType type, string[] allowed, string defaultId)
+    private bool StoredEnabled(ChannelType type)
+    {
+        using var config = JsonDocument.Parse(File.ReadAllText(_paths.NetclawConfigPath));
+        return config.RootElement.GetProperty(type.ToString()).GetProperty("Enabled").GetBoolean();
+    }
+
+    private static void ActivateMenuAction(ChannelsConfigViewModel vm, ChannelType type, ChannelsManagementAction action)
+    {
+        vm.OpenAdapterManagement(type);
+        var index = vm.GetManagementMenuItems().Select(static item => item.Action).ToList().IndexOf(action);
+        vm.MoveManagementMenu(index);
+        vm.ActivateManagementMenuItem();
+    }
+
+    private void WriteOneChannelConfig(
+        ChannelType type,
+        string[] allowed,
+        string defaultId,
+        bool enabled = true,
+        string posture = "Personal",
+        string[]? users = null,
+        bool allowDirectMessages = false)
     {
         var server = type == ChannelType.Mattermost ? "\"ServerUrl\": \"https://mattermost.example.com\"," : "";
         File.WriteAllText(_paths.NetclawConfigPath,
             $$"""
             {
               "configVersion": 1,
-              "Security": { "DeploymentPosture": "Personal" },
+              "Security": { "DeploymentPosture": "{{posture}}" },
               "{{type}}": {
-                "Enabled": true, {{server}}
+                "Enabled": {{JsonSerializer.Serialize(enabled)}}, {{server}}
+                "AllowDirectMessages": {{JsonSerializer.Serialize(allowDirectMessages)}},
+                "AllowedUserIds": {{JsonSerializer.Serialize(users ?? [])}},
                 "AllowedChannelIds": {{JsonSerializer.Serialize(allowed)}},
                 "DefaultChannelId": "{{defaultId}}"
               }
