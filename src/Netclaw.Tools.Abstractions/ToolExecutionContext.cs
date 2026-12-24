@@ -458,7 +458,6 @@ public sealed class ToolApprovalAttempt
 
         AuthorizationAttemptId = authorizationAttemptId;
     }
-
 }
 
 /// <summary>
@@ -518,7 +517,6 @@ public sealed class ToolInvocationContext
     /// Tools that have their own internal timeout should honor this when set.
     /// </summary>
     public ToolExecutionTimeout ExecutionTimeout { get; }
-
 
     public string? ChannelType => RunScope.ChannelType;
 
@@ -645,32 +643,8 @@ public sealed class ToolInvocationContext
         return null;
     }
 
-    /// <summary>
-    /// File attachments registered by tools during execution.
-    /// </summary>
-    internal IReadOnlyList<FileAttachmentInfo> FileAttachments
-        => Outputs.FileAttachments;
-
-    /// <summary>
-    /// Files registered by tools for model-visible input on the next LLM call.
-    /// </summary>
-    internal IReadOnlyList<ModelInputFileInfo> ModelInputFiles
-        => Outputs.ModelInputFiles;
-
-    /// <summary>
-    /// Register a file attachment to be emitted as <c>FileOutput</c> after tool execution.
-    /// </summary>
-    internal void AddFileAttachment(string filePath, string fileName, string mimeType)
-        => AddFileAttachment(filePath, fileName, new MimeType(mimeType));
-
     internal void AddFileAttachment(string filePath, string fileName, MimeType mimeType)
         => Outputs.AddFileAttachment(filePath, fileName, mimeType);
-
-    /// <summary>
-    /// Register a file to be copied into session media and supplied to the model.
-    /// </summary>
-    internal void AddModelInputFile(string filePath, string fileName, string mimeType)
-        => AddModelInputFile(filePath, fileName, new MimeType(mimeType));
 
     internal void AddModelInputFile(string filePath, string fileName, MimeType mimeType)
         => Outputs.AddModelInputFile(filePath, fileName, mimeType);
@@ -679,7 +653,6 @@ public sealed class ToolInvocationContext
 
     internal bool TryComplete(ToolInvocationReceipt receipt)
         => Outputs.TryComplete(receipt);
-
 }
 
 /// <summary>
@@ -712,7 +685,6 @@ public sealed class ToolExecutionContext
 
     public ToolRunScope RunScope => Invocation.RunScope;
     public ToolExecutionOutputs Outputs => Invocation.Outputs;
-    public IReadOnlyList<ModelInputFileInfo> ModelInputFiles => Outputs.ModelInputFiles;
     public ToolExecutionTimeout ExecutionTimeout => Invocation.ExecutionTimeout;
     public TrustAudience Audience => Invocation.Audience;
     public TrustBoundary? Boundary => Invocation.Boundary;
@@ -724,12 +696,7 @@ public sealed class ToolExecutionContext
     public string? ProjectDirectory => Invocation.ProjectDirectory;
     public ModelModality ModelInputModalities => Invocation.ModelInputModalities;
 
-    internal IReadOnlyList<FileAttachmentInfo> FileAttachments => Invocation.FileAttachments;
-
     internal ToolInvocationReceipt? Receipt => Outputs.Receipt;
-
-    internal void AddModelInputFile(string filePath, string fileName, string mimeType)
-        => Invocation.AddModelInputFile(filePath, fileName, mimeType);
 
     public string? ResolveShellCwd(string? explicitArg)
         => Invocation.ResolveShellCwd(explicitArg);

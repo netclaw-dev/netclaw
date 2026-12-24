@@ -120,17 +120,6 @@ internal sealed class WorkspacesConfigViewModel : ReactiveViewModel
         RequestRedraw();
     }
 
-    public void Backspace()
-    {
-        if (DirectoryDraft.Value.Length == 0)
-            return;
-
-        DirectoryDraft.Value = DirectoryDraft.Value[..^1];
-        IsSaved.Value = false;
-        ClearStatus();
-        RequestRedraw();
-    }
-
     public bool Save()
     {
         if (!TryNormalizeLocalDirectory(CandidateDirectory, out var fullPath, out var error))

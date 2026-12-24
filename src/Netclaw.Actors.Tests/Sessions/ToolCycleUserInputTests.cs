@@ -332,9 +332,6 @@ public sealed class ToolCycleUserInputTests(ITestOutputHelper output) : LlmSessi
         public TaskCompletionSource CallPaused { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource ResumeCall { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        public Task AuthorizeAsync(FunctionCallContent call, ToolExecutionContext context, CancellationToken ct = default)
-            => Task.CompletedTask;
-
         public async Task<string> ExecuteAsync(FunctionCallContent call, ToolExecutionContext context, CancellationToken ct = default)
         {
             if (Interlocked.Increment(ref _count) == PauseAtCall)

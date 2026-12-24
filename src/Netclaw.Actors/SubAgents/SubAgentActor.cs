@@ -40,7 +40,6 @@ namespace Netclaw.Actors.SubAgents;
 /// </summary>
 public sealed class SubAgentActor : ReceiveActor, IWithTimers
 {
-
     private const string EmptyResponseMarker = "(no response)";
     private const string TruncatedOutputArtifactName = "truncated-output.md";
     private const string MalformedFinalOutputMessage = "Subagent produced malformed final output: it emitted unexecuted tool calls as text. This was not a timeout.";
@@ -1373,15 +1372,6 @@ public sealed class SubAgentActor : ReceiveActor, IWithTimers
 
     // ── Static async helpers (same pattern as LlmSessionActor) ──
 
-    internal static Task InvokeLlmAsync(
-        IChatClient client,
-        List<AiChatMessage> messages,
-        ChatOptions? options,
-        IActorRef self,
-        ITimeProvider clock,
-        CancellationToken ct)
-        => InvokeLlmAsync(client, messages, options, self, clock, callId: 0, ct);
-
     internal static async Task InvokeLlmAsync(
         IChatClient client,
         List<AiChatMessage> messages,
@@ -2000,7 +1990,6 @@ public sealed class SubAgentActor : ReceiveActor, IWithTimers
             ConfirmedChangedFiles = _confirmedChangedFiles.Order(StringComparer.Ordinal).ToArray(),
             ObservedChangedFiles = []
         };
-
     }
 
     private sealed class SubAgentCancelled

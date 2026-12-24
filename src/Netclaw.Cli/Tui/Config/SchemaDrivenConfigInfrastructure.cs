@@ -46,12 +46,6 @@ internal sealed record ConfigValidationSummary(IReadOnlyList<ConfigValidationIss
 {
     public static readonly ConfigValidationSummary Empty = new([]);
 
-    public bool HasErrors => Issues.Any(static i => i.Severity == ConfigValidationSeverity.Error);
-
-    public bool HasWarnings => Issues.Any(static i => i.Severity == ConfigValidationSeverity.Warning);
-
-    public bool HasIssues => Issues.Count > 0;
-
     public IReadOnlyList<ConfigValidationIssue> IssuesFor(string path)
         => [.. Issues.Where(i => string.Equals(i.Path, path, StringComparison.Ordinal))];
 }

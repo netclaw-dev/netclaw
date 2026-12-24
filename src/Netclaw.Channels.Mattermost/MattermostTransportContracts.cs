@@ -88,13 +88,7 @@ public interface IMattermostGatewayClient
     /// </summary>
     event Func<MattermostGatewaySnapshot, Task>? ConnectionRestored;
 
-    bool IsConnected { get; }
-
-    bool IsReady { get; }
-
     MattermostUserId? BotUserId { get; }
-
-    string? BotUsername { get; }
 
     Task<MattermostGatewaySnapshot> GetSnapshotAsync(CancellationToken cancellationToken = default);
 
@@ -187,7 +181,6 @@ public sealed record MattermostAttachmentAction(
 public sealed record MattermostPostResult(
     MattermostPostId? PostId = null)
 {
-    public static readonly MattermostPostResult Default = new();
 }
 
 /// <summary>

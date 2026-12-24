@@ -516,20 +516,6 @@ internal sealed class FakeToolExecutor : IToolExecutor
                 "invalid_rationale")
             : null;
 
-    public Task AuthorizeAsync(FunctionCallContent toolCall, Netclaw.Tools.ToolExecutionContext context, CancellationToken ct = default)
-    {
-        if (Corrections.TryGetValue(toolCall.Name, out var correction))
-        {
-            BeforeCorrection?.Invoke();
-            throw new ToolCorrectionRequiredException(new ToolCorrectionCollection([correction]));
-        }
-
-        if (FailForTools.Contains(toolCall.Name))
-            throw new InvalidOperationException($"Tool '{toolCall.Name}' failed (simulated)");
-
-        return Task.CompletedTask;
-    }
-
     public async Task<string> ExecuteAsync(FunctionCallContent toolCall, Netclaw.Tools.ToolExecutionContext context, CancellationToken ct = default)
     {
         Interlocked.Increment(ref _callCount);

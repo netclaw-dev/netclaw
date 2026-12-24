@@ -247,11 +247,8 @@ internal sealed class SearchConfigEditorViewModel : ReactiveViewModel
     // submit. The dispatch is fire-and-forget from the synchronous key handler, so without this two
     // rapid submits would race the same network probe and disk write (the same hazard Channels solved
     // with its config-write chain). The in-flight task is read/written only on the loop thread (the
-    // synchronous prefix before the first await), so it needs no synchronization. Exposed as
-    // PendingSubmit so tests can await completion deterministically.
+    // synchronous prefix before the first await), so it needs no synchronization.
     private Task? _pendingSubmit;
-
-    internal Task? PendingSubmit => _pendingSubmit;
 
     internal Task SubmitCurrentConfigurationFromInputAsync(CancellationToken ct = default)
     {
@@ -518,5 +515,4 @@ internal sealed class SearchConfigEditorViewModel : ReactiveViewModel
 
     private static string? Normalize(string? value)
         => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
-
 }

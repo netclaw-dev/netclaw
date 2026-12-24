@@ -1047,22 +1047,6 @@ internal sealed class SkillSourcesConfigViewModel : ReactiveViewModel
         ShowTextScreen(SkillSourcesScreen.AddLocalName, MakeUniqueName(suggestedName));
     }
 
-    internal bool ReadAddLocalSymlinksDraft()
-        => SelectedRow.Value == 1;
-
-    internal void ReplaceAddLocalSymlinksDraft(bool value)
-    {
-        if (Screen.Value != SkillSourcesScreen.AddLocalSymlinks)
-            return;
-
-        var row = value ? 1 : 0;
-        if (SelectedRow.Value == row)
-            return;
-
-        SelectedRow.Value = row;
-        MarkDirty();
-    }
-
     internal SkillSourceCommitResult ValidateAddLocalSymlinksDraft(bool value)
         => _pendingLocalPath is null
             ? SkillSourceCommitResult.Failed("Local folder path is required before choosing symlink policy.")

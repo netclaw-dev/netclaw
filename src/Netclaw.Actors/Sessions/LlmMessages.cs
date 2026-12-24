@@ -206,12 +206,6 @@ internal sealed record TitleGenerationCompleted : INoSerializationVerificationNe
 internal sealed record SessionPhaseChanged(SessionPhase Phase) : INotInfluenceReceiveTimeout, INoSerializationVerificationNeeded;
 
 /// <summary>
-/// Sent to the observer actor to request immediate memory distillation
-/// before the session stops during passivation.
-/// </summary>
-internal sealed record RequestFinalDistillation : INoSerializationVerificationNeeded;
-
-/// <summary>
 /// Sent back from the passivation timeout timer when the observer
 /// does not complete distillation within the grace period.
 /// </summary>

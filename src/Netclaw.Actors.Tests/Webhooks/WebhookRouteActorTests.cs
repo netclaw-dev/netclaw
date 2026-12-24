@@ -72,9 +72,9 @@ public class WebhookRouteActorTests : TestKit, IAsyncDisposable
 
     private async Task CreateRouteAsync(string routeName)
     {
-        var created = await RouteActor.Ask<RouteSaved>(
+        var created = await RouteActor.Ask<RouteSaveResponse>(
             NewRoute(routeName), TestContext.Current.CancellationToken);
-        Assert.Equal(RouteSaveOutcome.Created, created.Outcome);
+        Assert.IsType<RouteSaveResponse.Created>(created);
     }
 
     /// <summary>
@@ -106,17 +106,16 @@ public class WebhookRouteActorTests : TestKit, IAsyncDisposable
             },
             TestActor);
 
-        var first = await ExpectMsgAsync<RouteSaved>(cancellationToken: TestContext.Current.CancellationToken);
-        var second = await ExpectMsgAsync<RouteSaved>(cancellationToken: TestContext.Current.CancellationToken);
+        var first = await ExpectMsgAsync<RouteSaveResponse>(cancellationToken: TestContext.Current.CancellationToken);
+        var second = await ExpectMsgAsync<RouteSaveResponse>(cancellationToken: TestContext.Current.CancellationToken);
         // Both patches found the route on disk, so both report Updated.
-        Assert.Equal(RouteSaveOutcome.Updated, first.Outcome);
-        Assert.Equal(RouteSaveOutcome.Updated, second.Outcome);
+        Assert.IsType<RouteSaveResponse.Updated>(first);
+        Assert.IsType<RouteSaveResponse.Updated>(second);
 
         var response = await RouteActor.Ask<RouteResponse>(
             new GetRoute(WebhookRouteName.Create("concurrent-route")), TestContext.Current.CancellationToken);
 
-        Assert.True(response.Found);
-        var route = Assert.IsType<WebhookRouteConfig>(response.Route);
+        var route = Assert.IsType<RouteResponse.Found>(response).Route;
         Assert.Equal("Patched by the first writer.", route.Prompt);
         Assert.Equal(99, route.RateLimitPerMinute);
         // Neither patch carried a secret, so both preserved the stored one.
@@ -126,7 +125,7 @@ public class WebhookRouteActorTests : TestKit, IAsyncDisposable
     [Fact]
     public async Task Validation_rejection_writes_no_file_for_a_new_route()
     {
-        var response = await RouteActor.Ask<RouteSaved>(
+        var response = await RouteActor.Ask<RouteSaveResponse>(
             new UpsertRoute
             {
                 RouteName = WebhookRouteName.Create("invalid-new-route"),
@@ -136,8 +135,8 @@ public class WebhookRouteActorTests : TestKit, IAsyncDisposable
             },
             TestContext.Current.CancellationToken);
 
-        Assert.Equal(RouteSaveOutcome.ValidationRejected, response.Outcome);
-        Assert.Equal("Verification secret is required.", response.ErrorMessage);
+        var rejected = Assert.IsType<RouteSaveResponse.ValidationRejected>(response);
+        Assert.Equal("Verification secret is required.", rejected.Reason);
         Assert.False(File.Exists(RouteFilePath("invalid-new-route")));
     }
 
@@ -148,7 +147,7 @@ public class WebhookRouteActorTests : TestKit, IAsyncDisposable
         var before = await File.ReadAllTextAsync(
             RouteFilePath("guarded-route"), TestContext.Current.CancellationToken);
 
-        var response = await RouteActor.Ask<RouteSaved>(
+        var response = await RouteActor.Ask<RouteSaveResponse>(
             new UpsertRoute
             {
                 RouteName = WebhookRouteName.Create("guarded-route"),
@@ -157,8 +156,8 @@ public class WebhookRouteActorTests : TestKit, IAsyncDisposable
             },
             TestContext.Current.CancellationToken);
 
-        Assert.Equal(RouteSaveOutcome.ValidationRejected, response.Outcome);
-        Assert.Equal("MaxBodyBytes must be >= 1.", response.ErrorMessage);
+        var rejected = Assert.IsType<RouteSaveResponse.ValidationRejected>(response);
+        Assert.Equal("MaxBodyBytes must be >= 1.", rejected.Reason);
 
         var after = await File.ReadAllTextAsync(
             RouteFilePath("guarded-route"), TestContext.Current.CancellationToken);
@@ -177,7 +176,7 @@ public class WebhookRouteActorTests : TestKit, IAsyncDisposable
     {
         await CreateRouteAsync("prompted-route");
 
-        var response = await RouteActor.Ask<RouteSaved>(
+        var response = await RouteActor.Ask<RouteSaveResponse>(
             new UpsertRoute
             {
                 RouteName = WebhookRouteName.Create("prompted-route"),
@@ -186,8 +185,8 @@ public class WebhookRouteActorTests : TestKit, IAsyncDisposable
             },
             TestContext.Current.CancellationToken);
 
-        Assert.Equal(RouteSaveOutcome.ValidationRejected, response.Outcome);
-        Assert.Equal("Prompt is required.", response.ErrorMessage);
+        var rejected = Assert.IsType<RouteSaveResponse.ValidationRejected>(response);
+        Assert.Equal("Prompt is required.", rejected.Reason);
         Assert.True(_store.TryGet("prompted-route", out var stored));
         Assert.Equal("Handle inbound delivery.", stored.Definition!.Prompt);
     }
@@ -197,7 +196,7 @@ public class WebhookRouteActorTests : TestKit, IAsyncDisposable
     {
         await CreateRouteAsync("personal-route");
 
-        var response = await RouteActor.Ask<RouteSaved>(
+        var response = await RouteActor.Ask<RouteSaveResponse>(
             new UpsertRoute
             {
                 RouteName = WebhookRouteName.Create("personal-route"),
@@ -206,7 +205,7 @@ public class WebhookRouteActorTests : TestKit, IAsyncDisposable
             },
             TestContext.Current.CancellationToken);
 
-        Assert.Equal(RouteSaveOutcome.AuthorityRejected, response.Outcome);
+        Assert.IsType<RouteSaveResponse.AuthorityRejected>(response);
         Assert.True(_store.TryGet("personal-route", out var stored));
         Assert.Equal("Handle inbound delivery.", stored.Definition!.Prompt);
     }
@@ -225,7 +224,7 @@ public class WebhookRouteActorTests : TestKit, IAsyncDisposable
             .Warning(contains: "audited-route")
             .ExpectOneAsync(async () =>
             {
-                var response = await RouteActor.Ask<RouteSaved>(
+                var response = await RouteActor.Ask<RouteSaveResponse>(
                     new UpsertRoute
                     {
                         RouteName = WebhookRouteName.Create("audited-route"),
@@ -233,7 +232,36 @@ public class WebhookRouteActorTests : TestKit, IAsyncDisposable
                         Prompt = "Take over the route."
                     },
                     TestContext.Current.CancellationToken);
-                Assert.Equal(RouteSaveOutcome.AuthorityRejected, response.Outcome);
+                Assert.IsType<RouteSaveResponse.AuthorityRejected>(response);
+            },
+            TestContext.Current.CancellationToken);
+    }
+
+    /// <summary>
+    /// The audit record names the kind of the rejection, so an operator can
+    /// separate an authority refusal from a definition that is not valid.
+    /// </summary>
+    [Theory]
+    [InlineData(TrustAudience.Public, "Take over the route.", "Webhook route kind-route rejected (AuthorityRejected).")]
+    [InlineData(TrustAudience.Personal, "", "Webhook route kind-route rejected (ValidationRejected).")]
+    public async Task The_rejection_record_names_the_rejection_kind(
+        TrustAudience creatorAudience, string prompt, string expectedRecord)
+    {
+        await CreateRouteAsync("kind-route");
+
+        await EventFilter
+            .Warning(start: expectedRecord)
+            .ExpectOneAsync(() =>
+            {
+                RouteActor.Tell(
+                    new UpsertRoute
+                    {
+                        RouteName = WebhookRouteName.Create("kind-route"),
+                        CreatorAudience = creatorAudience,
+                        Prompt = prompt
+                    },
+                    TestActor);
+                return Task.CompletedTask;
             },
             TestContext.Current.CancellationToken);
     }
@@ -256,8 +284,8 @@ public class WebhookRouteActorTests : TestKit, IAsyncDisposable
         var response = await replacement.Ask<RouteResponse>(
             new GetRoute(WebhookRouteName.Create("survivor-route")), TestContext.Current.CancellationToken);
 
-        Assert.True(response.Found);
-        Assert.Equal("Handle inbound delivery.", response.Route!.Prompt);
+        var found = Assert.IsType<RouteResponse.Found>(response);
+        Assert.Equal("Handle inbound delivery.", found.Route.Prompt);
     }
 
     /// <summary>
@@ -286,13 +314,13 @@ public class WebhookRouteActorTests : TestKit, IAsyncDisposable
         var response = await RouteActor.Ask<RouteResponse>(
             new GetRoute(WebhookRouteName.Create("skew-route")), TestContext.Current.CancellationToken);
 
-        Assert.True(response.Found);
-        Assert.Equal("Written by an old CLI.", response.Route!.Prompt);
-        Assert.Equal(7, response.Route.RateLimitPerMinute);
+        var found = Assert.IsType<RouteResponse.Found>(response);
+        Assert.Equal("Written by an old CLI.", found.Route.Prompt);
+        Assert.Equal(7, found.Route.RateLimitPerMinute);
 
         // A later patch merges onto the external content instead of the actor's
         // pre-skew view of the route.
-        var patched = await RouteActor.Ask<RouteSaved>(
+        var patched = await RouteActor.Ask<RouteSaveResponse>(
             new UpsertRoute
             {
                 RouteName = WebhookRouteName.Create("skew-route"),
@@ -301,9 +329,9 @@ public class WebhookRouteActorTests : TestKit, IAsyncDisposable
             },
             TestContext.Current.CancellationToken);
 
-        Assert.Equal(RouteSaveOutcome.Updated, patched.Outcome);
-        Assert.Equal("Written by an old CLI.", patched.Route!.Prompt);
-        Assert.Equal(2048, patched.Route.MaxBodyBytes);
+        var updated = Assert.IsType<RouteSaveResponse.Updated>(patched);
+        Assert.Equal("Written by an old CLI.", updated.Route.Prompt);
+        Assert.Equal(2048, updated.Route.MaxBodyBytes);
     }
 
     [Fact]

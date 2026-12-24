@@ -4,6 +4,7 @@
 // </copyright>
 // -----------------------------------------------------------------------
 using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -1740,18 +1741,27 @@ public sealed class SQLiteMemoryStore
     private sealed record DedupCollision(string Title, string MarkdownBody, string? Boundary, string? Audience, string Sensitivity);
 
     /// <summary>
-    /// Builds the anchor-dedup append body for a proposal that collides with an existing
-    /// document under the same anchor. The rules tier can legitimately emit a Create
-    /// decision for "different topic, similar anchor name" (see
-    /// <see cref="CurationRulesEvaluator"/>'s fuzzy/low-overlap branch); when that proposal's
-    /// anchor happens to already hold a document, appending instead of overwriting is
-    /// unconditionally lossless — plain concatenation can never drop the prior content the
-    /// way the old ON CONFLICT DO UPDATE overwrite did (audit: 88 silent overwrites/14 days,
-    /// including a carefully LLM-merged memory). Matches the dated-separator convention used
-    /// by MemoryCurationEvaluator.BuildAppendedBody on feature/memory-embeddings so the two
-    /// branches stay convention-compatible when merged.
+    /// Match a complete document or one complete dated entry. A substring can change
+    /// meaning, for example "enable logging" within "do not enable logging".
     /// </summary>
-    private string BuildDedupAppendedBody(string existingBody, string proposalContent)
+    private static bool ContainsEntry(string body, string proposal)
+    {
+        if (body == proposal)
+            return true;
+
+        var start = 0;
+        foreach (var marker in Regex.EnumerateMatches(body, @"\n\n---\n_\[merged [0-9]{4}-[0-9]{2}-[0-9]{2}\]_\n"))
+        {
+            if (body.AsSpan(start, marker.Index - start).SequenceEqual(proposal))
+                return true;
+            start = marker.Index + marker.Length;
+        }
+
+        return body.AsSpan(start).SequenceEqual(proposal);
+    }
+
+    // The evaluator, the write transaction and anchor collisions use the same format.
+    internal string BuildAppendedBody(string existingBody, string proposalContent)
     {
         var isoDate = _timeProvider.GetUtcNow().ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
         return $"{existingBody}\n\n---\n_[merged {isoDate}]_\n{proposalContent}";
@@ -1907,9 +1917,25 @@ public sealed class SQLiteMemoryStore
             // collision — see DedupCollision's remarks — and must append, not overwrite.
             string documentId;
             DedupCollision? collision = null;
+            var effectiveBody = operation.Content;
             if (!string.IsNullOrWhiteSpace(operation.MemoryId))
             {
                 documentId = operation.MemoryId;
+                if (operation.PendingAppend is { } append)
+                {
+                    // The evaluator may have read the same snapshot for several proposals.
+                    // Use the current row so an earlier append in this batch survives.
+                    await using var current = conn.CreateCommand();
+                    current.Transaction = tx;
+                    current.CommandText = "SELECT markdown_body FROM memory_documents WHERE document_id = $id";
+                    current.Parameters.AddWithValue("$id", documentId);
+                    var body = await current.ExecuteScalarAsync(ct) as string
+                        ?? throw new InvalidOperationException("The target of a memory append no longer exists.");
+                    if (ContainsEntry(body, append.Proposal))
+                        continue;
+                    if (body != append.Snapshot)
+                        effectiveBody = BuildAppendedBody(body, append.Proposal);
+                }
             }
             else if (string.Equals(operation.UpdateSemantics, MemoryUpdateSemantics.MergeDocument.ToWireValue(), StringComparison.OrdinalIgnoreCase))
             {
@@ -1969,9 +1995,8 @@ public sealed class SQLiteMemoryStore
             // (appended) and update_semantics flips to append-document to record that this
             // write did not overwrite. Non-collision path is the pre-existing behavior.
             var effectiveTitle = collision is not null ? collision.Title : operation.Title;
-            var effectiveBody = collision is not null
-                ? BuildDedupAppendedBody(collision.MarkdownBody, operation.Content)
-                : operation.Content;
+            if (collision is not null)
+                effectiveBody = BuildAppendedBody(collision.MarkdownBody, operation.Content);
             var effectiveBoundary = collision is not null ? collision.Boundary : resolvedBoundary;
             var effectiveAudience = collision is not null ? collision.Audience : operation.Audience.ToWireValue();
             var effectiveSensitivity = collision is not null ? collision.Sensitivity : operation.Sensitivity;
@@ -2397,7 +2422,12 @@ public sealed record SQLiteMemoryCurationOperation(
     double Confidence,
     long? FreshnessAtMs,
     long? ExpiresAtMs,
-    string? SupersedesRecordId = null);
+    string? SupersedesRecordId = null)
+{
+    // Content remains the complete evaluator result. Keep the inputs for a replay check
+    // and for the case where another append changed the document before this write.
+    internal (string Snapshot, string Proposal)? PendingAppend { get; init; }
+}
 
 public sealed record SQLiteMemoryRelationOperation(
     string RelationType,

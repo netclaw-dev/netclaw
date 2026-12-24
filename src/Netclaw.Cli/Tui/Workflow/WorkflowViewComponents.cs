@@ -68,18 +68,6 @@ internal static class WorkflowViewComponents
         return layout;
     }
 
-    internal static ILayoutNode BuildValidatingScreen(
-        string heading,
-        string message,
-        string? supportText = null)
-        => Layouts.Vertical()
-            .WithSpacing(1)
-            .WithChild(new TextNode($"  {heading}").WithForeground(Color.White))
-            .WithChild(new TextNode($"  {message}").WithForeground(Color.Yellow))
-            .WithChild(string.IsNullOrWhiteSpace(supportText)
-                ? Layouts.Empty()
-                : new TextNode($"  {supportText}").WithForeground(Color.Gray));
-
     internal static ILayoutNode BuildSavedScreen(string successText, string nextStepText)
         => Layouts.Vertical()
             .WithSpacing(1)

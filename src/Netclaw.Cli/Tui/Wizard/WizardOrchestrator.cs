@@ -57,20 +57,6 @@ public sealed class WizardOrchestrator : IDisposable
     public int GetDisplayStepNumber() => _currentIndex + 1;
 
     /// <summary>
-    /// Returns the 1-based display number for a given step by its ID.
-    /// Returns -1 if the step is not in the active list.
-    /// </summary>
-    public int GetDisplayStepNumber(string stepId)
-    {
-        for (var i = 0; i < _activeSteps.Count; i++)
-        {
-            if (_activeSteps[i].StepId == stepId)
-                return i + 1;
-        }
-        return -1;
-    }
-
-    /// <summary>
     /// Advance the wizard. First tries to advance within the current step (sub-step).
     /// If the step reports completion, moves to the next applicable step.
     /// </summary>

@@ -97,16 +97,6 @@ public sealed class ConfigDashboardViewModel : ReactiveViewModel
         return _statusReader.Summarize(item.Label);
     }
 
-    public void MoveSelection(int delta)
-    {
-        if (Items.Count == 0)
-            return;
-
-        var next = Math.Clamp(SelectedIndex.Value + delta, 0, Items.Count - 1);
-        if (next != SelectedIndex.Value)
-            SelectedIndex.Value = next;
-    }
-
     public void ActivateSelected()
     {
         Activate(Items[SelectedIndex.Value]);

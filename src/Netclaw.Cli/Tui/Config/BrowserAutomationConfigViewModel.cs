@@ -319,10 +319,4 @@ internal sealed class BrowserAutomationConfigViewModel : ReactiveViewModel
             BrowserAutomationBackend.ChromeDevTools => "Chrome DevTools",
             _ => "Playwright"
         };
-
-    private void ClearStatus()
-    {
-        if (!string.IsNullOrWhiteSpace(Status.Value.Text))
-            Status.Value = new ConfigStatusMessage(string.Empty, ConfigStatusTone.Neutral);
-    }
 }

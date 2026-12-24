@@ -15,10 +15,4 @@ public sealed record ChatRoutingContext
 {
     /// <summary>The model role being requested (today's only routing signal).</summary>
     public required ModelRole Role { get; init; }
-
-    /// <summary>
-    /// Owning session id. Unused today; the explicit seam for a future per-session
-    /// router policy that routes a session's chats to a specific model/provider.
-    /// </summary>
-    public string? SessionId { get; init; }
 }

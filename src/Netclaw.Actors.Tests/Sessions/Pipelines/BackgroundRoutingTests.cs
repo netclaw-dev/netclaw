@@ -420,9 +420,6 @@ public sealed class BackgroundRoutingTests(ITestOutputHelper output) : TestKit(o
                 new Netclaw.Security.ToolPathPolicy(TestShellEnvironment.Current, []),
                 static _ => Task.CompletedTask));
 
-        public Task AuthorizeAsync(FunctionCallContent toolCall, ToolExecutionContext? context = null, CancellationToken ct = default)
-            => Task.CompletedTask;
-
         public Task<string> ExecuteAsync(FunctionCallContent toolCall, ToolExecutionContext? context = null, CancellationToken ct = default)
         {
             var firstArg = toolCall.Arguments?.Values.FirstOrDefault()?.ToString() ?? "no-args";
@@ -435,9 +432,6 @@ public sealed class BackgroundRoutingTests(ITestOutputHelper output) : TestKit(o
         public Task<ShellProcessLaunch> PrepareShellLaunchAsync(
             FunctionCallContent toolCall, ToolExecutionContext context, CancellationToken ct)
             => Task.FromException<ShellProcessLaunch>(new ToolAccessDeniedException("shell_disabled"));
-
-        public Task AuthorizeAsync(FunctionCallContent toolCall, ToolExecutionContext? context = null, CancellationToken ct = default)
-            => Task.FromException(new ToolAccessDeniedException("shell_disabled"));
 
         public Task<string> ExecuteAsync(FunctionCallContent toolCall, ToolExecutionContext? context = null, CancellationToken ct = default)
             => Task.FromResult("should-not-run");

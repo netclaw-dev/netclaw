@@ -33,6 +33,71 @@ public sealed class SessionMessageAssemblerTests
     private const string PersistedSystemPrompt = "You are Netclaw, a helpful assistant.";
     private static readonly SessionId TestSession = new("C99999/1708531200.000100");
 
+    private sealed class StartupNotice : IContextLayerProvider
+    {
+        public ContextLayerTiming Timing => ContextLayerTiming.OnceAtStart;
+        public string GetContextLayer(TrustAudience audience) => "one-time notice";
+    }
+
+    [Fact]
+    public void Built_in_indexes_keep_the_first_request_as_a_prefix()
+    {
+        var skills = new SkillIndexContextLayer();
+        skills.Update("sample skill");
+        var memory = new MemoryIndexContextLayer();
+        memory.Update(MemoryContextState.SqlitePrimary);
+        var history = SeedHistory("hello");
+        var first = MakeInput(history, null) with
+        {
+            ContextLayers = [skills, memory]
+        };
+        var later = first with
+        {
+            StartupContextInjected = true,
+            State = first.State with
+            {
+                History = history
+                    .Add(new SerializableChatMessage { Role = ProtocolChatRole.Assistant, Content = "Hi" })
+                    .Add(new SerializableChatMessage { Role = ProtocolChatRole.User, Content = "Next" })
+            }
+        };
+        var before = SessionMessageAssembler.Assemble(first, out var head, out var count);
+        var after = SessionMessageAssembler.Assemble(later, out var next, out var nextCount);
+        Assert.Contains("sample skill", head!.Text);
+        Assert.Contains("find_memories", head.Text);
+        Assert.Equal(head.Text, next!.Text);
+        Assert.Equal("sample skill".Length, count);
+        Assert.Equal(count, nextCount);
+        Assert.Equal(before.Select(m => (m.Role, m.Text)), after.Take(before.Count).Select(m => (m.Role, m.Text)));
+    }
+
+    [Fact]
+    public void Built_in_indexes_track_audience_and_changes_without_replaying_other_startup_layers()
+    {
+        var skills = new SkillIndexContextLayer();
+        skills.Update(TrustAudience.Personal, "personal index");
+        skills.Update(TrustAudience.Team, "team index");
+        var memory = new MemoryIndexContextLayer();
+        memory.Update(MemoryContextState.SqlitePrimary);
+        var input = MakeInput(SeedHistory("hello"), null) with
+        {
+            ContextLayers = [skills, memory, new StartupNotice()]
+        };
+        string Head(ContextAssemblyInput current) => SessionMessageAssembler.Assemble(current)[1].Text;
+        Assert.Contains("one-time notice", Head(input));
+        var next = input with { StartupContextInjected = true };
+        Assert.DoesNotContain("one-time notice", Head(next));
+        Assert.Contains("personal index", Head(next));
+        skills.Update(TrustAudience.Personal, "new index");
+        Assert.Contains("new index", Head(next));
+        var team = Head(next with { Audience = TrustAudience.Team });
+        Assert.Contains("team index", team);
+        Assert.DoesNotContain("new index", team);
+        var external = Head(next with { Audience = TrustAudience.Public, FileReadGranted = false });
+        Assert.DoesNotContain("index", external);
+        Assert.DoesNotContain("find_memories", external);
+    }
+
     [Fact]
     public void Prefix_is_stable_across_turns_for_same_session()
     {
@@ -48,19 +113,11 @@ public sealed class SessionMessageAssemblerTests
         var turn2 = MakeInput(turn2History, FakeRecall("mem-2-completely-different-content"), startupDone: true);
         var turn2Messages = SessionMessageAssembler.Assemble(turn2);
 
-        // The cache prefix must extend through at minimum: [0]=system prompt,
-        // [1]=static dynamic context, [2]=user turn1. On turn2 the static
-        // dynamic context layer collapses to just the [session] + [attachments]
-        // blocks (OnceAtStart layers are suppressed after startup), so the
-        // [1] content differs between turn 1 and turn 2. That's an acceptable
-        // structural divergence for the startup-complete boundary. What MUST
-        // stay stable is the volatile content placement — memory recall and
-        // current time MUST NOT appear in the System prefix on either turn.
+        // Neither time nor recall belongs in the system prefix.
         AssertNoVolatileContentInSystemPrefix(turn1Messages);
         AssertNoVolatileContentInSystemPrefix(turn2Messages);
-
-        // And the prefix through [0] (persisted system prompt) is always stable.
-        Assert.True(turn1Messages.Count > 0 && turn2Messages.Count > 0);
+        Assert.True(turn1Messages.Count > 1 && turn2Messages.Count > 1);
+        Assert.Equal(turn1Messages[1].Text, turn2Messages[1].Text);
         Assert.Equal(turn1Messages[0].Role, turn2Messages[0].Role);
         Assert.Equal(turn1Messages[0].Text, turn2Messages[0].Text);
     }

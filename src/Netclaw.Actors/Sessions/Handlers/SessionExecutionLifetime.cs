@@ -485,8 +485,6 @@ internal sealed class SessionExecutionLifetime(ITimerScheduler timers, IActorRef
             ? new RestartContextResult(context, null, 0)
             : new RestartContextResult(null, reason, 0);
     }
-
-    public long CurrentModelCallId => _modelCallId;
     public bool HasLiveModel => _modelCts is not null;
     public bool HasContentStreamed => _anyContentStreamed;
     public bool IsCurrentWatchdog(ProcessingWatchdogExpired message) => _watchdog.IsCurrent(message);

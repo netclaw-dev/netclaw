@@ -16,7 +16,6 @@ namespace Netclaw.Cli.Tests.Tui.Wizard;
 /// </summary>
 public sealed class WizardOrchestratorTests : WizardStepTestBase
 {
-
     [Fact]
     public void Constructor_EntersFirstStep_Forward()
     {
@@ -203,19 +202,6 @@ public sealed class WizardOrchestratorTests : WizardStepTestBase
 
         orchestrator.GoNext();
         Assert.Equal(3, orchestrator.GetDisplayStepNumber());
-    }
-
-    [Fact]
-    public void GetDisplayStepNumber_ById_AccountsForSkippedSteps()
-    {
-        var steps = CreateSteps("a", "b", "c");
-        ((FakeStep)steps[1]).Applicable = false;
-
-        using var orchestrator = new WizardOrchestrator(steps, Context);
-
-        Assert.Equal(1, orchestrator.GetDisplayStepNumber("a"));
-        Assert.Equal(-1, orchestrator.GetDisplayStepNumber("b")); // not active
-        Assert.Equal(2, orchestrator.GetDisplayStepNumber("c"));
     }
 
     [Fact]

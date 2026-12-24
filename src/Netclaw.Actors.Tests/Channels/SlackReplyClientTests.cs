@@ -253,11 +253,9 @@ public sealed class SlackReplyClientTests
         public Task Unfurl(LinkSource source, string unfurlId, IDictionary<string, Attachment>? unfurls = null, bool userAuthRequired = false, IEnumerable<Block>? userAuthBlocks = null, string? userAuthMessage = null, string? userAuthUrl = null, UnfurlMetadata? metadata = null, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<MessageUpdateResponse> Update(MessageUpdate messageUpdate, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<PermalinkResponse> GetPermalink(string channelId, string messageTs, CancellationToken cancellationToken = default) => throw new NotImplementedException();
-        public Task<ScheduledMessageListResponse> ScheduledMessagesList(string? channel = null, DateTime? latestDateTime = null, DateTime? oldestDateTime = null, string? cursor = null, int limit = 100, string? teamId = null, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<MessageTsResponse> StartStream(string channel, string threadTs, string? markdownText = null, string? recipientUserId = null, string? recipientTeamId = null, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<MessageTsResponse> AppendStream(string channel, string ts, string markdownText, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<PostMessageResponse> StopStream(string channel, string ts, string? markdownText = null, IEnumerable<Block>? blocks = null, object? metadataObject = null, MessageMetadata? metadataJson = null, CancellationToken cancellationToken = default) => throw new NotImplementedException();
-        public Task<PostMessageResponse> UpdateStream(string channel, string ts, IEnumerable<Block>? newBlocks = null, string? markdownText = null, object? metadataObject = null, MessageMetadata? metadataJson = null, CancellationToken cancellationToken = default) => throw new NotImplementedException();
     }
 
     private sealed class FakeAssistantThreadsApi : IAssistantThreadsApi

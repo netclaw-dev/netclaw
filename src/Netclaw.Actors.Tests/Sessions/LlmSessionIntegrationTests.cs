@@ -2555,7 +2555,6 @@ public class LlmSessionIntegrationTests : LlmSessionTestBase
         ReceivedAt = _timeProvider.GetUtcNow(),
         ReminderId = new ReminderId(reminderId)
     };
-
 }
 
 internal sealed class DeferredTestTool(string name) : INetclawTool
@@ -2974,14 +2973,6 @@ internal sealed class FakeChatClient : IChatClient
     public object? GetService(Type serviceType, object? serviceKey = null) => null;
 
     public void Dispose() { }
-}
-
-internal sealed class FakeRecallCoordinator : IMemoryRecallCoordinator
-{
-    public AutomaticRecallResult Result { get; set; } = new([]);
-
-    public Task<AutomaticRecallResult> RecallAsync(AutomaticRecallRequest request, CancellationToken ct = default)
-        => Task.FromResult(Result);
 }
 
 internal sealed class ControllableWorkingContextSnapshotProvider : IWorkingContextSnapshotProvider
