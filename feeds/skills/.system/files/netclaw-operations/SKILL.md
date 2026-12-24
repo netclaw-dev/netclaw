@@ -3,7 +3,7 @@ name: netclaw-operations
 description: "REQUIRED when the user asks about scheduling, reminders, cron jobs, timers, background jobs, diagnostics, troubleshooting, MCP tools, daemon health, identity updates, or Netclaw capabilities and self-maintenance."
 metadata:
   author: netclaw
-  version: "2.147.0"
+  version: "2.148.0"
 ---
 
 # Netclaw Operations
@@ -1077,6 +1077,13 @@ add to it. This applies to `AllowedTools`, `ReadFiles`/`WriteFiles`/`AttachFiles
   not write `Tools.AudienceProfiles`. The daemon computes the profiles from the posture. An
   absent profile is normal and gets the posture default. For the Personal posture, that
   default requires approval for `shell_execute` on Personal.
+- A posture change that overwrites profiles, and "Reset overrides", delete the stored profiles in
+  `netclaw config`. They do not write a copy of the defaults.
+- The `Tools` and `Security` sections are optional. Without `Security`, the daemon uses the Public
+  posture with the shell off, and `netclaw doctor` warns about it.
+- `Slack.SocketMode` defaults to `true`. `DefaultChannelId` allows one more channel, beside
+  `AllowedChannelIds`. Do not set it to a channel that `AllowedChannelIds` lists. If you remove a
+  channel by hand, remove it from both keys, or the channel keeps its access.
 - `netclaw doctor` warns when `Tools.ShellMode` and `Security.ShellExecutionMode` have
   different values. The check name is `Security Policy`. The daemon uses `Tools.ShellMode`
   first, so that value wins. The warning has no auto-fix. Set both keys to the value that

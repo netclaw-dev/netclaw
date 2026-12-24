@@ -86,6 +86,7 @@ public sealed class BrowserAutomationConfigViewModelTests : IDisposable
         Assert.True(bound.TryGetValue("browser_playwright", out var entry));
         Assert.Equal("stdio", entry.Transport);
         Assert.Equal("browser_automation", entry.GrantCategory);
+        Assert.DoesNotContain("null", File.ReadAllText(_paths.NetclawConfigPath), StringComparison.Ordinal);
     }
 
     [Fact]

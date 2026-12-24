@@ -31,7 +31,6 @@ Put non-secret behavior in `~/.netclaw/config/netclaw.json`:
 {
   "Discord": {
     "Enabled": true,
-    "DefaultChannelId": "129847561203948576",
     "AllowDirectMessages": false,
     "AllowedChannelIds": ["129847561203948576", "130111223344556677"],
     "AllowedUserIds": ["120001112223334445"],
@@ -58,7 +57,7 @@ Supported Discord settings:
 
 - `Enabled` - toggles Discord channel startup
 - `BotToken` - bot token used by Discord gateway/reply clients
-- `DefaultChannelId` - optional primary channel allow entry
+- `DefaultChannelId` - an extra allowed channel ID, beside `AllowedChannelIds`. You do not need it for a channel that `AllowedChannelIds` lists. The setup wizard and the channel editor do not write it. The editor moves an existing value to `AllowedChannelIds` when it saves
 - `AllowDirectMessages` - defaults to `false` (secure by default)
 - `AllowedChannelIds` - allow-list for non-DM channel traffic
 - `AllowedUserIds` - optional user allow-list (empty means no user filter)

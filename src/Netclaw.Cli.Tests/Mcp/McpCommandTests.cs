@@ -802,6 +802,39 @@ public sealed class McpCommandTests : IDisposable
         Assert.False(servers["memorizer"].Enabled);
     }
 
+    [Theory]
+    [InlineData("stdio", "npx", "Command")]
+    [InlineData("http", "https://mcp.example.test/mcp", "Url")]
+    public async Task Add_WritesNoNullFields(string transport, string target, string targetKey)
+    {
+        Assert.Equal(0, await McpCommand.RunAsync(
+            ["mcp", "add", "--transport", transport, "memorizer", target], _paths, output: _output));
+
+        using var config = JsonDocument.Parse(File.ReadAllText(_paths.NetclawConfigPath));
+        var entry = config.RootElement.GetProperty("McpServers").GetProperty("memorizer");
+        Assert.Equal(["Transport", targetKey, "Enabled"], entry.EnumerateObject().Select(static property => property.Name));
+    }
+
+    // A toggle changes one key. It keeps each other key, also in the spelling of a hand-written entry.
+    [Fact]
+    public async Task Toggle_ChangesOnlyTheEnabledKey()
+    {
+        File.WriteAllText(_paths.NetclawConfigPath,
+            """
+            {
+              "configVersion": 1,
+              "McpServers": { "memorizer": { "transport": "http", "url": "https://mcp.example.test/mcp", "enabled": true } }
+            }
+            """);
+
+        Assert.Equal(0, await McpCommand.RunAsync(["mcp", "disable", "memorizer"], _paths, output: _output));
+
+        using var config = JsonDocument.Parse(File.ReadAllText(_paths.NetclawConfigPath));
+        Assert.Equal(
+            """{"transport":"http","url":"https://mcp.example.test/mcp","enabled":false}""",
+            JsonSerializer.Serialize(config.RootElement.GetProperty("McpServers").GetProperty("memorizer")));
+    }
+
     [Fact]
     public async Task Enable_TogglesEnabled()
     {

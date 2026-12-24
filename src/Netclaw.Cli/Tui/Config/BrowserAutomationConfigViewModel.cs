@@ -207,7 +207,7 @@ internal sealed class BrowserAutomationConfigViewModel : ReactiveViewModel
         if (Enabled.Value)
         {
             var (name, entry) = BrowserAutomationMcpProfiles.Create(SelectedBackend);
-            servers[name] = ToDictionary(entry);
+            servers[name] = McpCommand.SerializeEntry(entry);
         }
         else if (servers.Count == 0)
         {
@@ -298,17 +298,6 @@ internal sealed class BrowserAutomationConfigViewModel : ReactiveViewModel
 
         return false;
     }
-
-    private static Dictionary<string, object?> ToDictionary(McpServerEntry entry)
-        => new()
-        {
-            ["Transport"] = entry.Transport,
-            ["Command"] = entry.Command,
-            ["Arguments"] = entry.Arguments,
-            ["EnvironmentVariables"] = entry.EnvironmentVariables,
-            ["Enabled"] = entry.Enabled,
-            ["GrantCategory"] = entry.GrantCategory
-        };
 
     private static string GetCanonicalServerName(BrowserAutomationBackend backend)
         => backend == BrowserAutomationBackend.ChromeDevTools ? ChromeDevToolsServerName : PlaywrightServerName;

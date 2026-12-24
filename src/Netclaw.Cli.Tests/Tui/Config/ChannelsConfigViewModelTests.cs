@@ -131,8 +131,7 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
         var config = ConfigFileHelper.LoadJsonDict(_paths.NetclawConfigPath);
         Assert.True(ConfigFileHelper.TryGetPathValue(config, "Slack.AllowedChannelIds", out var channelsRaw));
         Assert.Equal(["C09"], ToStringArray(channelsRaw));
-        Assert.True(ConfigFileHelper.TryGetPathValue(config, "Slack.DefaultChannelId", out var defaultChannel));
-        Assert.Equal("C09", defaultChannel);
+        Assert.False(ConfigFileHelper.TryGetPathValue(config, "Slack.DefaultChannelId", out _));
         Assert.True(ConfigFileHelper.TryGetPathValue(config, "Slack.AllowedUserIds", out var usersRaw));
         Assert.Equal(["U09"], ToStringArray(usersRaw));
 
@@ -141,6 +140,99 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
         Assert.Equal("xoxb-test", ConfigFileHelper.DecryptIfEncrypted(_paths, botToken?.ToString()));
         Assert.True(ConfigFileHelper.TryGetPathValue(secrets, "Slack.AppToken", out var appToken));
         Assert.Equal("xapp-test", ConfigFileHelper.DecryptIfEncrypted(_paths, appToken?.ToString()));
+    }
+
+    // Older versions saved a copy of the first allowed channel as DefaultChannelId, and the runtime
+    // admits that channel too. The removal of the channel in the editor must close its access.
+    [Theory]
+    [MemberData(nameof(ChannelTypes))]
+    public async Task Removed_channel_loses_access_when_the_file_has_an_old_DefaultChannelId_copy(ChannelType type)
+    {
+        var removed = ChannelIdFor(type, "111");
+        var kept = ChannelIdFor(type, "222");
+        WriteOneChannelConfig(type, allowed: [removed, kept], defaultId: removed);
+        WriteAllChannelSecrets();
+        Assert.True(DaemonChannelAccess.Load(_paths).Allows(type, removed));
+        using var vm = CreateViewModel();
+        SetChannels(vm, type, kept);
+
+        Assert.True(await vm.SaveAsync(TestContext.Current.CancellationToken));
+
+        var access = DaemonChannelAccess.Load(_paths);
+        Assert.False(access.Allows(type, removed));
+        Assert.True(access.Allows(type, kept));
+    }
+
+    // An operator can set DefaultChannelId by hand to a channel that AllowedChannelIds does not list.
+    [Theory]
+    [MemberData(nameof(ChannelTypes))]
+    public async Task Hand_set_DefaultChannelId_keeps_its_access_after_a_save(ChannelType type)
+    {
+        var listed = ChannelIdFor(type, "111");
+        var handSet = ChannelIdFor(type, "999");
+        WriteOneChannelConfig(type, allowed: [listed], defaultId: handSet);
+        WriteAllChannelSecrets();
+        using var vm = CreateViewModel();
+
+        Assert.True(await vm.SaveAsync(TestContext.Current.CancellationToken));
+
+        var access = DaemonChannelAccess.Load(_paths);
+        Assert.True(access.Allows(type, listed));
+        Assert.True(access.Allows(type, handSet));
+        Assert.DoesNotContain("DefaultChannelId", File.ReadAllText(_paths.NetclawConfigPath), StringComparison.Ordinal);
+    }
+
+    // An explicit false stops the Slack channel, so a save repairs it. A save adds no SocketMode key,
+    // and it does not touch an existing true.
+    [Theory]
+    [InlineData("", false)]
+    [InlineData("\"SocketMode\": true,", true)]
+    [InlineData("\"SocketMode\": false,", false)]
+    [InlineData("\"socketMode\": false,", false)]
+    public async Task Slack_save_gives_socket_mode_without_a_new_key(string storedSocketMode, bool keyRemains)
+    {
+        File.WriteAllText(_paths.NetclawConfigPath,
+            $$"""
+            { "configVersion": 1, "Slack": { "Enabled": true, {{storedSocketMode}} "AllowedChannelIds": ["C01"] } }
+            """);
+        WriteChannelSecrets();
+        using var vm = CreateViewModel();
+
+        Assert.True(await vm.SaveAsync(TestContext.Current.CancellationToken));
+
+        Assert.True(DaemonChannelAccess.Load(_paths).Slack.SocketMode);
+        Assert.Equal(keyRemains, File.ReadAllText(_paths.NetclawConfigPath).Contains("socketMode", StringComparison.OrdinalIgnoreCase));
+    }
+
+    // The editor accepts a Slack ID only with its letter prefix. A Discord ID has digits only.
+    private static string ChannelIdFor(ChannelType type, string digits)
+        => type == ChannelType.Slack ? $"C{digits}" : digits;
+
+    private void WriteOneChannelConfig(ChannelType type, string[] allowed, string defaultId)
+    {
+        var server = type == ChannelType.Mattermost ? "\"ServerUrl\": \"https://mattermost.example.com\"," : "";
+        File.WriteAllText(_paths.NetclawConfigPath,
+            $$"""
+            {
+              "configVersion": 1,
+              "Security": { "DeploymentPosture": "Personal" },
+              "{{type}}": {
+                "Enabled": true, {{server}}
+                "AllowedChannelIds": {{JsonSerializer.Serialize(allowed)}},
+                "DefaultChannelId": "{{defaultId}}"
+              }
+            }
+            """);
+    }
+
+    private static void SetChannels(ChannelsConfigViewModel vm, ChannelType type, string channels)
+    {
+        if (type == ChannelType.Slack)
+            vm.Step.GetAdapterViewModel<SlackStepViewModel>(type).ChannelNamesInput = channels;
+        else if (type == ChannelType.Discord)
+            vm.Step.GetAdapterViewModel<DiscordStepViewModel>(type).ChannelIdsInput = channels;
+        else
+            vm.Step.GetAdapterViewModel<MattermostStepViewModel>(type).ChannelIdsInput = channels;
     }
 
     [Fact]

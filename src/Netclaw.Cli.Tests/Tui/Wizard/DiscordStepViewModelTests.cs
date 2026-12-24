@@ -136,7 +136,7 @@ public sealed class DiscordStepViewModelTests : WizardStepTestBase
 
         Assert.NotNull(builder.Discord);
         Assert.True(builder.Discord!.Enabled);
-        Assert.Equal("129847561203948576", builder.Discord.DefaultChannelId);
+        Assert.Equal("129847561203948576", Assert.Single(builder.Discord.AllowedChannelIds!));
         Assert.True(builder.Discord.AllowDirectMessages);
         Assert.Equal("130111223344556677", Assert.Single(builder.Discord.AllowedUserIds!));
     }

@@ -234,6 +234,7 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
     {
         var session = new ConfigEditorSession(_paths);
         session.Apply(_mapper.BuildContribution(
+            session.Config,
             Step,
             _knownProviders,
             _channelAudiences,
@@ -2094,6 +2095,7 @@ internal sealed class ChannelsConfigPersistenceMapper
     }
 
     internal SectionContribution BuildContribution(
+        Dictionary<string, object> config,
         ChannelPickerStepViewModel step,
         IReadOnlySet<ChannelType> knownProviders,
         IReadOnlyDictionary<ChannelType, Dictionary<string, TrustAudience>> channelAudiences,
@@ -2110,6 +2112,7 @@ internal sealed class ChannelsConfigPersistenceMapper
         // channels) while Save() still reported success. Read the canonical flag here
         // so a save can never half-write an adapter the editor treats as enabled.
         AddSlackContribution(
+            config,
             fields,
             secrets,
             step.GetAdapterViewModel<SlackStepViewModel>(ChannelType.Slack),
@@ -2257,6 +2260,7 @@ internal sealed class ChannelsConfigPersistenceMapper
     }
 
     private static void AddSlackContribution(
+        Dictionary<string, object> config,
         List<SectionFieldAction> fields,
         List<SectionSecretAction> secrets,
         SlackStepViewModel vm,
@@ -2279,10 +2283,17 @@ internal sealed class ChannelsConfigPersistenceMapper
         var userIds = vm.RestrictToSpecificUsers ? ChannelCsv.ParseCsv(vm.AllowedUserIdsInput, trimHash: false) : [];
 
         fields.Add(new SectionFieldAction("Slack.Enabled", SectionFieldActionKind.Set, true));
-        fields.Add(new SectionFieldAction("Slack.SocketMode", SectionFieldActionKind.Set, true));
+        // Socket Mode is the default and the only transport. An explicit false stops the channel, so
+        // a save removes it. An existing true stays as it is.
+        if (ConfigFileHelper.TryGetPathValue(config, ConfigFileHelper.ResolveExistingKeyPath(config, "Slack.SocketMode"), out var socketMode)
+            && socketMode is not true)
+        {
+            fields.Add(new SectionFieldAction("Slack.SocketMode", SectionFieldActionKind.Delete));
+        }
+
         fields.Add(new SectionFieldAction("Slack.AllowDirectMessages", SectionFieldActionKind.Set, vm.AllowDirectMessages));
         SetArrayOrDelete(fields, "Slack.AllowedChannelIds", channelIds);
-        SetStringOrDelete(fields, "Slack.DefaultChannelId", channelIds.FirstOrDefault());
+        DeleteDefaultChannelId(fields, "Slack");
         fields.Add(new SectionFieldAction("Slack.DefaultChannelName", SectionFieldActionKind.Delete));
         SetArrayOrDelete(fields, "Slack.AllowedUserIds", userIds);
         SetDictionaryOrDelete(fields, "Slack.ChannelAudiences", BuildAudienceMap(ChannelType.Slack, channelIds, userIds, vm.AllowDirectMessages, channelAudiences, posture));
@@ -2315,7 +2326,7 @@ internal sealed class ChannelsConfigPersistenceMapper
         fields.Add(new SectionFieldAction("Discord.Enabled", SectionFieldActionKind.Set, true));
         fields.Add(new SectionFieldAction("Discord.AllowDirectMessages", SectionFieldActionKind.Set, vm.AllowDirectMessages));
         SetArrayOrDelete(fields, "Discord.AllowedChannelIds", channelIds);
-        SetStringOrDelete(fields, "Discord.DefaultChannelId", channelIds.FirstOrDefault());
+        DeleteDefaultChannelId(fields, "Discord");
         SetArrayOrDelete(fields, "Discord.AllowedUserIds", userIds);
         SetDictionaryOrDelete(fields, "Discord.ChannelAudiences", BuildAudienceMap(ChannelType.Discord, channelIds, userIds, vm.AllowDirectMessages, channelAudiences, posture));
         SetBoolDictionaryOrDelete(fields, "Discord.MentionRequiredInThreadByChannel", BuildMentionRequiredMap(ChannelType.Discord, channelIds, channelMentionRequired));
@@ -2348,7 +2359,7 @@ internal sealed class ChannelsConfigPersistenceMapper
         SetStringOrDelete(fields, "Mattermost.ServerUrl", Normalize(vm.ServerUrl));
         SetStringOrDelete(fields, "Mattermost.CallbackUrl", Normalize(vm.CallbackUrl));
         SetArrayOrDelete(fields, "Mattermost.AllowedChannelIds", channelIds);
-        SetStringOrDelete(fields, "Mattermost.DefaultChannelId", channelIds.FirstOrDefault());
+        DeleteDefaultChannelId(fields, "Mattermost");
         SetArrayOrDelete(fields, "Mattermost.AllowedUserIds", userIds);
         SetDictionaryOrDelete(fields, "Mattermost.ChannelAudiences", BuildAudienceMap(ChannelType.Mattermost, channelIds, userIds, vm.AllowDirectMessages, channelAudiences, posture));
         SetBoolDictionaryOrDelete(fields, "Mattermost.MentionRequiredInThreadByChannel", BuildMentionRequiredMap(ChannelType.Mattermost, channelIds, channelMentionRequired));
@@ -2380,6 +2391,12 @@ internal sealed class ChannelsConfigPersistenceMapper
         foreach (var secretPath in spec.SecretPaths)
             secrets.Add(new SectionSecretAction(secretPath, SectionSecretActionKind.Delete));
     }
+
+    // The runtime treats DefaultChannelId as one more allowed channel. ReadConfiguredChannels puts it
+    // in the editor's channel list, and AllowedChannelIds saves that list. A DefaultChannelId that
+    // stays in the file would keep access open after the operator removes that channel here.
+    private static void DeleteDefaultChannelId(List<SectionFieldAction> fields, string sectionName)
+        => fields.Add(new SectionFieldAction($"{sectionName}.DefaultChannelId", SectionFieldActionKind.Delete));
 
     private static void SetArrayOrDelete(List<SectionFieldAction> fields, string path, IReadOnlyList<string> values)
     {

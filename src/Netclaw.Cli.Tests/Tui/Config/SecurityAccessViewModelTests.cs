@@ -6,7 +6,6 @@
 using System.Text.Json;
 using Microsoft.Extensions.Configuration;
 using Netclaw.Cli.Config;
-using Netclaw.Cli.Json;
 using Netclaw.Cli.Mcp;
 using Netclaw.Cli.Tui.Config;
 using Netclaw.Cli.Tests.Tui.Wizard;
@@ -620,16 +619,67 @@ public sealed class SecurityAccessViewModelTests : WizardStepTestBase
 
         vm.ActivateSelectedAudienceProfileRow();
 
-        var root = JsonSerializer.Deserialize<SecurityAccessConfigRoot>(
-            File.ReadAllText(Context.Paths.NetclawConfigPath),
-            JsonDefaults.ConfigRead);
-        Assert.NotNull(root);
-        var team = root.Tools.AudienceProfiles.Team;
+        var team = BindLikeTheDaemon().AudienceProfiles.Team;
         Assert.Contains(ToolAudienceProfileToolCatalog.WebSearch, team.AllowedTools);
         Assert.Equal(ToolProfileMode.Allowlist, team.McpServersMode);
         Assert.Null(team.McpServerToolGrants);
         Assert.Null(team.ApprovalPolicy);
         Assert.Empty(team.AllowedMcpServers);
+        Assert.DoesNotContain("AudienceProfiles", File.ReadAllText(Context.Paths.NetclawConfigPath), StringComparison.Ordinal);
+    }
+
+    // The gate for the posture reset: the daemon binds the same Tools graph from the new output, which
+    // has no profiles, as from the old output, which had a copy of each posture profile.
+    [Theory]
+    [InlineData(DeploymentPosture.Personal)]
+    [InlineData(DeploymentPosture.Team)]
+    [InlineData(DeploymentPosture.Public)]
+    public void Posture_reset_deletes_the_profiles_and_binds_the_same_as_a_stored_copy(DeploymentPosture posture)
+    {
+        var start = posture == DeploymentPosture.Team ? DeploymentPosture.Public : DeploymentPosture.Team;
+        File.WriteAllText(Context.Paths.NetclawConfigPath,
+            "{ \"configVersion\": 1, \"Security\": { \"DeploymentPosture\": \"" + start + "\" }, \"Tools\": { " + CustomTeamProfile + " } }");
+        using var vm = new SecurityAccessViewModel(Context.Paths);
+        vm.OpenPostureEditor();
+        vm.SelectedPostureIndex.Value = vm.PostureOptions.ToList().FindIndex(option => option.Value == posture);
+        vm.ApplySelectedPosture();
+        Assert.Equal(SecurityAccessEditorMode.PostureCascade, vm.Mode.Value);
+        vm.SelectedCascadeIndex.Value = 1; // Apply new posture, overwrite profiles
+        vm.ApplySelectedCascadeOption();
+
+        var saved = ConfigFileHelper.LoadJsonDict(Context.Paths.NetclawConfigPath);
+        Assert.False(ConfigFileHelper.TryGetPathValue(saved, "Tools.AudienceProfiles", out _));
+        var after = JsonSerializer.Serialize(BindLikeTheDaemon());
+
+        ConfigFileHelper.SetPathValue(saved, "Tools.AudienceProfiles", ToolAudienceProfileDefaults.CreateProfilesForPosture(posture));
+        ConfigFileHelper.WriteConfigFile(Context.Paths.NetclawConfigPath, saved);
+        Assert.Equal(JsonSerializer.Serialize(BindLikeTheDaemon()), after);
+    }
+
+    // The daemon reads keys without case. A reset that misses an existing spelling would report
+    // success while the custom profile stays live.
+    [Fact]
+    public void Audience_reset_deletes_the_profile_in_the_key_spelling_that_the_file_has()
+    {
+        File.WriteAllText(Context.Paths.NetclawConfigPath,
+            """
+            {
+              "configVersion": 1,
+              "Security": { "DeploymentPosture": "Team" },
+              "tools": { "audienceProfiles": {
+                "team": { "allowedTools": ["file_read"] },
+                "public": { "allowedTools": ["file_read"] } } }
+            }
+            """);
+        using var vm = new SecurityAccessViewModel(Context.Paths);
+        vm.SelectedAudienceIndex.Value = 1;
+        vm.OpenSelectedAudienceProfile();
+
+        vm.ResetSelectedAudienceProfile();
+
+        var profiles = BindLikeTheDaemon().AudienceProfiles;
+        Assert.Equal(ToolAudienceProfileToolCatalog.TeamDefaultAllowedTools, profiles.Team.AllowedTools);
+        Assert.Equal(["file_read"], profiles.Public.AllowedTools);
     }
 
     [Fact]
@@ -736,10 +786,5 @@ public sealed class SecurityAccessViewModelTests : WizardStepTestBase
         if (File.Exists(Context.Paths.NetclawConfigPath))
             File.Delete(Context.Paths.NetclawConfigPath);
         Directory.CreateDirectory(Context.Paths.NetclawConfigPath);
-    }
-
-    private sealed class SecurityAccessConfigRoot
-    {
-        public ToolConfig Tools { get; set; } = new();
     }
 }

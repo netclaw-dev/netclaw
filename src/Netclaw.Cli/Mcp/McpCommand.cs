@@ -1230,11 +1230,10 @@ internal static class McpCommand
             return 1;
         }
 
-        // Deserialize, toggle, re-serialize
-        var entry = JsonSerializer.Deserialize<McpServerEntry>(
-            JsonSerializer.Serialize(mcpServers[serverName.Value])) ?? new McpServerEntry();
-        entry.Enabled = enabled;
-        mcpServers[serverName.Value] = SerializeEntry(entry);
+        // Change only the Enabled key. A rewrite of the whole entry adds a line for each unset
+        // field, and it drops a value whose key has a different letter case.
+        var entry = GetOrCreateSection(mcpServers, serverName.Value);
+        entry[ExistingKey(entry, nameof(McpServerEntry.Enabled))] = enabled;
 
         WriteConfigFile(paths.NetclawConfigPath, config);
         writer.WriteLine($"{(enabled ? "Enabled" : "Disabled")} MCP server '{serverName.Value}'");
@@ -1416,12 +1415,13 @@ internal static class McpCommand
         return result;
     }
 
-    private static JsonElement SerializeEntry(McpServerEntry entry)
-    {
-        var json = JsonSerializer.Serialize(entry);
-        using var doc = JsonDocument.Parse(json);
-        return doc.RootElement.Clone();
-    }
+    /// <summary>
+    /// The netclaw.json form of an MCP server: the fields that have a value. Transport and Enabled
+    /// always have one, and Enabled must stay in the file. The Browser Automation editor reads an
+    /// entry without it as disabled.
+    /// </summary>
+    internal static JsonElement SerializeEntry(McpServerEntry entry)
+        => JsonSerializer.SerializeToElement(entry, JsonDefaults.IndentedOmitNull);
 
     private static async Task<int> RunToolsAsync(string[] args, NetclawPaths paths, DaemonApi? daemonApi, TextWriter writer)
     {

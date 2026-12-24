@@ -489,8 +489,15 @@ public sealed class SecurityAccessViewModel : ReactiveViewModel
 
     public void ResetSelectedAudienceProfile()
     {
-        var profiles = BuildPostureProfiles(CurrentPosture);
-        SaveAudienceProfile(GetProfile(profiles, SelectedAudience));
+        // Delete the stored profile. The daemon then computes it from the posture, so a later
+        // default also applies. A stored copy of the baseline would freeze today's defaults.
+        var reset = new SectionContribution(
+        [
+            new SectionFieldAction($"Tools.AudienceProfiles.{AudienceConfigName(SelectedAudience)}", SectionFieldActionKind.Delete)
+        ]);
+        if (!TryApplyAndSave(reset, "audience profile"))
+            return;
+
         StatusMessage.Value = $"{AudienceLabel(SelectedAudience)} overrides reset to the {CurrentPosture} posture baseline.";
         RequestRedraw();
     }
@@ -529,7 +536,7 @@ public sealed class SecurityAccessViewModel : ReactiveViewModel
         };
 
         if (overwriteProfiles)
-            fieldActions.Add(new SectionFieldAction("Tools.AudienceProfiles", SectionFieldActionKind.Set, BuildPostureProfiles(posture)));
+            fieldActions.Add(new SectionFieldAction("Tools.AudienceProfiles", SectionFieldActionKind.Delete));
 
         if (!TryApplyAndSave(new SectionContribution(fieldActions), "security posture"))
             return;
@@ -621,14 +628,6 @@ public sealed class SecurityAccessViewModel : ReactiveViewModel
             ]),
             "audience profile");
     }
-
-    private bool SaveAudienceProfile(ToolAudienceProfile profile)
-        => TryApplyAndSave(
-            new SectionContribution(
-            [
-                new SectionFieldAction($"Tools.AudienceProfiles.{AudienceConfigName(SelectedAudience)}", SectionFieldActionKind.Set, profile)
-            ]),
-            "audience profile");
 
     // All ConfigEditorSession writes in this view-model funnel through here so a disk-full /
     // permission-denied / atomic-rename / malformed-config failure surfaces to the operator instead
