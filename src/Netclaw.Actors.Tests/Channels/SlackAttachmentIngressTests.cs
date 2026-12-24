@@ -24,7 +24,6 @@ using Netclaw.Tests.Utilities;
 using Netclaw.Configuration;
 using Netclaw.Media;
 using Netclaw.Security;
-using SlackNet.Blocks;
 using Xunit;
 
 namespace Netclaw.Actors.Tests.Channels;
@@ -52,7 +51,7 @@ public sealed class SlackAttachmentIngressVisionTests : TestKit, IAsyncDisposabl
         "meeting notes\n- discuss Q2 roadmap\n- assign OKRs\n"u8.ToArray();
 
     private readonly FakeChatClient _chatClient = new() { ResponseText = "ok" };
-    private readonly RecordingReplyClient _replyClient = new();
+    private readonly RecordingSlackReplyClient _replyClient = new();
     private readonly ConfigurableFakeSlackFileHandler _httpHandler = new();
     private readonly TestSessionTempDirectory _tempDir =
         TestSessionTempDirectory.Create(prefix: "netclaw-slack-attachment-tests-", createDirectoryTree: true);
@@ -339,7 +338,7 @@ public sealed class SlackAttachmentIngressVisionTests : TestKit, IAsyncDisposabl
 
         await AwaitAssertAsync(() =>
         {
-            Assert.Contains(_replyClient.PostedMessages,
+            Assert.Contains(_replyClient.Posts,
                 m => m.Text.Contains("secret.docx", StringComparison.Ordinal));
         }, duration: TimeSpan.FromSeconds(10), cancellationToken: TestContext.Current.CancellationToken);
 
@@ -375,7 +374,7 @@ public sealed class SlackAttachmentIngressVisionTests : TestKit, IAsyncDisposabl
 
         await AwaitAssertAsync(() =>
         {
-            Assert.Contains(_replyClient.PostedMessages,
+            Assert.Contains(_replyClient.Posts,
                 m => m.Text.Contains("huge.pdf", StringComparison.Ordinal)
                   && m.Text.Contains("25", StringComparison.Ordinal));
         }, duration: TimeSpan.FromSeconds(10), cancellationToken: TestContext.Current.CancellationToken);
@@ -411,7 +410,7 @@ public sealed class SlackAttachmentIngressVisionTests : TestKit, IAsyncDisposabl
 
         await AwaitAssertAsync(() =>
         {
-            Assert.Contains(_replyClient.PostedMessages,
+            Assert.Contains(_replyClient.Posts,
                 m => m.Text.Contains("10 attachments per message", StringComparison.Ordinal));
         }, duration: TimeSpan.FromSeconds(10), cancellationToken: TestContext.Current.CancellationToken);
 
@@ -543,7 +542,7 @@ public sealed class SlackAttachmentIngressVisionTests : TestKit, IAsyncDisposabl
         Assert.True(File.Exists(inboxPath), $"Expected inbox file at {inboxPath}");
 
         // Scanner should not have posted any rejection reply.
-        Assert.DoesNotContain(_replyClient.PostedMessages,
+        Assert.DoesNotContain(_replyClient.Posts,
             m => m.Text.Contains("Content scanner rejected", StringComparison.Ordinal));
     }
 
@@ -610,7 +609,7 @@ public sealed class SlackAttachmentIngressVisionTests : TestKit, IAsyncDisposabl
 
         await AwaitAssertAsync(() =>
         {
-            Assert.Contains(_replyClient.PostedMessages,
+            Assert.Contains(_replyClient.Posts,
                 m => m.Text.Contains("clip.unknown", StringComparison.Ordinal)
                   && m.Text.Contains("isn't allowed", StringComparison.Ordinal));
         }, duration: TimeSpan.FromSeconds(10), cancellationToken: TestContext.Current.CancellationToken);
@@ -648,7 +647,7 @@ public sealed class SlackAttachmentIngressVisionTests : TestKit, IAsyncDisposabl
 
         await AwaitAssertAsync(() =>
         {
-            Assert.Contains(_replyClient.PostedMessages,
+            Assert.Contains(_replyClient.Posts,
                 m => m.Text.Contains("bad.png", StringComparison.Ordinal)
                   && m.Text.Contains("malware", StringComparison.Ordinal));
         }, duration: TimeSpan.FromSeconds(10), cancellationToken: TestContext.Current.CancellationToken);
@@ -691,11 +690,11 @@ public sealed class SlackAttachmentIngressVisionTests : TestKit, IAsyncDisposabl
 
         await AwaitAssertAsync(() =>
         {
-            Assert.Contains(_replyClient.PostedMessages,
+            Assert.Contains(_replyClient.Posts,
                 m => m.Text.Contains("report.pdf", StringComparison.Ordinal));
         }, duration: TimeSpan.FromSeconds(10), cancellationToken: TestContext.Current.CancellationToken);
 
-        Assert.DoesNotContain(_replyClient.PostedMessages,
+        Assert.DoesNotContain(_replyClient.Posts,
             m => m.Text.Contains(internalDetail, StringComparison.Ordinal));
     }
 
@@ -737,51 +736,6 @@ public sealed class SlackAttachmentIngressVisionTests : TestKit, IAsyncDisposabl
             response.Content.Headers.ContentType = new MediaTypeHeaderValue(_contentType);
             return Task.FromResult(response);
         }
-    }
-
-    private sealed class RecordingReplyClient : ISlackReplyClient
-    {
-        private readonly object _lock = new();
-        private readonly List<SlackPostMessage> _postedMessages = [];
-
-        public IReadOnlyList<SlackPostMessage> PostedMessages
-        {
-            get { lock (_lock) return _postedMessages.ToList(); }
-        }
-
-        public Task PostThreadReplyAsync(SlackPostMessage message, CancellationToken cancellationToken = default)
-        {
-            lock (_lock)
-                _postedMessages.Add(message);
-            return Task.CompletedTask;
-        }
-
-        public Task<string> PostThreadReplyWithTsAsync(SlackPostMessage message, CancellationToken cancellationToken = default)
-        {
-            lock (_lock)
-                _postedMessages.Add(message);
-            return Task.FromResult("fake.ts");
-        }
-
-        public Task UpdateThreadMessageAsync(
-            SlackChannelId channelId,
-            SlackEventTs messageTs,
-            string text,
-            IReadOnlyList<Block>? blocks = null,
-            CancellationToken cancellationToken = default) => Task.CompletedTask;
-
-        public Task SetThreadStatusAsync(
-            SlackChannelId channelId,
-            SlackThreadTs threadTs,
-            string status,
-            CancellationToken cancellationToken = default) => Task.CompletedTask;
-
-        public Task UploadFileToThreadAsync(
-            SlackChannelId channelId,
-            SlackThreadTs threadTs,
-            string filePath,
-            string? fileName = null,
-            CancellationToken cancellationToken = default) => Task.CompletedTask;
     }
 
     private sealed class AlwaysBlockContentScanner(string message) : IContentScanner
