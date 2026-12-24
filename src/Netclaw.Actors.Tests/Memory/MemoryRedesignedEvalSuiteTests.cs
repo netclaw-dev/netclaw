@@ -118,7 +118,7 @@ public sealed class MemoryRedesignedEvalSuiteTests : IAsyncDisposable
 
         await _store.ApplyCurationBatchAsync("cp-formation-iah", gateResult.MemoryOperations, TestContext.Current.CancellationToken);
 
-        var stored = await _store.SearchAutoRecallDocumentsAsync("airport IAH fly", 5, ct: TestContext.Current.CancellationToken);
+        var stored = await _store.SearchByPlanAsync(["airport", "IAH", "fly"], ["durable_fact"], 5, TrustBoundary.TrustedInstanceValue, TrustAudience.Personal, false, TestContext.Current.CancellationToken);
         var storedDoc = Assert.Single(stored, x => x.Title == "Travel Profile: Primary Origin Airport");
         Assert.Contains("IAH", storedDoc.AliasesJson ?? string.Empty, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("travel_profile", storedDoc.FacetsJson ?? string.Empty, StringComparison.OrdinalIgnoreCase);
@@ -180,7 +180,7 @@ public sealed class MemoryRedesignedEvalSuiteTests : IAsyncDisposable
 
         await _store.ApplyCurationBatchAsync("cp-formation-united", gateResult.MemoryOperations, TestContext.Current.CancellationToken);
 
-        var stored = await _store.SearchAutoRecallDocumentsAsync("airline United status", 5, ct: TestContext.Current.CancellationToken);
+        var stored = await _store.SearchByPlanAsync(["airline", "United", "status"], ["durable_fact"], 5, TrustBoundary.TrustedInstanceValue, TrustAudience.Personal, false, TestContext.Current.CancellationToken);
         var storedDoc = Assert.Single(stored, x => x.Title == "Travel Profile: Preferred Airline");
         Assert.Contains("United Airlines", storedDoc.AliasesJson ?? string.Empty, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("travel_profile", storedDoc.FacetsJson ?? string.Empty, StringComparison.OrdinalIgnoreCase);

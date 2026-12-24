@@ -51,31 +51,6 @@ public static partial class FilenameSanitizer
         return string.IsNullOrWhiteSpace(sanitized) ? "attachment" : sanitized;
     }
 
-    /// <summary>
-    /// Checks if a filename contains double extensions that could indicate
-    /// a social engineering attack (e.g., "report.exe.png").
-    /// </summary>
-    public static bool HasSuspiciousDoubleExtension(string filename)
-    {
-        var remaining = filename;
-        var extensionCount = 0;
-
-        while (true)
-        {
-            var ext = Path.GetExtension(remaining);
-            if (string.IsNullOrEmpty(ext))
-                break;
-
-            extensionCount++;
-            if (extensionCount > 1)
-                return true;
-
-            remaining = Path.GetFileNameWithoutExtension(remaining);
-        }
-
-        return false;
-    }
-
     [GeneratedRegex(@"[\x00-\x1F\x7F]")]
     private static partial Regex ControlCharRegex();
 

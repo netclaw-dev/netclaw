@@ -21,10 +21,8 @@ public static partial class SessionProtocol
     /// <summary>
     /// Persisted event recording a completed turn (user message + assistant reply).
     /// </summary>
-    public sealed record TurnRecorded : ISessionEvent
+    public sealed record TurnRecorded : SessionEvent
     {
-        public SessionId SessionId { get; init; }
-
         public SerializableChatMessage UserMessage { get; init; } = new();
 
         public SerializableChatMessage AssistantReply { get; init; } = new();
@@ -67,17 +65,15 @@ public static partial class SessionProtocol
 
         public DateTimeOffset RecordedAt => DateTimeOffset.FromUnixTimeMilliseconds(RecordedAtMs);
 
-        public DateTimeOffset Timestamp => RecordedAt;
+        public override DateTimeOffset Timestamp => RecordedAt;
     }
 
     /// <summary>
     /// Records accepted input and its original authority before the input ack.
     /// Runtime actor references remain outside the journal.
     /// </summary>
-    public sealed record InputAdmitted : ISessionEvent
+    public sealed record InputAdmitted : SessionEvent
     {
-        public SessionId SessionId { get; init; }
-
         public InputId InputId { get; init; }
 
         public BackgroundJobId? SourceBackgroundJobId { get; init; }
@@ -105,16 +101,14 @@ public static partial class SessionProtocol
 
         public long AdmittedAtMs { get; init; }
 
-        public DateTimeOffset Timestamp => DateTimeOffset.FromUnixTimeMilliseconds(AdmittedAtMs);
+        public override DateTimeOffset Timestamp => DateTimeOffset.FromUnixTimeMilliseconds(AdmittedAtMs);
     }
 
     /// <summary>
     /// Closes admitted input when a turn ends without a recorded model reply.
     /// </summary>
-    public sealed record InputClosed : ISessionEvent
+    public sealed record InputClosed : SessionEvent
     {
-        public SessionId SessionId { get; init; }
-
         public IReadOnlyList<InputId> InputIds { get; init; } = [];
 
         /// <summary>Read-only. Deployed journal rows carry it. No writer sets it.</summary>
@@ -132,7 +126,7 @@ public static partial class SessionProtocol
         /// </summary>
         public bool KeepsTurn { get; init; }
 
-        public DateTimeOffset Timestamp => DateTimeOffset.FromUnixTimeMilliseconds(ClosedAtMs);
+        public override DateTimeOffset Timestamp => DateTimeOffset.FromUnixTimeMilliseconds(ClosedAtMs);
     }
 
     /// <summary>
@@ -141,10 +135,8 @@ public static partial class SessionProtocol
     /// replayable from the journal instead of relying on snapshots to carry
     /// unjournaled current-turn state.
     /// </summary>
-    public sealed record ToolBatchStarted : ISessionEvent
+    public sealed record ToolBatchStarted : SessionEvent
     {
-        public SessionId SessionId { get; init; }
-
         public SerializableChatMessage UserMessage { get; init; } = new();
 
         public SerializableChatMessage AssistantMessage { get; init; } = new();
@@ -156,7 +148,7 @@ public static partial class SessionProtocol
         /// <summary>Read-only. Deployed journal rows carry it. No writer sets it.</summary>
         public ChildContinuation? ChildContinuation { get; init; }
 
-        public DateTimeOffset Timestamp => DateTimeOffset.FromUnixTimeMilliseconds(StartedAtMs);
+        public override DateTimeOffset Timestamp => DateTimeOffset.FromUnixTimeMilliseconds(StartedAtMs);
     }
 
     /// <summary>
@@ -164,17 +156,15 @@ public static partial class SessionProtocol
     /// This lets recovery avoid re-running completed sibling calls when another
     /// call in the same assistant batch is still pending approval.
     /// </summary>
-    public sealed record ToolCallRecorded : ISessionEvent
+    public sealed record ToolCallRecorded : SessionEvent
     {
-        public SessionId SessionId { get; init; }
-
         public SerializableChatMessage ToolResult { get; init; } = new();
 
         public ActiveJobInfo? StartedBackgroundJob { get; init; }
 
         public long RecordedAtMs { get; init; }
 
-        public DateTimeOffset Timestamp => DateTimeOffset.FromUnixTimeMilliseconds(RecordedAtMs);
+        public override DateTimeOffset Timestamp => DateTimeOffset.FromUnixTimeMilliseconds(RecordedAtMs);
     }
 
     public sealed record TurnContextRecord
@@ -214,13 +204,11 @@ public static partial class SessionProtocol
         public bool SupportsInteractiveApproval { get; init; }
     }
 
-    public sealed record ToolApprovalRequested : ISessionEvent
+    public sealed record ToolApprovalRequested : SessionEvent
     {
         public ToolCallId? OriginalChildCallId { get; init; }
 
         public SubAgentRunId? SourceChildRunId { get; init; }
-
-        public SessionId SessionId { get; init; }
 
         public string CallId { get; init; } = string.Empty;
 
@@ -265,14 +253,12 @@ public static partial class SessionProtocol
 
         public long RequestedAtMs { get; init; }
 
-        public DateTimeOffset Timestamp => DateTimeOffset.FromUnixTimeMilliseconds(RequestedAtMs);
+        public override DateTimeOffset Timestamp => DateTimeOffset.FromUnixTimeMilliseconds(RequestedAtMs);
     }
 
-    public sealed record ToolApprovalResolved : ISessionEvent
+    public sealed record ToolApprovalResolved : SessionEvent
     {
         public SubAgentRunId? SourceChildRunId { get; init; }
-
-        public SessionId SessionId { get; init; }
 
         public string CallId { get; init; } = string.Empty;
 
@@ -282,19 +268,17 @@ public static partial class SessionProtocol
 
         public long ResolvedAtMs { get; init; }
 
-        public DateTimeOffset Timestamp => DateTimeOffset.FromUnixTimeMilliseconds(ResolvedAtMs);
+        public override DateTimeOffset Timestamp => DateTimeOffset.FromUnixTimeMilliseconds(ResolvedAtMs);
     }
 
-    public sealed record ToolBatchAbandoned : ISessionEvent
+    public sealed record ToolBatchAbandoned : SessionEvent
     {
-        public SessionId SessionId { get; init; }
-
         public IReadOnlyList<SerializableChatMessage> ToolResults { get; init; } =
             Array.Empty<SerializableChatMessage>();
 
         public long AbandonedAtMs { get; init; }
 
-        public DateTimeOffset Timestamp => DateTimeOffset.FromUnixTimeMilliseconds(AbandonedAtMs);
+        public override DateTimeOffset Timestamp => DateTimeOffset.FromUnixTimeMilliseconds(AbandonedAtMs);
     }
 
     /// <summary>
@@ -305,16 +289,14 @@ public static partial class SessionProtocol
     /// independently so recovery cannot rehydrate the killed jobs as "running".
     /// Idempotent on replay — applies <c>MarkAllBackgroundJobsReaped</c>.
     /// </summary>
-    public sealed record SessionBackgroundJobsReaped : ISessionEvent
+    public sealed record SessionBackgroundJobsReaped : SessionEvent
     {
-        public SessionId SessionId { get; init; }
-
         public long ReapedAtMs { get; init; }
 
-        public DateTimeOffset Timestamp => DateTimeOffset.FromUnixTimeMilliseconds(ReapedAtMs);
+        public override DateTimeOffset Timestamp => DateTimeOffset.FromUnixTimeMilliseconds(ReapedAtMs);
     }
 
-    public sealed record AdoptedContextRecorded : ISessionEvent
+    public sealed record AdoptedContextRecorded : SessionEvent
     {
         public sealed record AdoptedMessageRecord
         {
@@ -326,8 +308,6 @@ public static partial class SessionProtocol
 
             public string AuthorityAtInclusion { get; init; } = string.Empty;
         }
-
-        public SessionId SessionId { get; init; }
 
         public string AuthorizedMessageId { get; init; } = string.Empty;
 
@@ -353,7 +333,7 @@ public static partial class SessionProtocol
 
         public DateTimeOffset RecordedAt => DateTimeOffset.FromUnixTimeMilliseconds(RecordedAtMs);
 
-        public DateTimeOffset Timestamp => RecordedAt;
+        public override DateTimeOffset Timestamp => RecordedAt;
     }
 
     /// <summary>
@@ -361,41 +341,35 @@ public static partial class SessionProtocol
     /// (#2659). Recovery queues only an authorized continuation behind the pause. A compaction snapshot does not block on
     /// it. <c>SessionSnapshot.AuthorizedContinuationInputIds</c> carries the set.
     /// </summary>
-    public sealed record ContinuationAuthorized : ISessionEvent
+    public sealed record ContinuationAuthorized : SessionEvent
     {
-        public SessionId SessionId { get; init; }
-
         public InputId InputId { get; init; }
 
         public long AuthorizedAtMs { get; init; }
 
-        public DateTimeOffset Timestamp => DateTimeOffset.FromUnixTimeMilliseconds(AuthorizedAtMs);
+        public override DateTimeOffset Timestamp => DateTimeOffset.FromUnixTimeMilliseconds(AuthorizedAtMs);
     }
 
     /// <summary>
     /// Persisted event recording that the session title was set or updated.
     /// </summary>
-    public sealed record SessionTitleSet : ISessionEvent
+    public sealed record SessionTitleSet : SessionEvent
     {
-        public SessionId SessionId { get; init; }
-
         public string Title { get; init; } = string.Empty;
 
         public long SetAtMs { get; init; }
 
         public DateTimeOffset SetAt => DateTimeOffset.FromUnixTimeMilliseconds(SetAtMs);
 
-        public DateTimeOffset Timestamp => SetAt;
+        public override DateTimeOffset Timestamp => SetAt;
     }
 
     /// <summary>
     /// Persisted event recording that a session's conversation history was compacted.
     /// A snapshot is also taken after this event to avoid replaying the full journal.
     /// </summary>
-    public sealed record SessionCompacted : ISessionEvent
+    public sealed record SessionCompacted : SessionEvent
     {
-        public SessionId SessionId { get; init; }
-
         public string Summary { get; init; } = string.Empty;
 
         public IReadOnlyList<SerializableChatMessage> CompactedMessages { get; init; } =
@@ -415,6 +389,6 @@ public static partial class SessionProtocol
 
         public DateTimeOffset CompactedAt => DateTimeOffset.FromUnixTimeMilliseconds(CompactedAtMs);
 
-        public DateTimeOffset Timestamp => CompactedAt;
+        public override DateTimeOffset Timestamp => CompactedAt;
     }
 }

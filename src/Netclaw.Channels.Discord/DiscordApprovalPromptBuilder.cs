@@ -100,12 +100,6 @@ internal static class DiscordApprovalPromptBuilder
         return (FitMessage(sb.ToString().TrimEnd()), buttons);
     }
 
-    public static string BuildDecisionStatus(string selectedKey)
-    {
-        var label = GetDecisionLabel(selectedKey);
-        return $"Recorded approval decision: {label}.";
-    }
-
     public static string BuildResolvedPromptText(
         ToolInteractionRequest request,
         string selectedKey,
@@ -358,9 +352,6 @@ internal static class DiscordApprovalPromptBuilder
 
     private static string GetReplyLetter(int index)
         => ((char)('A' + index)).ToString();
-
-    private static string GetDecisionLabel(string selectedKey)
-        => ApprovalOptionKeys.LabelFor(selectedKey);
 
     internal static string BuildButtonValue(ToolInteractionRequest request, ToolInteractionOption option)
         => ApprovalButtonValueCodec.Encode(request, option);

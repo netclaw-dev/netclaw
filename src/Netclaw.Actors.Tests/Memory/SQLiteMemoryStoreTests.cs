@@ -89,56 +89,6 @@ public sealed class SQLiteMemoryStoreTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task UpsertAndSearchAutoRecallDocuments_filters_by_policy()
-    {
-        await _store.InitializeAsync(TestContext.Current.CancellationToken);
-
-        var anchor = _store.CreateDefaultAnchor("netclaw");
-        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-
-        await _store.UpsertDocumentAsync(new SQLiteMemoryDocument(
-            DocumentId: "doc-1",
-            Anchor: anchor,
-            MemoryClass: "durable_fact",
-            Title: "Netclaw memory redesign",
-            MarkdownBody: "Use sqlite-backed automatic recall.",
-            AliasesJson: "[\"sqlite memory\",\"automatic recall\"]",
-            FacetsJson: "[\"project_fact\"]",
-            SlotsJson: null,
-            UpdateSemantics: "merge-document",
-            Sensitivity: "normal",
-            RecallMode: "auto",
-            Confidence: 0.95,
-            FreshnessAtMs: now,
-            ExpiresAtMs: null,
-            CreatedAtMs: now,
-            UpdatedAtMs: now), TestContext.Current.CancellationToken);
-
-        await _store.UpsertDocumentAsync(new SQLiteMemoryDocument(
-            DocumentId: "doc-2",
-            Anchor: anchor,
-            MemoryClass: "durable_fact",
-            Title: "Secret token",
-            MarkdownBody: "This should not auto recall.",
-            AliasesJson: "[\"secret token\"]",
-            FacetsJson: "[\"project_fact\"]",
-            SlotsJson: null,
-            UpdateSemantics: "merge-document",
-            Sensitivity: "secret",
-            RecallMode: "auto",
-            Confidence: 0.99,
-            FreshnessAtMs: now,
-            ExpiresAtMs: null,
-            CreatedAtMs: now,
-            UpdatedAtMs: now), TestContext.Current.CancellationToken);
-
-        var results = await _store.SearchAutoRecallDocumentsAsync("sqlite", 5, ct: TestContext.Current.CancellationToken);
-
-        Assert.Single(results);
-        Assert.Equal("doc-1", results[0].DocumentId);
-    }
-
-    [Fact]
     public async Task EnqueueCheckpoint_increments_pending_count()
     {
         await _store.InitializeAsync(TestContext.Current.CancellationToken);
@@ -161,7 +111,7 @@ public sealed class SQLiteMemoryStoreTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task SearchAutoRecallDocuments_excludes_expired_evidence_and_trace()
+    public async Task SearchByPlan_excludes_expired_evidence_and_trace()
     {
         await _store.InitializeAsync(TestContext.Current.CancellationToken);
 
@@ -222,11 +172,18 @@ public sealed class SQLiteMemoryStoreTests : IAsyncLifetime
             CreatedAtMs: now,
             UpdatedAtMs: now), TestContext.Current.CancellationToken);
 
-        var results = await _store.SearchAutoRecallDocumentsAsync("visible excluded", 10, ct: TestContext.Current.CancellationToken);
+        var results = await _store.SearchByPlanAsync(
+            ["visible", "excluded", "breadcrumb"],
+            ["durable_fact", "evidence", "trace"],
+            10,
+            TrustBoundary.TrustedInstanceValue,
+            TrustAudience.Personal,
+            allowExpiredEvidence: false,
+            TestContext.Current.CancellationToken);
 
-        Assert.Contains(results, x => x.DocumentId == "doc-durable");
-        Assert.DoesNotContain(results, x => x.DocumentId == "doc-expired-evidence");
-        Assert.DoesNotContain(results, x => x.DocumentId == "doc-expired-trace");
+        Assert.Contains(results, x => x.Id == "doc-durable");
+        Assert.DoesNotContain(results, x => x.Id == "doc-expired-evidence");
+        Assert.DoesNotContain(results, x => x.Id == "doc-expired-trace");
     }
 
     [Fact]

@@ -31,31 +31,6 @@ internal static class WorkspaceFileToolSupport
         return false;
     }
 
-    public static async Task<BoundedText> ReadUtf8CharsAsync(
-        string path,
-        int maxChars,
-        CancellationToken cancellationToken)
-    {
-        using var reader = new StreamReader(
-            path,
-            StrictUtf8,
-            detectEncodingFromByteOrderMarks: false);
-        var buffer = new char[Math.Min(4096, Math.Max(1, maxChars))];
-        var content = new StringBuilder(maxChars);
-
-        while (content.Length < maxChars)
-        {
-            var count = Math.Min(buffer.Length, maxChars - content.Length);
-            var read = await reader.ReadAsync(buffer.AsMemory(0, count), cancellationToken);
-            if (read == 0)
-                return new BoundedText(TrimUtf8Preamble(content.ToString()), Truncated: false);
-
-            content.Append(buffer, 0, read);
-        }
-
-        return new BoundedText(TrimUtf8Preamble(content.ToString()), reader.Peek() >= 0);
-    }
-
     public static async Task<BoundedText> ReadUtf8BytesAsync(
         string path,
         int maxBytes,
@@ -104,7 +79,4 @@ internal static class WorkspaceFileToolSupport
     }
 
     internal readonly record struct BoundedText(string Content, bool Truncated);
-
-    private static string TrimUtf8Preamble(string content) =>
-        content.Length > 0 && content[0] == '\uFEFF' ? content[1..] : content;
 }

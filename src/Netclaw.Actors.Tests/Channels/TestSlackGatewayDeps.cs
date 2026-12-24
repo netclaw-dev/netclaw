@@ -3,9 +3,13 @@
 //      Copyright (C) 2026 - 2026 Petabridge, LLC <https://petabridge.com>
 // </copyright>
 // -----------------------------------------------------------------------
+using Akka.Actor;
+using Netclaw.Actors.Channels;
 using Netclaw.Configuration;
 using Netclaw.Actors.Tests.Channels.TestHelpers;
 using Netclaw.Channels;
+using Netclaw.Channels.Slack;
+using Netclaw.Security;
 using Netclaw.Tests.Utilities;
 
 namespace Netclaw.Actors.Tests.Channels;
@@ -42,6 +46,41 @@ internal static class TestSlackGatewayDeps
 
     public static IChannelRegistry DefaultChannelRegistry
         => TestChannelRegistries.SlackWithProcessingRenderer(new NoopReplyClient());
+
+    /// <summary>
+    /// Builds the dependencies for a gateway or thread actor whose bot user is <c>UBOT</c> and whose model
+    /// accepts images. Each test passes its admission, audience, and content-safety inputs.
+    /// </summary>
+    public static SlackGatewayDependencies Create(
+        ActorSystem actorSystem,
+        NetclawPaths paths,
+        ISlackReplyClient replyClient,
+        ISessionPipeline pipeline,
+        SlackChannelOptions options,
+        SessionIngressGate? ingressGate,
+        SlackChannelId? defaultChannelId,
+        ToolAudienceProfiles audienceProfiles,
+        IContentScanner contentScanner,
+        IPromptInjectionDetector promptInjectionDetector,
+        IThreadHistoryFetcher threadHistoryFetcher,
+        HttpClient? httpClient)
+        => new(
+            Pipeline: pipeline,
+            IngressGate: ingressGate,
+            ActorSystem: actorSystem,
+            TimeProvider: TimeProvider.System,
+            Options: options,
+            BotUserId: new SlackUserId("UBOT"),
+            DefaultChannelId: defaultChannelId,
+            ChannelRegistry: DefaultChannelRegistry,
+            ReplyClient: replyClient,
+            ContentScanner: contentScanner,
+            ThreadHistoryFetcher: threadHistoryFetcher,
+            AudienceProfiles: audienceProfiles,
+            ModelCapabilities: DefaultVisionCapableModel,
+            StorageResolver: new Netclaw.Actors.Protocol.TestSessionStorageResolver(paths),
+            HttpClient: httpClient,
+            PromptInjectionDetector: promptInjectionDetector);
 
     /// <summary>
     /// Creates a unique temp directory (with a full <see cref="NetclawPaths"/>

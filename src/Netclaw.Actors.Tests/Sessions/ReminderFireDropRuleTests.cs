@@ -17,7 +17,7 @@ namespace Netclaw.Actors.Tests.Sessions;
 /// <summary>
 /// Deterministic cases for the drop decision of <see cref="SessionInputFlow.PrepareAdmission"/>. Each case fixes one
 /// fact of the rule, so these cases kill the focused mutants of the decision
-/// (<c>scripts/run-reminder-execution-mutations.sh</c>). <c>ReminderFireAdmissionAccordantTests</c> states the rule
+/// (<c>scripts/run-mutation-gates.sh reminder-execution</c>). <c>ReminderFireAdmissionAccordantTests</c> states the rule
 /// over generated sequences, and <c>ReminderFireAdmissionTests</c> proves it on the session actor.
 /// </summary>
 public sealed class ReminderFireDropRuleTests

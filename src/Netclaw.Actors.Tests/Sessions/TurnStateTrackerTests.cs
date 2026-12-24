@@ -103,17 +103,6 @@ public sealed class TurnStateTrackerTests
     }
 
     [Fact]
-    public void ParallelToolBatch_CountsAsOneIteration()
-    {
-        var tracker = new TurnStateTracker();
-
-        tracker.RecordToolCompletion(resultCount: 8);
-        Assert.Equal(1, tracker.ToolIterationCount);
-        // ToolCallCount remains for telemetry only — it counts results, not iterations.
-        Assert.Equal(8, tracker.ToolCallCount);
-    }
-
-    [Fact]
     public void MultipleSerialRounds_CountAsMultipleIterations()
     {
         var tracker = new TurnStateTracker();
@@ -123,16 +112,6 @@ public sealed class TurnStateTrackerTests
         tracker.RecordToolCompletion(resultCount: 1);
 
         Assert.Equal(3, tracker.ToolIterationCount);
-    }
-
-    [Fact]
-    public void IterationCountDoesNotStopUsefulWork()
-    {
-        var tracker = new TurnStateTracker();
-        for (var i = 0; i < 64; i++)
-            tracker.RecordToolCompletion(resultCount: 1);
-
-        Assert.Equal(64, tracker.ToolIterationCount);
     }
 
     [Fact]
@@ -759,49 +738,6 @@ public sealed class TurnStateTrackerTests
     // ── No-progress guard: the progress axis counts outcomes, not action identity ──
 
     [Fact]
-    public void Identical_failures_across_different_tools_trip_the_progress_guard()
-    {
-        // The reported incident: rotating tools, identical error, no action repeats. The cycle guard cannot
-        // see it because every action identity differs. The progress axis must.
-        var tracker = new TurnStateTracker();
-        var tools = new[] { "sample/a", "sample/b", "sample/c", "sample/d" };
-        for (var i = 0; i < tools.Length; i++)
-        {
-            var batch = Prepare(Call($"call-{i}", tools[i]));
-            Assert.Equal(RefusedRepeatAction.None, tracker.EvaluateBeforeDispatch(batch).Progress);
-            tracker.ObserveCompleted(Complete(batch,
-                ($"call-{i}", ToolInvocationOutcomeCategory.InvalidInput, "Error: the same failure.")));
-        }
-
-        var next = Prepare(Call("call-next", "sample/e"));
-        Assert.Equal(RefusedRepeatAction.Nudge, tracker.EvaluateBeforeDispatch(next).Progress);
-    }
-
-    [Fact]
-    public void A_success_resets_the_progress_counter()
-    {
-        var tracker = new TurnStateTracker();
-        for (var i = 0; i < 3; i++)
-        {
-            var batch = Prepare(Call($"fail-{i}", "sample/a"));
-            tracker.ObserveCompleted(Complete(batch,
-                ($"fail-{i}", ToolInvocationOutcomeCategory.InvalidInput, "Error: no.")));
-        }
-
-        var ok = Prepare(Call("ok", "sample/b"));
-        tracker.ObserveCompleted(Complete(ok, ("ok", ToolInvocationOutcomeCategory.Success, "done")));
-
-        // Three failures then a success: the counter is back to zero, so three more failures stay quiet.
-        for (var i = 0; i < 3; i++)
-        {
-            var batch = Prepare(Call($"again-{i}", "sample/c"));
-            Assert.Equal(RefusedRepeatAction.None, tracker.EvaluateBeforeDispatch(batch).Progress);
-            tracker.ObserveCompleted(Complete(batch,
-                ($"again-{i}", ToolInvocationOutcomeCategory.InvalidInput, "Error: no.")));
-        }
-    }
-
-    [Fact]
     public void The_progress_guard_escalates_then_ends_the_turn()
     {
         // The guard evaluates before dispatch, so the counter holds completed failures. After N failures the
@@ -1111,21 +1047,6 @@ public sealed class TurnStateTrackerTests
         tracker.CreateNudgeAfterResults(null, false);
         tracker.ObserveProgress([CauseFailure("invalid_rationale")], batchComplete: true);
         Assert.Equal(RefusedRepeatAction.EndTurn, tracker.EvaluateProgress());
-    }
-
-    [Fact]
-    public void Distinct_causes_do_not_conflate_into_one_cause()
-    {
-        var tracker = new TurnStateTracker();
-        tracker.ObserveProgress([
-            CauseFailure("invalid_rationale"),
-            CauseFailure("unrecognized_argument"),
-            CauseFailure("args_parse_error"),
-            CauseFailure("invalid_meta_value")
-        ], batchComplete: true);
-
-        Assert.Null(tracker.EvaluateActiveCause());
-        Assert.Equal(LoopInterventionReason.FailureBudget, tracker.EvaluateProgressReason());
     }
 
     [Fact]

@@ -6,7 +6,6 @@
 using Akka.Actor;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
-using ModelContextProtocol.Client;
 using Netclaw.Actors.Jobs;
 using Netclaw.Actors.Reminders;
 using Netclaw.Actors.Skills;
@@ -150,37 +149,6 @@ public static class ToolRegistrationExtensions
         IActorRef jobManager)
     {
         registry.Register(new CheckBackgroundJobTool(jobManager));
-        return registry;
-    }
-
-    /// <summary>
-    /// Register MCP tools discovered from an MCP server into the tool registry.
-    /// Tools are wrapped as <see cref="McpToolAdapter"/> with namespaced names.
-    /// Descriptions exceeding <paramref name="maxDescriptionChars"/> are truncated.
-    /// Schemas exceeding <paramref name="maxSchemaWarnChars"/> trigger a warning log.
-    /// </summary>
-    public static ToolRegistry WithMcpTools(
-        this ToolRegistry registry,
-        string serverName,
-        IList<McpClientTool> tools,
-        string? grantCategory = null,
-        IMcpToolInvoker? invoker = null,
-        int maxDescriptionChars = 0,
-        int maxSchemaWarnChars = 0,
-        ILogger? logger = null)
-    {
-        var adapters = PrepareMcpTools(
-            serverName,
-            tools.Cast<AIFunction>().ToList(),
-            grantCategory,
-            invoker,
-            maxDescriptionChars,
-            maxSchemaWarnChars,
-            logger);
-
-        foreach (var adapter in adapters)
-            registry.Register(adapter);
-
         return registry;
     }
 
