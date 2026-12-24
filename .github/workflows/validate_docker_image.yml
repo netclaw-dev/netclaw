@@ -191,6 +191,15 @@ jobs:
           chmod +x scripts/docker/test-nonroot-cli.sh
           scripts/docker/test-nonroot-cli.sh "netclawd-pr:${{ steps.tag.outputs.tag }}"
 
+      - name: "Upgrade: the config of a release starts unchanged and migrates only on request"
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x scripts/docker/test-model-config-upgrade.sh
+          # A fixed release, so a new release cannot change the result of an old PR.
+          scripts/docker/test-model-config-upgrade.sh \
+            "netclawd-pr:${{ steps.tag.outputs.tag }}" ghcr.io/netclaw-dev/netclaw:0.28.4
+
       - name: "Lint: ARG TARGETARCH must have no default (#1091)"
         shell: bash
         run: |
