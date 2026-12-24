@@ -40,7 +40,7 @@ public sealed class SessionMessageAssemblerTests
     }
 
     [Fact]
-    public void Repeat_indexes_keeps_the_first_request_as_a_prefix()
+    public void Built_in_indexes_keep_the_first_request_as_a_prefix()
     {
         var skills = new SkillIndexContextLayer();
         skills.Update("sample skill");
@@ -49,8 +49,7 @@ public sealed class SessionMessageAssemblerTests
         var history = SeedHistory("hello");
         var first = MakeInput(history, null) with
         {
-            ContextLayers = [skills, memory],
-            RepeatStartupIndexes = true
+            ContextLayers = [skills, memory]
         };
         var later = first with
         {
@@ -70,13 +69,10 @@ public sealed class SessionMessageAssemblerTests
         Assert.Equal("sample skill".Length, count);
         Assert.Equal(count, nextCount);
         Assert.Equal(before.Select(m => (m.Role, m.Text)), after.Take(before.Count).Select(m => (m.Role, m.Text)));
-        var original = SessionMessageAssembler.Assemble(later with { RepeatStartupIndexes = false });
-        Assert.DoesNotContain("sample skill", original[1].Text);
-        Assert.DoesNotContain("find_memories", original[1].Text);
     }
 
     [Fact]
-    public void Repeat_indexes_tracks_audience_and_changes_without_replaying_other_startup_layers()
+    public void Built_in_indexes_track_audience_and_changes_without_replaying_other_startup_layers()
     {
         var skills = new SkillIndexContextLayer();
         skills.Update(TrustAudience.Personal, "personal index");
@@ -85,8 +81,7 @@ public sealed class SessionMessageAssemblerTests
         memory.Update(MemoryContextState.SqlitePrimary);
         var input = MakeInput(SeedHistory("hello"), null) with
         {
-            ContextLayers = [skills, memory, new StartupNotice()],
-            RepeatStartupIndexes = true
+            ContextLayers = [skills, memory, new StartupNotice()]
         };
         string Head(ContextAssemblyInput current) => SessionMessageAssembler.Assemble(current)[1].Text;
         Assert.Contains("one-time notice", Head(input));
@@ -118,18 +113,8 @@ public sealed class SessionMessageAssemblerTests
         var turn2 = MakeInput(turn2History, FakeRecall("mem-2-completely-different-content"), startupDone: true);
         var turn2Messages = SessionMessageAssembler.Assemble(turn2);
 
-        // The cache prefix must extend through at minimum: [0]=system prompt,
-        // [1]=static dynamic context, [2]=user turn1. On turn2 the static
-        // dynamic context layer collapses to just the [session] + [attachments]
-        // blocks (OnceAtStart layers are suppressed after startup), so the
-        // [1] content differs between turn 1 and turn 2. That's an acceptable
-        // structural divergence for the startup-complete boundary. What MUST
-        // stay stable is the volatile content placement — memory recall and
-        // current time MUST NOT appear in the System prefix on either turn.
-        AssertNoVolatileContentInSystemPrefix(turn1Messages);
-        AssertNoVolatileContentInSystemPrefix(turn2Messages);
-
-        // And the prefix through [0] (persisted system prompt) is always stable.
+        // Neither time nor recall belongs in the system prefix.
+        Assert.Equal(turn1Messages[1].Text, turn2Messages[1].Text);
         Assert.True(turn1Messages.Count > 0 && turn2Messages.Count > 0);
         Assert.Equal(turn1Messages[0].Role, turn2Messages[0].Role);
         Assert.Equal(turn1Messages[0].Text, turn2Messages[0].Text);
