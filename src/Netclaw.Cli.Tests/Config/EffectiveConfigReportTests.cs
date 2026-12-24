@@ -3,6 +3,7 @@
 //      Copyright (C) 2026 - 2026 Petabridge, LLC <https://petabridge.com>
 // </copyright>
 // -----------------------------------------------------------------------
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Netclaw.Cli.Doctor;
 using Netclaw.Cli.Mcp;
@@ -88,15 +89,22 @@ public sealed class EffectiveConfigReportTests : IDisposable
             """,
     };
 
-    // The pattern names the only report lines that the edit can change.
+    // The pattern names the only lines that the edit can change, in the access report and in the settings.
     private static readonly Dictionary<string, (string CanChange, Func<NetclawPaths, Task> Run)> Edits = new()
     {
-        ["provider add"] = ("^$", async paths => Assert.Equal(0, await ProviderCommand.RunAsync(
+        ["provider add"] = (@"^Providers: added\.", async paths => Assert.Equal(0, await ProviderCommand.RunAsync(
             ["provider", "add", "added", "ollama", "--endpoint", "http://127.0.0.1:1"], paths, output: TextWriter.Null))),
-        // A new server is open to Personal only.
-        ["mcp add"] = (@"^Tools: (Personal MCP server \[added\]|(Public|Team) MCP server \[added\] = denied|\w+ approval = )", async paths => Assert.Equal(0, await McpCommand.RunAsync(
+        // A new server is open to Personal only. An approval policy that says only "Auto" is the same as no policy:
+        // the daemon asks for the approval of a Personal shell command in both cases.
+        ["mcp add"] = (
+            @"^Tools: (MCP server \[added\] = |Personal MCP server \[added\] = |(Public|Team) MCP server \[added\] = denied, tools \[\]"
+            + @"|\w+ approval (= null|DefaultMode = ""Auto"")$"
+            + @"|(Personal approval McpServerDefaults\.added = ""Auto""|Team approval McpServerDefaults\.added = ""Approval""|Public approval McpServerDefaults\.added = ""Deny"")$)"
+            + @"|^McpServers: added\."
+            + @"|^Policy: Tools\.AudienceProfiles\.\w+\.ApprovalPolicy( = null|\.DefaultMode = ""Auto""|\.McpServerDefaults\.added = ""\w+"")$"
+            + @"|^Policy: Tools\.AudienceProfiles\.(Public|Team)\.McpServerToolGrants( = null|\.added = \[\])$", async paths => Assert.Equal(0, await McpCommand.RunAsync(
             ["mcp", "add", "--transport", "http", "added", "https://added.example.test/mcp"], paths, output: TextWriter.Null))),
-        ["doctor --fix"] = ("^$", async paths =>
+        ["doctor --fix"] = ("^Policy: ToolWarnings = ", async paths =>
         {
             var service = new DoctorFixService(paths, Path.Combine(paths.BasePath, "unused.service"), systemdEnabled: false);
             await service.ApplyAsync(await service.BuildPlanAsync(Ct), Ct);
@@ -113,20 +121,18 @@ public sealed class EffectiveConfigReportTests : IDisposable
             Assert.True(vm.Save());
             return Task.CompletedTask;
         }),
-        ["feature editor"] = ("^$", paths =>
+        // The first switch is Memory.
+        ["feature editor"] = ("^Features: memory = |^Memory: Enabled = ", paths =>
         {
             using var vm = new SecurityAccessViewModel(paths);
             vm.OpenFeatureEditor();
             vm.ToggleSelectedFeature();
             return Task.CompletedTask;
         }),
-        ["audience editor, reset Team"] = ("^Tools: Team ", paths =>
+        // A second test compares the new Team access with the posture baseline.
+        ["audience editor, reset Team"] = (@"^Tools: Team |^Policy: (Tools\.AudienceProfiles\.Team\.|ToolWarnings = )", paths =>
         {
-            using var vm = new SecurityAccessViewModel(paths);
-            vm.OpenAudienceList();
-            vm.SelectedAudienceIndex.Value = vm.AudienceOptions.ToList().FindIndex(static option => option.Value == TrustAudience.Team);
-            vm.OpenSelectedAudienceProfile();
-            vm.ResetSelectedAudienceProfile();
+            ResetTeam(paths);
             return Task.CompletedTask;
         }),
     };
@@ -166,17 +172,48 @@ public sealed class EffectiveConfigReportTests : IDisposable
     public async Task An_edit_changes_no_other_access(string edit)
     {
         var (canChange, run) = Edits[edit];
+        var unexpected = new List<string>();
         foreach (var name in Samples.Keys)
         {
             var paths = Write(name);
-            var before = Access(paths);
+            var before = Everything(paths);
 
             await run(paths);
 
-            var unexpected = Changes(before, Access(paths)).Where(line => !Regex.IsMatch(line[2..], canChange));
-            Assert.True(!unexpected.Any(), $"'{edit}' changed the access of '{name}':\n{string.Join('\n', unexpected)}");
+            unexpected.AddRange(Changes(before, Everything(paths)).Where(line => !Regex.IsMatch(line[2..], canChange)).Select(line => $"{name}: {line}"));
+        }
+
+        Assert.True(unexpected.Count == 0, $"'{edit}' changed more than it can change:\n{string.Join('\n', unexpected)}");
+    }
+
+    /// <summary>"Reset overrides" gives the same access as a file that never had a Team profile.</summary>
+    [Fact]
+    public void A_reset_of_Team_gives_the_posture_baseline()
+    {
+        foreach (var name in Samples.Keys)
+        {
+            var paths = Write(name);
+            ResetTeam(paths);
+
+            var neverSet = Write(name);
+            var root = JsonNode.Parse(File.ReadAllText(neverSet.NetclawConfigPath))!;
+            root["Tools"]?["AudienceProfiles"]?.AsObject().Remove("Team");
+            File.WriteAllText(neverSet.NetclawConfigPath, root.ToJsonString());
+
+            Assert.Equal(Access(neverSet), Access(paths));
         }
     }
+
+    private static void ResetTeam(NetclawPaths paths)
+    {
+        using var vm = new SecurityAccessViewModel(paths);
+        vm.OpenAudienceList();
+        vm.SelectedAudienceIndex.Value = vm.AudienceOptions.ToList().FindIndex(static option => option.Value == TrustAudience.Team);
+        vm.OpenSelectedAudienceProfile();
+        vm.ResetSelectedAudienceProfile();
+    }
+
+    private static IReadOnlyList<string> Everything(NetclawPaths paths) => [.. Access(paths), .. EffectiveConfigReport.Settings(paths)];
 
     private static IReadOnlyList<string> Access(NetclawPaths paths) => EffectiveConfigReport.Access(paths);
 

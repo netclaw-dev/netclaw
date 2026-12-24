@@ -1,30 +1,47 @@
 ### no overrides
 Slack: [unlisted] from [unlisted]: channel = denied (channel_not_allowed), direct message = denied (direct_messages_disabled), history = Public
 Slack: enabled = False
+Slack: mention necessary = in a channel True, in a direct message False, in a thread of []
 Discord: [unlisted] from [unlisted]: channel = denied (channel_not_allowed), direct message = denied (direct_messages_disabled), history = Public
 Discord: enabled = False
+Discord: mention necessary = in a channel True, in a direct message False, in a thread of []
 Mattermost: [unlisted] from [unlisted]: channel = denied (channel_not_allowed), direct message = denied (direct_messages_disabled), history = Public
 Mattermost: enabled = False
+Mattermost: mention necessary = in a channel True, in a direct message False, in a thread of []
 Tools: Personal MCP server [unlisted] = allowed, tools [unlisted]
 Tools: Personal approval = null
+Tools: Personal attachments = {"AllowedCategories":["Image","Pdf","Document","Archive","Media","Other"],"MaxFileBytes":26214400,"MaxFilesPerMessage":10}
 Tools: Personal files = read All, write All, attach All
 Tools: Personal tools = [attach_file, cancel_reminder, delete_webhook, file_edit, file_list, file_read, file_search, file_write, get_reminder_history, list_reminders, list_webhooks, run_reminder, set_reminder, set_webhook, set_working_directory, shell_execute, skill_manage, tool_output_read, web_fetch, web_search]
 Tools: Public MCP server [unlisted] = denied, tools [unlisted]
 Tools: Public approval = null
+Tools: Public attachments = {"AllowedCategories":["Image"],"MaxFileBytes":26214400,"MaxFilesPerMessage":10}
 Tools: Public files = read [{session_dir}], write [{session_dir}], attach [{session_dir}]
 Tools: Public tools = [attach_file, file_list, file_read, file_search, tool_output_read]
 Tools: Team MCP server [unlisted] = denied, tools [unlisted]
 Tools: Team approval = null
+Tools: Team attachments = {"AllowedCategories":["Image","Pdf","Document","Archive","Media"],"MaxFileBytes":26214400,"MaxFilesPerMessage":10}
 Tools: Team files = read [{session_dir}], write [{session_dir}], attach [{session_dir}]
 Tools: Team tools = [attach_file, cancel_reminder, file_edit, file_list, file_read, file_search, file_write, get_reminder_history, list_reminders, run_reminder, set_reminder, set_working_directory, skill_manage, tool_output_read, web_fetch, web_search]
 Tools: posture = Public
 Tools: read by each audience = [~/identity, ~/skills, ~/workspaces]
 Tools: shell = Off, denied patterns = []
+Tools: web fetch = https only True, http hosts [127.0.0.1, ::1, [::1], localhost]
 Daemon: exposure = Local
+Daemon: host = 127.0.0.1
+Daemon: trusted proxies = []
+Features: memory = True
+Features: scheduling = True
+Features: search = True
+Features: skill sync = True
+Features: sub-agents = True
+Features: webhooks = False
+Skills: Sources = []
 
 ### posture Personal
 - Tools: Personal approval = null
-+ Tools: Personal approval = {"DefaultMode":"Auto","ToolOverrides":{"shell_execute":"Approval"},"McpServerDefaults":{}}
++ Tools: Personal approval DefaultMode = "Auto"
++ Tools: Personal approval ToolOverrides.shell_execute = "Approval"
 + Tools: posture = Personal
 - Tools: posture = Public
 + Tools: shell = HostAllowed, denied patterns = []
@@ -38,21 +55,35 @@ Daemon: exposure = Local
 
 ### posture Personal, saved by an old init
 - Tools: Personal approval = null
-+ Tools: Personal approval = {"DefaultMode":"Auto","ToolOverrides":{"shell_execute":"Approval"},"McpServerDefaults":{}}
++ Tools: Personal approval DefaultMode = "Auto"
++ Tools: Personal approval ToolOverrides.shell_execute = "Approval"
 + Tools: posture = Personal
 - Tools: posture = Public
 + Tools: shell = HostAllowed, denied patterns = []
 - Tools: shell = Off, denied patterns = []
 
 ### posture Team, saved by an old init
+- Features: webhooks = False
++ Features: webhooks = True
 - Tools: posture = Public
 + Tools: posture = Team
 
 ### posture Public, saved by an old init
++ Features: memory = False
+- Features: memory = True
++ Features: scheduling = False
+- Features: scheduling = True
++ Features: search = False
+- Features: search = True
++ Features: skill sync = False
+- Features: skill sync = True
++ Features: sub-agents = False
+- Features: sub-agents = True
 
 ### shell off, denied patterns
 - Tools: Personal approval = null
-+ Tools: Personal approval = {"DefaultMode":"Auto","ToolOverrides":{"shell_execute":"Approval"},"McpServerDefaults":{}}
++ Tools: Personal approval DefaultMode = "Auto"
++ Tools: Personal approval ToolOverrides.shell_execute = "Approval"
 + Tools: posture = Personal
 - Tools: posture = Public
 - Tools: shell = Off, denied patterns = []
@@ -66,6 +97,8 @@ Daemon: exposure = Local
 + Slack: [unlisted] from [U01]: channel = denied (channel_not_allowed), direct message = denied (direct_messages_disabled), history = Team
 - Slack: enabled = False
 + Slack: enabled = True
++ Slack: mention necessary = in a channel True, in a direct message False, in a thread of [C01]
+- Slack: mention necessary = in a channel True, in a direct message False, in a thread of []
 
 ### Slack, direct messages as Personal
 + Slack: [C01] from [U01]: channel = Team as TrustedInternal, direct message = Team as TrustedInternal, history = Team
@@ -128,6 +161,7 @@ Daemon: exposure = Local
 ### Slack, a value that does not bind
 - Slack: [unlisted] from [unlisted]: channel = denied (channel_not_allowed), direct message = denied (direct_messages_disabled), history = Public
 - Slack: enabled = False
+- Slack: mention necessary = in a channel True, in a direct message False, in a thread of []
 + Slack: the daemon does not start: Failed to convert configuration value 'sometimes' at 'Slack:AllowDirectMessages' to type 'System.Boolean'.
 
 ### Discord
@@ -153,11 +187,17 @@ Daemon: exposure = Local
 + Mattermost: enabled = True
 
 ### MCP servers and grants
++ Tools: MCP server [docs] = enabled True, http https://docs.example.test/mcp
++ Tools: MCP server [old] = enabled False, stdio npx
 + Tools: Personal MCP server [docs] = allowed, tools [unlisted]
++ Tools: Personal MCP server [old] = allowed, tools [unlisted]
 - Tools: Personal approval = null
-+ Tools: Personal approval = {"DefaultMode":"Auto","ToolOverrides":{"shell_execute":"Approval"},"McpServerDefaults":{}}
++ Tools: Personal approval DefaultMode = "Auto"
++ Tools: Personal approval ToolOverrides.shell_execute = "Approval"
 + Tools: Public MCP server [docs] = denied, tools [unlisted]
++ Tools: Public MCP server [old] = denied, tools [unlisted]
 + Tools: Team MCP server [docs] = allowed, tools [search]
++ Tools: Team MCP server [old] = denied, tools [search, unlisted]
 + Tools: Team MCP server [unlisted] = denied, tools [search, unlisted]
 - Tools: Team MCP server [unlisted] = denied, tools [unlisted]
 + Tools: posture = Personal
@@ -167,7 +207,8 @@ Daemon: exposure = Local
 
 ### tool lists and approval
 - Tools: Personal approval = null
-+ Tools: Personal approval = {"DefaultMode":"Approval","ToolOverrides":{"file_write":"Deny"},"McpServerDefaults":{}}
++ Tools: Personal approval DefaultMode = "Approval"
++ Tools: Personal approval ToolOverrides.file_write = "Deny"
 - Tools: Public tools = [attach_file, file_list, file_read, file_search, tool_output_read]
 + Tools: Public tools = [web_search]
 

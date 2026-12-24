@@ -49,11 +49,27 @@ internal static class EffectiveConfigReport
         AddSection(lines, "Discord", () => DiscordAccess(configuration.GetSection("Discord").Get<DiscordChannelOptions>() ?? new DiscordChannelOptions()));
         AddSection(lines, "Mattermost", () => MattermostAccess(configuration.GetSection("Mattermost").Get<MattermostChannelOptions>() ?? new MattermostChannelOptions()));
         AddSection(lines, "Tools", () => ToolAccess(configuration, paths));
-        AddSection(lines, "Daemon", () => [$"exposure = {DaemonConfig.BindFromConfiguration(configuration.GetSection("Daemon")).ExposureMode}"]);
+        AddSection(lines, "Daemon", () =>
+        {
+            var daemon = DaemonConfig.BindFromConfiguration(configuration.GetSection("Daemon"));
+            return [$"exposure = {daemon.ExposureMode}", $"host = {daemon.Host}", $"trusted proxies = {List(daemon.TrustedProxies)}"];
+        });
+        AddSection(lines, "Features", () =>
+        [
+            $"webhooks = {Section<WebhooksConfig>(configuration, "Webhooks").Enabled}",
+            $"search = {Section<SearchConfig>(configuration, "Search").Enabled}",
+            $"sub-agents = {Section<SubAgentConfig>(configuration, "SubAgents").Enabled}",
+            $"scheduling = {Section<SchedulingConfig>(configuration, "Scheduling").Enabled}",
+            $"skill sync = {Section<SkillSyncConfig>(configuration, "SkillSync").Enabled}",
+            $"memory = {Section<MemoryConfig>(configuration, "Memory").Enabled}",
+        ]);
+        AddSection(lines, "Skills", () =>
+            Section<SkillFeedsConfig>(configuration, "SkillFeeds").Feeds.Select(static feed => $"feed [{feed.Name}] = enabled {feed.Enabled}, {feed.Url}")
+                .Concat(Flatten(Section<ExternalSkillsConfig>(configuration, "ExternalSkills"), Format)));
         return lines;
     }
 
-    /// <summary>Each other effective setting. A secret shows as a fingerprint, so a change of it is visible.</summary>
+    /// <summary>Each effective setting of each section. A secret shows as a fingerprint, so a change of it is visible.</summary>
     public static IReadOnlyList<string> Settings(NetclawPaths paths)
     {
         var lines = new List<string>();
@@ -69,18 +85,21 @@ internal static class EffectiveConfigReport
         AddSection(lines, "Models", () => Flatten(ModelConfigurationResolver.Resolve(configuration).Selection, format));
         AddSection(lines, "Providers", () => Flatten(ProviderConfigurationLoader.Load(configuration.GetSection("Providers")), format));
         AddSection(lines, "McpServers", () => Flatten(McpServers(configuration), format));
-        AddSection(lines, "Webhooks", () => Flatten(configuration.GetSection("Webhooks").Get<WebhooksConfig>() ?? new WebhooksConfig(), format));
-        AddSection(lines, "Search", () => Flatten(configuration.GetSection("Search").Get<SearchConfig>() ?? new SearchConfig(), format));
-        AddSection(lines, "SkillFeeds", () => Flatten(configuration.GetSection("SkillFeeds").Get<SkillFeedsConfig>() ?? new SkillFeedsConfig(), format));
-        AddSection(lines, "SkillSync", () => Flatten(configuration.GetSection("SkillSync").Get<SkillSyncConfig>() ?? new SkillSyncConfig(), format));
-        AddSection(lines, "SubAgents", () => Flatten(configuration.GetSection("SubAgents").Get<SubAgentConfig>() ?? new SubAgentConfig(), format));
-        AddSection(lines, "Memory", () => Flatten(configuration.GetSection("Memory").Get<MemoryConfig>() ?? new MemoryConfig(), format));
-        AddSection(lines, "Scheduling", () => Flatten(configuration.GetSection("Scheduling").Get<SchedulingConfig>() ?? new SchedulingConfig(), format));
-        AddSection(lines, "Notifications", () => Flatten(configuration.GetSection("Notifications").Get<NotificationsConfig>() ?? new NotificationsConfig(), format));
+        AddSection(lines, "Webhooks", () => Flatten(Section<WebhooksConfig>(configuration, "Webhooks"), format));
+        AddSection(lines, "Search", () => Flatten(Section<SearchConfig>(configuration, "Search"), format));
+        AddSection(lines, "SkillFeeds", () => Flatten(Section<SkillFeedsConfig>(configuration, "SkillFeeds"), format));
+        AddSection(lines, "ExternalSkills", () => Flatten(Section<ExternalSkillsConfig>(configuration, "ExternalSkills"), format));
+        AddSection(lines, "SkillSync", () => Flatten(Section<SkillSyncConfig>(configuration, "SkillSync"), format));
+        AddSection(lines, "SubAgents", () => Flatten(Section<SubAgentConfig>(configuration, "SubAgents"), format));
+        AddSection(lines, "Memory", () => Flatten(Section<MemoryConfig>(configuration, "Memory"), format));
+        AddSection(lines, "Scheduling", () => Flatten(Section<SchedulingConfig>(configuration, "Scheduling"), format));
+        AddSection(lines, "Notifications", () => Flatten(Section<NotificationsConfig>(configuration, "Notifications"), format));
         return lines;
     }
 
     private static IConfigurationRoot Load(NetclawPaths paths) => new ConfigurationBuilder().AddNetclawDaemonSources(paths).Build();
+
+    private static T Section<T>(IConfiguration configuration, string name) where T : new() => configuration.GetSection(name).Get<T>() ?? new T();
 
     private static Dictionary<string, McpServerEntry> McpServers(IConfiguration configuration)
         => configuration.GetSection("McpServers").Get<Dictionary<string, McpServerEntry>>() ?? [];
@@ -107,6 +126,7 @@ internal static class EffectiveConfigReport
         foreach (var line in ChannelAccess(
                      options.Enabled,
                      options.AllowedUserIds,
+                     new MentionRules(options.MentionOnly, options.MentionRequiredInDm, options.MentionRequiredInThreadFor),
                      Ids(options.AllowedChannelIds, options.DefaultChannelId, options.ChannelAudiences.Keys, options.MentionRequiredInThreadByChannel.Keys),
                      (channel, user, isDirectMessage) => SlackAclPolicy.EvaluateInbound(
                          new SlackInboundMessage(
@@ -126,6 +146,7 @@ internal static class EffectiveConfigReport
         return ChannelAccess(
             options.Enabled,
             options.AllowedUserIds,
+            new MentionRules(options.MentionOnly, options.MentionRequiredInDm, options.MentionRequiredInThreadFor),
             Ids(options.AllowedChannelIds, options.DefaultChannelId, options.ChannelAudiences.Keys, options.MentionRequiredInThreadByChannel.Keys),
             (channel, user, isDirectMessage) => DiscordAclPolicy.EvaluateInbound(
                 new DiscordGatewayMessage(
@@ -144,6 +165,7 @@ internal static class EffectiveConfigReport
         return ChannelAccess(
             options.Enabled,
             options.AllowedUserIds,
+            new MentionRules(options.MentionOnly, options.MentionRequiredInDm, options.MentionRequiredInThreadFor),
             Ids(options.AllowedChannelIds, options.DefaultChannelId, options.ChannelAudiences.Keys, options.MentionRequiredInThreadByChannel.Keys),
             (channel, user, isDirectMessage) => MattermostAclPolicy.EvaluateInbound(
                 new MattermostGatewayMessage(
@@ -154,15 +176,20 @@ internal static class EffectiveConfigReport
             (channel, _) => MattermostThreadHistoryFetcher.ResolveHistoricalAudience(options, new MattermostChannelId(channel)));
     }
 
+    private sealed record MentionRules(bool InChannel, bool InDirectMessage, Func<string, bool> InThread);
+
     // Each ID is tried as a channel and as a direct message, because the file does not say which one it is.
     private static IEnumerable<string> ChannelAccess(
         bool enabled,
         IEnumerable<string> allowedUsers,
+        MentionRules mention,
         IReadOnlyList<string> channels,
         Func<string, string, bool, IAclDecision> inbound,
         Func<string, string, AudienceResult> history)
     {
         yield return $"enabled = {enabled}";
+        yield return $"mention necessary = in a channel {mention.InChannel}, in a direct message {mention.InDirectMessage}, "
+                     + $"in a thread of {List(channels.Where(mention.InThread))}";
         foreach (var user in allowedUsers.Append(Unlisted).Distinct(StringComparer.Ordinal))
         {
             foreach (var channel in channels)
@@ -193,14 +220,23 @@ internal static class EffectiveConfigReport
 
         yield return $"shell = {ToolAccessPolicy.ResolveShellMode(policy.Tools, policy.Defaults)}, denied patterns = {List(policy.Tools.HardDenyPatterns)}";
 
+        yield return $"web fetch = https only {policy.Tools.WebFetch.RequireHttps}, http hosts {List(policy.Tools.WebFetch.HttpAllowList)}";
+
+        // A server that is off keeps its grants, so the report shows it also.
         var servers = McpServers(configuration);
+        foreach (var (name, server) in servers)
+            yield return $"MCP server [{name}] = enabled {server.Enabled}, {server.Transport} {server.Url}{string.Join(' ', [server.Command, .. server.Arguments ?? []])}";
+
         foreach (var audience in Audiences)
         {
             var profile = resolver.ResolveProfile(audience);
             yield return $"{audience} tools = {List(ToolAudienceProfileToolCatalog.ProfileManagedTools.Where(tool => resolver.IsToolAllowed(new ToolName(tool), audience)))}";
             yield return $"{audience} files = read {Describe(profile.ReadFiles)}, write {Describe(profile.WriteFiles)}, attach {Describe(profile.AttachFiles)}";
-            yield return $"{audience} approval = {JsonSerializer.Serialize(profile.ApprovalPolicy, Format)}";
-            foreach (var name in servers.Where(static server => server.Value.Enabled).Select(static server => server.Key).Append(Unlisted))
+            yield return $"{audience} attachments = {JsonSerializer.Serialize(profile.ChannelAttachments, Format)}";
+            foreach (var line in Flatten(profile.ApprovalPolicy, Format))
+                yield return $"{audience} approval {line.TrimStart()}";
+
+            foreach (var name in servers.Keys.Append(Unlisted))
             {
                 var server = new McpServerName(name);
                 var tools = profile.McpServerToolGrants?.SelectMany(static grant => grant.Value).Append(Unlisted).Distinct(StringComparer.Ordinal) ?? [Unlisted];

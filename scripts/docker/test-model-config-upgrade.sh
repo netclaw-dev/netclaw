@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Verify that the latest stable image's inline model configuration survives an upgrade to a
-# locally built image and migrates without losing operator-owned model metadata.
+# Verify that a new image starts with the configuration of a release, uses it, and does not change the file.
+# Then verify that an explicit model command migrates the older inline model form and loses nothing.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -12,9 +12,6 @@ STABLE_IMAGE="${2:-ghcr.io/netclaw-dev/netclaw:latest}"
 RUN_ID="model-upgrade-$PPID-$$"
 CONTAINER="netclaw-$RUN_ID"
 ROOT="$(mktemp -d -t netclaw-model-upgrade.XXXXXX)"
-HOME_DIR="$ROOT/home"
-CONFIG_DIR="$HOME_DIR/config"
-CONFIG="$CONFIG_DIR/netclaw.json"
 
 cleanup() {
     docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
@@ -24,9 +21,56 @@ cleanup() {
 }
 trap cleanup EXIT
 
-mkdir -p "$CONFIG_DIR"
-chmod 0777 "$HOME_DIR" "$CONFIG_DIR"
+fail() {
+    echo "ERROR: $1" >&2
+    docker logs "$CONTAINER" 2>&1 | tail -50 >&2 || true
+    exit 1
+}
 
+new_home() {
+    mkdir -p "$ROOT/$1/config"
+    chmod 0777 "$ROOT/$1" "$ROOT/$1/config"
+}
+
+run_cli() {
+    local image="$1" home="$2"
+    shift 2
+    docker run --rm --entrypoint /usr/local/bin/netclaw -v "$ROOT/$home:/home/netclaw/.netclaw" "$image" "$@"
+}
+
+# Start the new daemon. It must run the configured model, not only answer the health check: a daemon with no model
+# also reports "healthy".
+assert_starts_unchanged() {
+    local home="$1" config="$ROOT/$1/config/netclaw.json" before
+    before="$(sha256sum <"$config")"
+    docker run -d --name "$CONTAINER" -v "$ROOT/$home:/home/netclaw/.netclaw" "$LOCAL_IMAGE" >/dev/null
+    netclaw_wait_healthy "$CONTAINER" 5199 60 || fail "the new daemon did not start with the configuration '$home'"
+    docker exec "$CONTAINER" curl -fsS http://127.0.0.1:5199/api/health/status | jq -e '
+        .configNotApplied == null and .model.provider == "vllm" and .model.modelId == "qwen-vl" and .model.contextWindow == 32768
+    ' >/dev/null || fail "the new daemon does not use the model of the configuration '$home'"
+    [[ "$(sha256sum <"$config")" == "$before" ]] || fail "the start changed the configuration '$home'"
+    docker rm -f "$CONTAINER" >/dev/null
+}
+
+# The providers and the models of a file, in one form for the inline and the migrated shape.
+models_of() {
+    jq -S '.Models as $models | {
+        Providers,
+        Main: ($models.Main // $models.Definitions[$models.Roles.Main] | del(.Provenance)),
+        Fallback: ($models.Fallback // $models.Definitions[$models.Roles.Fallback] | del(.Provenance))
+    }' "$1"
+}
+
+echo "==> The new daemon starts with a configuration that the release wrote: $STABLE_IMAGE"
+new_home written
+run_cli "$STABLE_IMAGE" written provider add vllm openai-compatible --endpoint http://127.0.0.1:8000 >/dev/null
+run_cli "$STABLE_IMAGE" written model set main vllm qwen-vl --context-window 32768 >/dev/null
+run_cli "$STABLE_IMAGE" written model set fallback vllm llama-text >/dev/null
+assert_starts_unchanged written
+
+echo "==> The new daemon starts with the older inline model form"
+new_home inline
+CONFIG="$ROOT/inline/config/netclaw.json"
 cat >"$CONFIG" <<'JSON'
 {
   "configVersion": 1,
@@ -52,42 +96,19 @@ cat >"$CONFIG" <<'JSON'
 }
 JSON
 chmod 0666 "$CONFIG"
+[[ "$(run_cli "$STABLE_IMAGE" inline model list)" == *qwen-vl* ]] || fail "the release does not read the inline form"
+assert_starts_unchanged inline
 
-echo "==> Latest stable consumes the isolated legacy configuration: $STABLE_IMAGE"
-docker run --rm --entrypoint /usr/local/bin/netclaw \
-    -v "$HOME_DIR:/home/netclaw/.netclaw" "$STABLE_IMAGE" model list >/dev/null
+echo "==> An explicit model command migrates the file, and A -> B -> A keeps the overrides of A"
+expected="$(models_of "$CONFIG")"
+run_cli "$LOCAL_IMAGE" inline model set main vllm llama-text --context-window 65536 >/dev/null
+run_cli "$LOCAL_IMAGE" inline model set main vllm qwen-vl >/dev/null
+jq -e '.Models.Main == null and .Models.Fallback == null' "$CONFIG" >/dev/null || fail "the model command did not migrate the file"
+# The command gave llama-text a context window, and the Fallback role uses the same definition.
+expected="$(jq -S '.Fallback.ContextWindow = 65536' <<<"$expected")"
+diff <(echo "$expected") <(models_of "$CONFIG") || fail "the migration changed a provider or a model"
+jq -e '.Models.Main.ModelId == "qwen-vl"' "$CONFIG.legacy-models.bak" >/dev/null || fail "the backup does not hold the old form"
 
-legacy_hash="$(sha256sum "$CONFIG" | awk '{print $1}')"
+assert_starts_unchanged inline
 
-echo "==> Locally built daemon starts against the same legacy configuration without rewriting it"
-docker run -d --name "$CONTAINER" -v "$HOME_DIR:/home/netclaw/.netclaw" "$LOCAL_IMAGE" >/dev/null
-netclaw_wait_healthy "$CONTAINER" 5199 60
-[[ "$(sha256sum "$CONFIG" | awk '{print $1}')" == "$legacy_hash" ]] \
-    || { echo "ERROR: startup rewrote the legacy configuration" >&2; exit 1; }
-docker rm -f "$CONTAINER" >/dev/null
-
-run_local_cli() {
-    docker run --rm --entrypoint /usr/local/bin/netclaw \
-        -v "$HOME_DIR:/home/netclaw/.netclaw" "$LOCAL_IMAGE" "$@"
-}
-
-echo "==> Explicit model mutation migrates, then A -> B -> A preserves A's overrides"
-run_local_cli model set main vllm llama-text --context-window 65536 >/dev/null
-run_local_cli model set main vllm qwen-vl >/dev/null
-
-# The parentheses are necessary: jq 1.8 binds "A and B as $x" as "(A and B) as $x", and jq 1.7 does not.
-jq -e '
-  .Models.Main == null and
-  (.Models.Roles.Main as $active |
-   .Models.Definitions[$active] |
-   .Provider == "vllm" and
-   .ModelId == "qwen-vl" and
-   .ContextWindow == 32768 and
-   .InputModalities == "Text, Image" and
-   .OutputModalities == "Text")
-' "$CONFIG" >/dev/null
-
-test -f "$CONFIG.legacy-models.bak"
-jq -e '.Models.Main.ModelId == "qwen-vl"' "$CONFIG.legacy-models.bak" >/dev/null
-
-echo "✓ stable legacy config starts unchanged, migrates explicitly, and preserves model metadata"
+echo "✓ the configuration of the release starts unchanged and in use, and migrates only on request with no loss"

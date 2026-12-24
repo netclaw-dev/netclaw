@@ -4,6 +4,7 @@
 // </copyright>
 // -----------------------------------------------------------------------
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.Extensions.Configuration;
 using Netclaw.Cli.Config;
 using Netclaw.Cli.Mcp;
@@ -696,7 +697,36 @@ public sealed class SecurityAccessViewModelTests : WizardStepTestBase
         using var vm = new SecurityAccessViewModel(Context.Paths);
 
         var features = vm.Items.Single(static item => item.Label == "Enabled Features");
-        Assert.Equal("6/6 enabled", features.Summary);
+        Assert.Equal("5/6 enabled", features.Summary);
+    }
+
+    [Fact]
+    public void Feature_editor_shows_a_switch_that_is_stored_as_text()
+    {
+        File.WriteAllText(Context.Paths.NetclawConfigPath, """{ "Memory": { "Enabled": "false" }, "Webhooks": { "Enabled": "True" } }""");
+        using var vm = new SecurityAccessViewModel(Context.Paths);
+        vm.OpenFeatureEditor();
+
+        Assert.False(vm.IsFeatureEnabled(0));
+        Assert.True(vm.IsFeatureEnabled(5));
+    }
+
+    [Fact]
+    public void Feature_editor_saves_only_the_switch_that_changed()
+    {
+        // Webhooks are off when the key is absent. An edit of another switch must not turn them on.
+        File.WriteAllText(Context.Paths.NetclawConfigPath, """{ "configVersion": 1 }""");
+        using var vm = new SecurityAccessViewModel(Context.Paths);
+        vm.OpenFeatureEditor();
+        Assert.Equal("Webhooks", vm.FeatureNames[5]);
+        Assert.False(vm.IsFeatureEnabled(5));
+
+        vm.SelectedFeatureIndex.Value = 0;
+        vm.ToggleSelectedFeature();
+
+        Assert.Equal(
+            """{"configVersion":1,"Memory":{"Enabled":false}}""",
+            JsonNode.Parse(File.ReadAllText(Context.Paths.NetclawConfigPath))!.ToJsonString());
     }
 
     [Fact]

@@ -49,14 +49,16 @@ public enum AudienceProfileRowKind
 
 public sealed class SecurityAccessViewModel : ReactiveViewModel
 {
-    private static readonly string[] FeatureConfigPaths =
+    // The default is the value that the daemon uses for an absent key. Webhooks are off by default, so the
+    // screen must not show or save an absent key as "on".
+    private static readonly (string Path, bool Default)[] Features =
     [
-        "Memory.Enabled",
-        "Search.Enabled",
-        "SkillSync.Enabled",
-        "Scheduling.Enabled",
-        "SubAgents.Enabled",
-        "Webhooks.Enabled"
+        ("Memory.Enabled", new MemoryConfig().Enabled),
+        ("Search.Enabled", new SearchConfig().Enabled),
+        ("SkillSync.Enabled", new SkillSyncConfig().Enabled),
+        ("Scheduling.Enabled", new SchedulingConfig().Enabled),
+        ("SubAgents.Enabled", new SubAgentConfig().Enabled),
+        ("Webhooks.Enabled", new WebhooksConfig().Enabled)
     ];
 
     private static readonly SecurityPostureOption[] Postures =
@@ -101,7 +103,7 @@ public sealed class SecurityAccessViewModel : ReactiveViewModel
 
     private readonly NetclawPaths _paths;
     private readonly McpToolPermissionsNavigationState? _mcpNavigationState;
-    private readonly bool[] _enabledFeatures = new bool[FeatureConfigPaths.Length];
+    private readonly bool[] _enabledFeatures = new bool[Features.Length];
     private DeploymentPosture? _pendingPosture;
 
     public SecurityAccessViewModel(
@@ -162,7 +164,7 @@ public sealed class SecurityAccessViewModel : ReactiveViewModel
     // past the array; activation at that index backs out instead of acting on a row (see the action guards).
     public void MovePostureSelection(int delta) => Move(SelectedPostureIndex, delta, Postures.Length + 1);
     public void MoveCascadeSelection(int delta) => Move(SelectedCascadeIndex, delta, CascadeOptions.Length);
-    public void MoveFeatureSelection(int delta) => Move(SelectedFeatureIndex, delta, FeatureConfigPaths.Length + 1);
+    public void MoveFeatureSelection(int delta) => Move(SelectedFeatureIndex, delta, Features.Length + 1);
     public void MoveAudienceSelection(int delta) => Move(SelectedAudienceIndex, delta, Audiences.Length + 1);
     public void MoveAudienceRow(int delta) => Move(SelectedAudienceRowIndex, delta, AudienceRows.Length + 1);
 
@@ -327,7 +329,7 @@ public sealed class SecurityAccessViewModel : ReactiveViewModel
 
     public void ToggleSelectedFeature()
     {
-        if (SelectedFeatureIndex.Value >= FeatureConfigPaths.Length)
+        if (SelectedFeatureIndex.Value >= Features.Length)
         {
             GoBack();
             return;
@@ -336,11 +338,12 @@ public sealed class SecurityAccessViewModel : ReactiveViewModel
         var index = SelectedFeatureIndex.Value;
         _enabledFeatures[index] = !_enabledFeatures[index];
 
-        if (!TryApplyAndSave(BuildFeatureContribution(), "enabled features"))
+        // Save only the switch that the operator changed. The other switches keep their stored or default value.
+        var contribution = new SectionContribution(
+            [new SectionFieldAction(Features[index].Path, SectionFieldActionKind.Set, _enabledFeatures[index])]);
+        if (!TryApplyAndSave(contribution, "enabled features"))
         {
-            // Roll the in-memory flip back so a failed save leaves the toggle state and disk in
-            // agreement — BuildFeatureContribution serializes the whole array, so a toggle that
-            // never reached disk must not "stick" in memory.
+            // Roll the in-memory flip back so a failed save leaves the toggle state and disk in agreement.
             _enabledFeatures[index] = !_enabledFeatures[index];
             return;
         }
@@ -711,19 +714,16 @@ public sealed class SecurityAccessViewModel : ReactiveViewModel
 
     private void LoadEnabledFeatures()
     {
-        Array.Fill(_enabledFeatures, true);
         var config = ConfigFileHelper.LoadJsonDict(_paths.NetclawConfigPath);
-        for (var i = 0; i < FeatureConfigPaths.Length; i++)
-        {
-            if (ConfigFileHelper.TryGetPathValue(config, FeatureConfigPaths[i], out var value) && value is bool enabled)
-                _enabledFeatures[i] = enabled;
-        }
+        for (var i = 0; i < Features.Length; i++)
+            _enabledFeatures[i] = IsFeatureEnabled(config, Features[i]);
     }
 
-    private SectionContribution BuildFeatureContribution()
-        => new(FeatureConfigPaths
-            .Select((path, index) => new SectionFieldAction(path, SectionFieldActionKind.Set, _enabledFeatures[index]))
-            .ToArray());
+    // The daemon also reads a switch that is stored as text, for example "true".
+    private static bool IsFeatureEnabled(Dictionary<string, object> config, (string Path, bool Default) feature)
+        => ConfigFileHelper.TryGetPathValue(config, feature.Path, out var value) && bool.TryParse(value?.ToString(), out var enabled)
+            ? enabled
+            : feature.Default;
 
     private IReadOnlyList<SecurityAccessItem> BuildItems()
     {
@@ -742,20 +742,7 @@ public sealed class SecurityAccessViewModel : ReactiveViewModel
     }
 
     private static string ReadEnabledFeaturesSummary(Dictionary<string, object> config)
-    {
-        var enabled = 0;
-        foreach (var path in FeatureConfigPaths)
-        {
-            var flag = true;
-            if (ConfigFileHelper.TryGetPathValue(config, path, out var value) && value is bool configuredFlag)
-                flag = configuredFlag;
-
-            if (flag)
-                enabled++;
-        }
-
-        return $"{enabled}/{FeatureConfigPaths.Length} enabled";
-    }
+        => $"{Features.Count(feature => IsFeatureEnabled(config, feature))}/{Features.Length} enabled";
 
     private static string ReadAudienceProfilesSummary(NetclawPaths paths, Dictionary<string, object> config)
     {
