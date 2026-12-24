@@ -64,6 +64,7 @@ public static class TelemetryRegistrationExtensions
             {
                 metrics.AddMeter(ChannelTelemetry.MeterName);
                 metrics.AddMeter(SessionTelemetry.MeterName);
+                metrics.AddMeter(Netclaw.Actors.Sessions.PromptTelemetry.MeterName);
                 metrics.AddOtlpExporter(otlp => otlp.Endpoint = ResolveSignalEndpoint(endpoint, otlp.Protocol, "v1/metrics"));
             });
     }
