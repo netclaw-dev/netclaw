@@ -11,21 +11,19 @@ namespace Netclaw.Actors.Sessions;
 
 public static partial class SessionProtocol
 {
-    public sealed record ChildRunAccepted : ISessionEvent
+    public sealed record ChildRunAccepted : SessionEvent
     {
-        public required SessionId SessionId { get; init; }
         public required BackgroundChildRun Run { get; init; }
         public SerializableChatMessage? AcceptanceResult { get; init; }
         public required long RecordedAtMs { get; init; }
-        public DateTimeOffset Timestamp => DateTimeOffset.FromUnixTimeMilliseconds(RecordedAtMs);
+        public override DateTimeOffset Timestamp => DateTimeOffset.FromUnixTimeMilliseconds(RecordedAtMs);
     }
 
-    public abstract record ChildRunEvent : ISessionEvent
+    public closed record ChildRunEvent : SessionEvent
     {
-        public required SessionId SessionId { get; init; }
         public required SubAgentRunId RunId { get; init; }
         public required long RecordedAtMs { get; init; }
-        public DateTimeOffset Timestamp => DateTimeOffset.FromUnixTimeMilliseconds(RecordedAtMs);
+        public override DateTimeOffset Timestamp => DateTimeOffset.FromUnixTimeMilliseconds(RecordedAtMs);
 
         public sealed record Checkpointed(ChildRunCheckpoint Checkpoint) : ChildRunEvent;
         public sealed record CancellationRequested : ChildRunEvent;

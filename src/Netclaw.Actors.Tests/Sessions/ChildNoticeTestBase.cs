@@ -149,8 +149,6 @@ public abstract class ChildNoticeTestBase : LlmSessionTestBase
         return _journal = control;
     }
 
-    protected IActorRef SessionManager => ActorRegistry.Get<SessionManagerActorKey>();
-
     protected async Task<Akka.TestKit.TestProbe> JoinAsync(SessionId id)
     {
         var subscriber = CreateTestProbe();
@@ -181,7 +179,7 @@ public abstract class ChildNoticeTestBase : LlmSessionTestBase
     protected Task<T> AskManagerAsync<T>(object message)
         => SessionManager.Ask<T>(message, TimeSpan.FromHours(1), Cancellation).WaitAsync(Deadline, Cancellation);
 
-    protected async Task<CommandAck> SendAsync(SessionId id, string content, MessageSource source)
+    protected override async Task<CommandAck> SendAsync(SessionId id, string content, MessageSource? source)
     {
         var response = await AskManagerAsync<ISessionResponse>(
             new SendUserMessage { SessionId = id, Content = content, Source = source });
