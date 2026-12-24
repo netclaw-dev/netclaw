@@ -2271,7 +2271,7 @@ internal sealed class ChannelsConfigPersistenceMapper
                 && !isLookup
                 && (changed.Count > 0 || typeSecrets.Exists(static secret => secret.Action == SectionSecretActionKind.Set))
                 && step.IsAdapterEnabled(type)
-                && ConfigFileHelper.TryGetPathValue(config, ConfigFileHelper.ResolveExistingKeyPath(config, "Slack.SocketMode"), out var socketMode)
+                && ConfigFileHelper.TryGetPathValue(config, "Slack.SocketMode", out var socketMode)
                 && socketMode is not true)
             {
                 changed.Add(new SectionFieldAction("Slack.SocketMode", SectionFieldActionKind.Delete));

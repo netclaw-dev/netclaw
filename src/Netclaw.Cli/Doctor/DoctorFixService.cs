@@ -52,12 +52,20 @@ public sealed class DoctorFixService
 
         string original;
         JsonObject? obj;
+        (JsonSchema Schema, JsonObject Json)? schema;
+        var appliedFixes = new List<string>();
         try
         {
             original = File.ReadAllText(_paths.NetclawConfigPath);
-            obj = JsonNode.Parse(original) as JsonObject;
-            // JsonObject finds a duplicate key on its first lookup, not at parse: look now, inside the try.
-            _ = obj?.ContainsKey("configVersion");
+            var joined = ConfigFileHelper.ParseNode(original);
+            schema = LoadSchema(joined);
+            if (schema is { } loaded)
+                SchemaFixResolver.RestoreDeclaredKeys(loaded.Json, joined);
+
+            // From here on a lookup respects letter case, like the schema.
+            obj = JsonNode.Parse(joined.ToJsonString()) as JsonObject;
+            if (!JsonNode.DeepEquals(JsonNode.Parse(original), obj))
+                appliedFixes.Add("standard letter case of setting names");
         }
         catch
         {
@@ -67,11 +75,9 @@ public sealed class DoctorFixService
         if (obj is null)
             return Task.FromResult(new DoctorFixPlan(fixes));
 
-        var appliedFixes = new List<string>();
-
         if (obj["Models"] is JsonObject modelsNode)
         {
-            var models = JsonSerializer.Deserialize<Dictionary<string, object>>(modelsNode.ToJsonString())!;
+            var models = ConfigFileHelper.ParseObject(modelsNode.ToJsonString());
             if (ModelEntryWriter.MigrateLegacy(models))
             {
                 obj["Models"] = JsonNode.Parse(JsonSerializer.Serialize(models, JsonDefaults.ConfigFile));
@@ -140,7 +146,8 @@ public sealed class DoctorFixService
             appliedFixes.Add(NotificationWebhookSecretsFixName);
 
         // --- Schema-driven fixes ---
-        TryApplySchemaFixes(obj, appliedFixes);
+        if (schema is var (jsonSchema, json) && SchemaFixResolver.TryApplySchemaFixes(jsonSchema, json, obj, out var schemaFixes))
+            appliedFixes.AddRange(schemaFixes);
 
         if (appliedFixes.Count > 0)
         {
@@ -215,7 +222,7 @@ public sealed class DoctorFixService
         return candidate;
     }
 
-    private static void TryApplySchemaFixes(JsonObject config, List<string> appliedFixes)
+    private static (JsonSchema Schema, JsonObject Json)? LoadSchema(JsonObject config)
     {
         var version = EmbeddedSchemaLoader.CurrentSchemaVersion;
         if (config["configVersion"] is JsonValue versionValue
@@ -226,25 +233,16 @@ public sealed class DoctorFixService
 
         var schemaText = EmbeddedSchemaLoader.LoadConfigSchema(version);
         if (schemaText is null)
-            return;
+            return null;
 
-        JsonSchema schema;
-        JsonObject? schemaJson;
         try
         {
-            schema = JsonSchema.FromText(schemaText);
-            schemaJson = JsonNode.Parse(schemaText) as JsonObject;
+            return JsonNode.Parse(schemaText) is JsonObject json ? (JsonSchema.FromText(schemaText), json) : null;
         }
         catch
         {
-            return;
+            return null;
         }
-
-        if (schemaJson is null)
-            return;
-
-        if (SchemaFixResolver.TryApplySchemaFixes(schema, schemaJson, config, out var schemaFixes))
-            appliedFixes.AddRange(schemaFixes);
     }
 
     /// <summary>

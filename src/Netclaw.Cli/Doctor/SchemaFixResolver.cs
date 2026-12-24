@@ -58,6 +58,48 @@ public static class SchemaFixResolver
         return changed;
     }
 
+    /// <summary>
+    /// Gives each key the spelling that the schema declares, when only the letter case differs. The
+    /// daemon reads such a key, but the schema rejects it. Without this step
+    /// <see cref="TryRemoveDisallowedProperties"/> deletes a setting that is in use. An object that
+    /// accepts any key stays as it is. No object in <paramref name="config"/> has two spellings of one key.
+    /// </summary>
+    internal static void RestoreDeclaredKeys(JsonObject schemaJson, JsonObject config)
+        => RestoreDeclaredKeys(schemaJson, schemaJson, config);
+
+    private static void RestoreDeclaredKeys(JsonObject schemaRoot, JsonObject? schema, JsonNode? value)
+    {
+        schema = FollowRef(schemaRoot, schema);
+        if (schema is null)
+            return;
+
+        if (value is JsonArray array)
+        {
+            foreach (var item in array)
+                RestoreDeclaredKeys(schemaRoot, schema["items"] as JsonObject, item);
+            return;
+        }
+
+        if (value is not JsonObject obj)
+            return;
+
+        var declared = schema["properties"] as JsonObject ?? [];
+        var rejectsOtherKeys = schema["additionalProperties"] is JsonValue other && other.TryGetValue<bool>(out var allowed) && !allowed;
+        for (var i = 0; i < obj.Count; i++)
+        {
+            var (key, child) = obj.GetAt(i);
+            if (rejectsOtherKeys && !declared.ContainsKey(key)
+                && declared.FirstOrDefault(property => string.Equals(property.Key, key, StringComparison.OrdinalIgnoreCase)).Key is { } declaredKey)
+            {
+                obj.RemoveAt(i);
+                obj.Insert(i, declaredKey, child);
+                key = declaredKey;
+            }
+
+            RestoreDeclaredKeys(schemaRoot, declared[key] as JsonObject ?? schema["additionalProperties"] as JsonObject, child);
+        }
+    }
+
     internal static bool HasValidAncestor(
         EvaluationResults detail,
         IReadOnlyList<EvaluationResults> evaluationDetails)

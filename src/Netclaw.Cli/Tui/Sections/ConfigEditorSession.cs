@@ -110,7 +110,7 @@ internal sealed class ConfigEditorSession
 
     private static string? ReadText(string path) => File.Exists(path) ? File.ReadAllText(path) : null;
 
-    // Validate after the version assignment, which can introduce a duplicate key.
+    // The daemon also reads a flat key such as "Daemon:Port". A nested value beside it is a duplicate.
     private void EnsureLoads()
     {
         try
@@ -129,17 +129,14 @@ internal sealed class ConfigEditorSession
         var changed = false;
         foreach (var action in contribution.FieldActionsOrEmpty)
         {
-            // The daemon reads keys without case: write into the spelling the file already has,
-            // or the file gets a second "Identity" beside "identity" and the daemon will not start.
-            var path = ConfigFileHelper.ResolveExistingKeyPath(config, action.Path);
             switch (action.Action)
             {
                 case SectionFieldActionKind.Set:
-                    ConfigFileHelper.SetPathValue(config, path, action.Value);
+                    ConfigFileHelper.SetPathValue(config, action.Path, action.Value);
                     changed = true;
                     break;
                 case SectionFieldActionKind.Delete:
-                    changed |= ConfigFileHelper.RemovePath(config, path);
+                    changed |= ConfigFileHelper.RemovePath(config, action.Path);
                     break;
             }
         }

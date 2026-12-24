@@ -59,34 +59,66 @@ internal static class ConfigFileHelper
     }
 
     /// <summary>
-    /// Returns <paramref name="path"/> with each segment replaced by the key that the file already
-    /// has, when one differs only in letter case. The daemon reads keys without case, so a write
-    /// to <c>AllowedTools</c> beside an existing <c>allowedTools</c> gives a duplicate key, and
-    /// the daemon then stops at startup.
+    /// Parses a configuration object the way the daemon reads it: a key has no letter case. A write to
+    /// <c>McpServers</c> thus goes to an existing <c>mcpServers</c> and keeps that spelling. Two spellings
+    /// of one section are joined. Two values for one setting are an error, as they are for the daemon.
     /// </summary>
-    internal static string ResolveExistingKeyPath(Dictionary<string, object> root, string path)
+    internal static JsonObject ParseNode(string json, JsonDocumentOptions options = default)
     {
-        var segments = path.Split('.', StringSplitOptions.RemoveEmptyEntries);
-        object? current = root;
-        for (var i = 0; i < segments.Length; i++)
-        {
-            // A loaded file holds nested objects as JsonElement until a writer converts them.
-            IEnumerable<string>? keys = current switch
-            {
-                Dictionary<string, object> dictionary => dictionary.Keys,
-                JsonElement { ValueKind: JsonValueKind.Object } element => element.EnumerateObject().Select(static property => property.Name),
-                _ => null
-            };
-            var segment = segments[i];
-            var existing = keys?.FirstOrDefault(key => string.Equals(key, segment, StringComparison.OrdinalIgnoreCase));
-            if (existing is null)
-                break;
+        using var document = JsonDocument.Parse(json, options);
+        return Join(document.RootElement, path: null) as JsonObject
+            ?? throw new JsonException("The top-level value must be a JSON object.");
 
-            segments[i] = existing;
-            current = current is Dictionary<string, object> parent ? parent[existing] : ((JsonElement)current!).GetProperty(existing);
+        static JsonNode? Join(JsonElement element, string? path)
+        {
+            if (element.ValueKind is JsonValueKind.Array)
+                return new JsonArray([.. element.EnumerateArray().Select((item, index) => Join(item, $"{path}:{index}"))]);
+            if (element.ValueKind is not JsonValueKind.Object)
+                return JsonSerializer.SerializeToNode(element);
+
+            var result = new JsonObject(JsonDefaults.ConfigNode);
+            foreach (var property in element.EnumerateObject())
+            {
+                var propertyPath = path is null ? property.Name : $"{path}:{property.Name}";
+                Add(result, property.Name, Join(property.Value, propertyPath), propertyPath);
+            }
+
+            return result;
         }
 
-        return string.Join('.', segments);
+        static void Add(JsonObject target, string key, JsonNode? value, string path)
+        {
+            if (target.TryAdd(key, value))
+                return;
+            if (target[key] is not JsonObject section || value is not JsonObject other)
+                throw new JsonException($"A duplicate key '{path}' was found.");
+
+            foreach (var (childKey, child) in other)
+                Add(section, childKey, child?.DeepClone(), $"{path}:{childKey}");
+        }
+    }
+
+    /// <summary>Like <see cref="ParseNode"/>, as the mutable dictionary that the config writers use.</summary>
+    internal static Dictionary<string, object> ParseObject(string json, JsonDocumentOptions options = default)
+        => ParseNode(json, options).ToDictionary(
+            static property => property.Key,
+            static property => property.Value is null ? null! : (object)JsonSerializer.SerializeToElement(property.Value),
+            StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Finds a property of a configuration object without letter case, as the daemon does.</summary>
+    internal static bool TryGetKey(this JsonElement element, string key, out JsonElement value)
+    {
+        foreach (var property in element.EnumerateObject())
+        {
+            if (string.Equals(property.Name, key, StringComparison.OrdinalIgnoreCase))
+            {
+                value = property.Value;
+                return true;
+            }
+        }
+
+        value = default;
+        return false;
     }
 
     /// <summary>
@@ -109,12 +141,9 @@ internal static class ConfigFileHelper
     /// </summary>
     internal static Dictionary<string, object> LoadJsonDict(string path, bool readOnly = false)
     {
-        if (!File.Exists(path))
-            return new Dictionary<string, object> { ["configVersion"] = EmbeddedSchemaLoader.CurrentSchemaVersion };
-
-        var text = File.ReadAllText(path);
-        return JsonSerializer.Deserialize<Dictionary<string, object>>(text, readOnly ? JsonDefaults.ConfigDictRead : null)
-            ?? new Dictionary<string, object> { ["configVersion"] = EmbeddedSchemaLoader.CurrentSchemaVersion };
+        return File.Exists(path)
+            ? ParseObject(File.ReadAllText(path), readOnly ? JsonDefaults.ConfigDocument : default)
+            : new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase) { ["configVersion"] = EmbeddedSchemaLoader.CurrentSchemaVersion };
     }
 
     /// <summary>
@@ -165,13 +194,12 @@ internal static class ConfigFileHelper
             {
                 if (je.ValueKind == JsonValueKind.Null)
                 {
-                    var fresh = new Dictionary<string, object>();
+                    var fresh = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
                     dict[key] = fresh;
                     return fresh;
                 }
 
-                var parsed = JsonSerializer.Deserialize<Dictionary<string, object>>(je.GetRawText())
-                    ?? [];
+                var parsed = ParseObject(je.GetRawText());
                 dict[key] = parsed;
                 return parsed;
             }
@@ -179,7 +207,7 @@ internal static class ConfigFileHelper
             return (Dictionary<string, object>)existing;
         }
 
-        var section = new Dictionary<string, object>();
+        var section = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
         dict[key] = section;
         return section;
     }
@@ -195,8 +223,7 @@ internal static class ConfigFileHelper
 
         if (existing is JsonElement je)
         {
-            var parsed = JsonSerializer.Deserialize<Dictionary<string, object>>(je.GetRawText())
-                ?? [];
+            var parsed = ParseObject(je.GetRawText());
             dict[key] = parsed;
             return parsed;
         }
@@ -288,10 +315,7 @@ internal static class ConfigFileHelper
             || !newModels.ContainsKey("Definitions"))
             return;
 
-        using var existing = JsonDocument.Parse(File.ReadAllText(path));
-        if (!existing.RootElement.TryGetProperty("Models", out var oldModels)
-            || oldModels.ValueKind != JsonValueKind.Object
-            || !oldModels.TryGetProperty("Main", out _))
+        if (ParseNode(File.ReadAllText(path))["Models"] is not JsonObject oldModels || !oldModels.ContainsKey("Main"))
             return;
 
         ModelEntryWriter.ThrowIfLegacyEnvironmentOverride();
@@ -336,10 +360,7 @@ internal static class ConfigFileHelper
             paths.SecretsPath,
             (root, fileExisted) =>
             {
-                var secrets = JsonSerializer.Deserialize<Dictionary<string, object>>(
-                                  root.ToJsonString(JsonDefaults.ConfigFile),
-                                  JsonDefaults.ConfigRead)
-                              ?? [];
+                var secrets = ParseObject(root.ToJsonString());
                 var outcome = update(secrets, fileExisted);
                 if (!outcome.Write)
                     return (null, outcome.Result);
@@ -459,7 +480,7 @@ internal static class ConfigFileHelper
             case JsonObject jsonObject when jsonObject.TryGetPropertyValue(segment, out var node):
                 child = node;
                 return true;
-            case JsonElement element when element.ValueKind == JsonValueKind.Object && element.TryGetProperty(segment, out var property):
+            case JsonElement element when element.ValueKind == JsonValueKind.Object && element.TryGetKey(segment, out var property):
                 child = property;
                 return true;
             default:
@@ -472,7 +493,7 @@ internal static class ConfigFileHelper
         => value switch
         {
             JsonElement element when element.ValueKind == JsonValueKind.Object
-                => JsonSerializer.Deserialize<Dictionary<string, object>>(element.GetRawText()),
+                => ParseObject(element.GetRawText()),
             JsonElement element when element.ValueKind == JsonValueKind.Array
                 => JsonSerializer.Deserialize<object[]>(element.GetRawText()),
             JsonElement element when element.ValueKind == JsonValueKind.String

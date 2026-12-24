@@ -616,14 +616,12 @@ public sealed class SecurityAccessViewModel : ReactiveViewModel
             return false;
         }
 
-        // Use the key spelling that the file already has. See ResolveExistingKeyPath.
-        var config = ConfigFileHelper.LoadJsonDict(_paths.NetclawConfigPath);
         var profilePath = $"Tools.AudienceProfiles.{AudienceConfigName(SelectedAudience)}";
         return TryApplyAndSave(
             new SectionContribution(
             [
                 .. changed.Select(change => new SectionFieldAction(
-                    ConfigFileHelper.ResolveExistingKeyPath(config, $"{profilePath}.{change.Key}"),
+                    $"{profilePath}.{change.Key}",
                     SectionFieldActionKind.Set,
                     change.Value))
             ]),
@@ -676,8 +674,7 @@ public sealed class SecurityAccessViewModel : ReactiveViewModel
         malformed = false;
         var config = ConfigFileHelper.LoadJsonDict(paths.NetclawConfigPath);
         var posture = ReadPosture(config);
-        var profilesPath = ConfigFileHelper.ResolveExistingKeyPath(config, "Tools.AudienceProfiles");
-        if (!ConfigFileHelper.TryGetPathValue(config, profilesPath, out var raw) || raw is null)
+        if (!ConfigFileHelper.TryGetPathValue(config, "Tools.AudienceProfiles", out var raw) || raw is null)
             return BuildPostureProfiles(posture);
 
         if (raw is Dictionary<string, object>)

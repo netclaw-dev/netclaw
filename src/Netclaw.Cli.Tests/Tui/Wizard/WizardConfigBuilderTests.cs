@@ -5,6 +5,7 @@
 // -----------------------------------------------------------------------
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Microsoft.Extensions.Configuration;
 using Netclaw.Actors.Channels;
 using Netclaw.Cli.Tests.Tui.Config;
 using Netclaw.Cli.Tui;
@@ -471,6 +472,31 @@ public sealed class WizardConfigBuilderTests : WizardStepTestBase
         Assert.Equal("reverse-proxy", daemon.GetProperty("ExposureMode").GetString());
         Assert.Equal("10.0.0.5", daemon.GetProperty("Host").GetString());
         Assert.Equal("10.0.0.1", Assert.Single(daemon.GetProperty("TrustedProxies").EnumerateArray()).GetString());
+    }
+
+    // The daemon ignores the letter case of a key, so a section named "daemon" holds the same settings.
+    [Fact]
+    public void WriteConfigFile_KeepsExposureSettings_WhenTheSectionIsInLowerCase()
+    {
+        File.WriteAllText(Context.Paths.NetclawConfigPath, """
+            {
+              "configVersion": 1,
+              "daemon": {
+                "updateChannel": "beta",
+                "exposureMode": "reverse-proxy",
+                "host": "10.0.0.5",
+                "trustedProxies": ["10.0.0.1"]
+              }
+            }
+            """);
+
+        new WizardConfigBuilder(Context.Paths) { Security = new SecurityConfigSection() }.WriteConfigFile();
+
+        var daemon = new ConfigurationBuilder().AddJsonFile(Context.Paths.NetclawConfigPath).Build().GetSection("Daemon");
+        Assert.Equal("beta", daemon["UpdateChannel"]);
+        Assert.Equal("reverse-proxy", daemon["ExposureMode"]);
+        Assert.Equal("10.0.0.5", daemon["Host"]);
+        Assert.Equal("10.0.0.1", daemon["TrustedProxies:0"]);
     }
 
     [Fact]

@@ -5,6 +5,7 @@
 // -----------------------------------------------------------------------
 using System.Text.Json.Nodes;
 using Netclaw.Cli;
+using Netclaw.Cli.Config;
 using Netclaw.Cli.Json;
 using Netclaw.Configuration;
 
@@ -70,7 +71,7 @@ internal static class DoctorJsonConfigReader
             try
             {
                 raw = File.Exists(paths.NetclawConfigPath)
-                    ? (JsonNode.Parse(File.ReadAllText(paths.NetclawConfigPath), documentOptions: JsonDefaults.ConfigDocument) as JsonObject)?["Retention"]?["Logs"]?["Days"]?.ToString()
+                    ? ConfigFileHelper.ParseNode(File.ReadAllText(paths.NetclawConfigPath), JsonDefaults.ConfigDocument)["Retention"]?["Logs"]?["Days"]?.ToString()
                     : null;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
@@ -108,16 +109,7 @@ internal static class DoctorJsonConfigReader
 
         try
         {
-            var root = JsonNode.Parse(File.ReadAllText(paths.NetclawConfigPath), documentOptions: JsonDefaults.ConfigDocument) as JsonObject;
-            if (root is null)
-            {
-                return (null, DoctorCheckResult.Error(
-                    "Config File",
-                    "netclaw.json root must be a JSON object.",
-                    "Wrap config in a top-level JSON object."));
-            }
-
-            return (root, null);
+            return (ConfigFileHelper.ParseNode(File.ReadAllText(paths.NetclawConfigPath), JsonDefaults.ConfigDocument), null);
         }
         catch (Exception ex)
         {

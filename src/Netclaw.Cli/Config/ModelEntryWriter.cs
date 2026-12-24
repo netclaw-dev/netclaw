@@ -18,6 +18,8 @@ namespace Netclaw.Cli.Config;
 /// </summary>
 internal static class ModelEntryWriter
 {
+    private static readonly string[] LegacyRoles = ["Main", "Fallback", "Compaction"];
+
     private static readonly string[] LegacyEnvironmentPrefixes =
     [
         "NETCLAW_Models__Main__",
@@ -35,7 +37,7 @@ internal static class ModelEntryWriter
     {
         if (modelsSection.ContainsKey("Definitions") || modelsSection.ContainsKey("Roles"))
             return false;
-        if (!modelsSection.Keys.Any(key => key is "Main" or "Fallback" or "Compaction"))
+        if (!LegacyRoles.Any(modelsSection.ContainsKey))
             return false;
 
         ThrowIfLegacyEnvironmentOverride();
@@ -158,7 +160,7 @@ internal static class ModelEntryWriter
         {
             Dictionary<string, object> dictionary => dictionary,
             JsonElement { ValueKind: JsonValueKind.Object } element =>
-                JsonSerializer.Deserialize<Dictionary<string, object>>(element.GetRawText()) ?? [],
+                ConfigFileHelper.ParseObject(element.GetRawText()),
             _ => throw new ModelConfigurationException("A model definition must be an object."),
         };
 
@@ -175,8 +177,7 @@ internal static class ModelEntryWriter
         EnsureNamedShape(Dictionary<string, object> modelsSection, string? overwrittenRole = null)
     {
         var hasNamed = modelsSection.ContainsKey("Definitions") || modelsSection.ContainsKey("Roles");
-        var hasLegacy = modelsSection.Keys.Any(key =>
-            key is "Main" or "Fallback" or "Compaction");
+        var hasLegacy = LegacyRoles.Any(modelsSection.ContainsKey);
 
         if (hasNamed && hasLegacy)
             throw new ModelConfigurationException("Models configuration mixes legacy roles with Definitions/Roles.");
@@ -192,7 +193,7 @@ internal static class ModelEntryWriter
         var definitions = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
         var roles = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
 
-        foreach (var role in new[] { "Main", "Fallback", "Compaction" })
+        foreach (var role in LegacyRoles)
         {
             if (!modelsSection.TryGetValue(role, out var raw) || raw is null)
                 continue;
@@ -273,7 +274,7 @@ internal static class ModelEntryWriter
             return dictionary;
         if (raw is JsonElement { ValueKind: JsonValueKind.Object } element)
         {
-            dictionary = JsonSerializer.Deserialize<Dictionary<string, object>>(element.GetRawText()) ?? [];
+            dictionary = ConfigFileHelper.ParseObject(element.GetRawText());
             parent[key] = dictionary;
             return dictionary;
         }

@@ -67,6 +67,16 @@ Example:
 }
 ```
 
+## Setting Names
+
+- The daemon reads a setting name without letter case. The CLI uses the same rule for each read and
+  each write of `netclaw.json` and `secrets.json`. `mcpServers` and `McpServers` are one section.
+- A command that changes a setting keeps the spelling that the file has. It does not add a second one.
+- Two spellings of one section are joined when they set different keys. Two values for one key are an
+  error: the daemon does not start, and the CLI names the key and does not write the file.
+- The schema has one spelling for each name. `netclaw doctor` reports a different spelling where the
+  schema does not permit other names. `netclaw doctor --fix` corrects the spelling and keeps the value.
+
 ## Configuration Sections
 
 ### Providers

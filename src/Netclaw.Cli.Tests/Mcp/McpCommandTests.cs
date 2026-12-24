@@ -765,16 +765,17 @@ public sealed class McpCommandTests : IDisposable
     }
 
     [Fact]
-    public async Task TwoServersDifferingOnlyByCase_ExactSpellingStillRemovesThatOne()
+    public async Task TwoServersDifferingOnlyByCase_AreRefusedAndTheFileIsKept()
     {
-        File.WriteAllText(_paths.NetclawConfigPath,
-            """{"McpServers":{"git":{"Transport":"stdio","Command":"echo","Enabled":true},"Git":{"Transport":"stdio","Command":"echo","Enabled":true}}}""");
+        // The daemon refuses this file, and so does `netclaw` before a command starts.
+        const string Config = """{"McpServers":{"git":{"Transport":"stdio","Command":"echo"},"Git":{"Transport":"stdio","Command":"echo"}}}""";
+        File.WriteAllText(_paths.NetclawConfigPath, Config);
 
-        var exitCode = await McpCommand.RunAsync(["mcp", "remove", "Git"], _paths, output: _output);
+        var error = await Assert.ThrowsAsync<JsonException>(
+            () => McpCommand.RunAsync(["mcp", "remove", "Git"], _paths, output: _output));
 
-        Assert.Equal(0, exitCode);
-        Assert.Contains("Removed MCP server 'Git'", _output.ToString());
-        Assert.Equal("git", Assert.Single(ReadConfigFile(_paths.NetclawConfigPath).RootElement.GetProperty("McpServers").EnumerateObject()).Name);
+        Assert.Contains("'McpServers:Git:Transport'", error.Message, StringComparison.Ordinal);
+        Assert.Equal(Config, File.ReadAllText(_paths.NetclawConfigPath));
     }
 
     [Fact]
@@ -815,8 +816,8 @@ public sealed class McpCommandTests : IDisposable
         Assert.Equal(["Transport", targetKey, "Enabled"], entry.EnumerateObject().Select(static property => property.Name));
     }
 
-    // A toggle keeps each other key, also in the spelling of a hand-written entry. It writes the exact
-    // name "Enabled", because a later `mcp add` reads that name to keep a disabled server disabled.
+    // A toggle changes one value and keeps each key in the spelling of a hand-written entry. A later
+    // `mcp add` must still see that the server is disabled.
     [Fact]
     public async Task Toggle_ChangesOnlyTheEnabledKey()
     {
@@ -833,7 +834,7 @@ public sealed class McpCommandTests : IDisposable
         using (var config = JsonDocument.Parse(File.ReadAllText(_paths.NetclawConfigPath)))
         {
             var entry = config.RootElement.GetProperty("McpServers").GetProperty("memorizer");
-            Assert.Equal(["Enabled", "transport", "url"], entry.EnumerateObject().Select(static property => property.Name).Order(StringComparer.Ordinal));
+            Assert.Equal(["enabled", "transport", "url"], entry.EnumerateObject().Select(static property => property.Name).Order(StringComparer.Ordinal));
             Assert.Equal("http", entry.GetProperty("transport").GetString());
             Assert.Equal("https://mcp.example.test/mcp", entry.GetProperty("url").GetString());
         }

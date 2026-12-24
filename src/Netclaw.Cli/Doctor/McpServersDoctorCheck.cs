@@ -5,6 +5,7 @@
 // -----------------------------------------------------------------------
 using System.Text.Json;
 using System.Net;
+using Netclaw.Cli.Config;
 using Netclaw.Cli.Daemon;
 using Netclaw.Cli.Json;
 using Netclaw.Cli.Mcp;
@@ -47,15 +48,12 @@ public sealed class McpServersDoctorCheck : IDoctorCheck
         Dictionary<string, McpServerEntry> servers;
         try
         {
-            var text = File.ReadAllText(_paths.NetclawConfigPath);
-            using var doc = JsonDocument.Parse(text, JsonDefaults.ConfigDocument);
-
-            if (!doc.RootElement.TryGetProperty("McpServers", out var mcpSection))
+            var config = ConfigFileHelper.ParseNode(File.ReadAllText(_paths.NetclawConfigPath), JsonDefaults.ConfigDocument);
+            if (!config.TryGetPropertyValue("McpServers", out var mcpSection))
                 return DoctorCheckResult.Pass("mcp-servers",
                     "No MCP servers configured (use `netclaw mcp add` to add one)");
 
-            servers = JsonSerializer.Deserialize<Dictionary<string, McpServerEntry>>(mcpSection.GetRawText())
-                ?? [];
+            servers = mcpSection.Deserialize<Dictionary<string, McpServerEntry>>(JsonDefaults.ConfigRead) ?? [];
         }
         catch (Exception ex)
         {

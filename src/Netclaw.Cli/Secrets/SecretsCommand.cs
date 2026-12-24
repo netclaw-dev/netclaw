@@ -4,6 +4,7 @@
 // </copyright>
 // -----------------------------------------------------------------------
 using System.Text.Json.Nodes;
+using Netclaw.Cli.Config;
 using Netclaw.Cli.Json;
 using Netclaw.Configuration;
 using Netclaw.Configuration.Secrets;
@@ -62,7 +63,7 @@ internal static class SecretsCommand
         if (File.Exists(paths.SecretsPath))
         {
             var existing = File.ReadAllText(paths.SecretsPath);
-            root = JsonNode.Parse(existing)?.AsObject() ?? [];
+            root = ConfigFileHelper.ParseNode(existing);
         }
         else
         {
