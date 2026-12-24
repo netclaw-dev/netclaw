@@ -5,9 +5,12 @@
 // -----------------------------------------------------------------------
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using Netclaw.Actors.Channels;
 using Netclaw.Cli.Doctor;
 using Netclaw.Cli.Mcp;
 using Netclaw.Cli.Provider;
+using Netclaw.Cli.Tests.Tui;
+using Netclaw.Cli.Tui;
 using Netclaw.Cli.Tui.Config;
 using Netclaw.Configuration;
 using Netclaw.Tests.Utilities;
@@ -129,6 +132,18 @@ public sealed class EffectiveConfigReportTests : IDisposable
             vm.ToggleSelectedFeature();
             return Task.CompletedTask;
         }),
+        ["channel editor, no change"] = ("^$", static paths => EditSlack(paths, static vm => vm.SaveAsync(Ct))),
+        ["channel editor, add a channel"] = (@"^Slack: \[C0ADDED0001\] ", static paths => EditSlack(paths, static vm =>
+        {
+            vm.BeginAddChannel();
+            vm.AddChannelInput = "C0ADDED0001";
+            return vm.AddChannelFromInputAsync();
+        })),
+        ["channel editor, mention rule"] = ("^$", static paths => EditSlack(paths, static vm =>
+        {
+            vm.ToggleSelectedChannelMentionRequired();
+            return Task.CompletedTask;
+        })),
         // A second test compares the new Team access with the posture baseline.
         ["audience editor, reset Team"] = (@"^Tools: Team |^Policy: (Tools\.AudienceProfiles\.Team\.|ToolWarnings = )", paths =>
         {
@@ -214,6 +229,22 @@ public sealed class EffectiveConfigReportTests : IDisposable
     }
 
     private static IReadOnlyList<string> Everything(NetclawPaths paths) => [.. Access(paths), .. EffectiveConfigReport.Settings(paths)];
+
+    // The editor refuses a file with an unknown audience. It replaces a default channel name with the ID
+    // that Slack gives, and ChannelsConfigViewModelTests covers that change.
+    private static async Task EditSlack(NetclawPaths paths, Func<ChannelsConfigViewModel, Task> edit)
+    {
+        var access = Access(paths);
+        if (!access.Contains("Slack: enabled = True")
+            || access.Any(static line => line.StartsWith("Slack: default channel by name", StringComparison.Ordinal) || line.Contains("invalid_channel_audience", StringComparison.Ordinal)))
+            return;
+
+        await File.WriteAllTextAsync(paths.SecretsPath, """{ "configVersion": 1, "Slack": { "BotToken": "xoxb-made-up", "AppToken": "xapp-made-up" } }""", Ct);
+        using var vm = new ChannelsConfigViewModel(paths, new FakeSlackProbe(), new FakeDiscordProbe(), new FakeMattermostProbe());
+        vm.OpenAdapterManagement(ChannelType.Slack);
+        await edit(vm);
+        Assert.True(vm.Status.Value.Tone != ConfigStatusTone.Error, $"The editor refused the edit: {vm.Status.Value.Text}\n{File.ReadAllText(paths.NetclawConfigPath)}");
+    }
 
     private static IReadOnlyList<string> Access(NetclawPaths paths) => EffectiveConfigReport.Access(paths);
 
