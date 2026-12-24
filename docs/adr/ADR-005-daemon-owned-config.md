@@ -8,7 +8,8 @@ This record states the goals of the config rework and the purpose of each pull
 request in it. A reviewer or an implementation agent reads this record first.
 Each PR in the stack names the section of this record that it implements.
 
-The maintainer has not reviewed this record. Each rule below is a proposal,
+The maintainer agreed to goals 1 to 3 and to the user story on 2026-12-24. The
+maintainer has not reviewed the other sections. Each rule in them is a proposal,
 and the section "Open decisions" lists the choices that are still open.
 
 ## Decision
@@ -75,20 +76,121 @@ shell. A reader in the CLI cannot know what the daemon sees.
 
 ## Goals
 
-1. Remove the recurrent defect classes with one ownership rule, not with a
+1. Make `netclaw.json` small. It holds overrides, not a copy of each default.
+2. Move each existing user to the small file safely. The move is optional.
+3. Make the config editable through the HTTP API, so that a management
+   interface such as a web UI can use it.
+4. Remove the recurrent defect classes with one ownership rule, not with a
    patch for each writer.
-2. Make an install scriptable: no person, no terminal, and no wizard.
-3. Make `NETCLAW_*` variables a first-class, read-only deployment layer.
-4. Keep the security posture and each operator choice the same through each
+5. Make an install scriptable: no person, no terminal, and no wizard.
+6. Make `NETCLAW_*` variables a first-class, read-only deployment layer.
+7. Keep the security posture and each operator choice the same through each
    migration.
 
 ## Non-goals
 
 - Removal of `netclaw.json` or of the init wizard.
-- Native AOT for the CLI, and a web UI. Both become simpler after this work,
-  and both are outside it.
+- Native AOT for the CLI. It becomes simpler after this work.
+- The web UI itself. This work builds the API that the web UI needs.
 - A split of the HTTP listener into a control plane and a public ingress.
 - A change to the model role design. That change is `configVersion` 3.
+
+## User story
+
+This story is the acceptance test for the full rework. The line counts come from
+one real install, and the section "Basis and limits" states how they were
+measured. The command output is an example, and the final text can differ.
+
+**The promise: Netclaw never changes the file of an operator without a request,
+and it never changes behavior before it shows the change.**
+
+### Before the upgrade
+
+An operator runs Netclaw with a chat channel, several models, and several MCP
+servers. `netclaw.json` has 540 lines, and the operator cannot tell which lines
+are choices. Tool output stops at 32,000 characters. The file holds an old
+default for that limit, and the code default changed to 256,000 in June 2026.
+
+### The upgrade
+
+Nothing in the file changes. The channel, the models, and the MCP servers work
+as before. `netclaw doctor` adds one note:
+
+```text
+netclaw.json: 143 of 540 lines repeat a default or are empty.
+Run `netclaw doctor --fix` to review them.
+```
+
+The operator ignores the note for a week, and nothing breaks.
+
+### The cleanup
+
+The operator runs `netclaw doctor --fix`:
+
+```text
+Safe to remove (no change in behavior)              143 lines
+Old default: MaxOutputChars 32,000 (now 256,000)    use the new one? [y/N]
+11 model definitions that no role uses              remove? [y/N]
+Rules for 3 MCP servers that are not configured     remove? [y/N]
+```
+
+The operator answers yes to all three questions. Netclaw makes a backup, and
+then it compares the settings of the old file and the new file. The only
+differences are the ones that the operator approved, so Netclaw saves the file.
+
+The file now has about 309 lines. It keeps each choice of the operator:
+
+- the approval rules for the shell and for MCP tools
+- the tool lists of the MCP servers
+- the chat channel and the allowed user
+- the model of each role
+
+If something looks wrong, the operator restores the backup.
+
+### The web UI
+
+The operator later opens a web UI that uses the config API.
+
+- The operator changes the Main model. Netclaw changes that one setting and
+  leaves the rest of the file alone.
+- Each setting shows its source: an operator choice, a default, or an
+  environment variable.
+- A field that an environment variable owns is locked, and it names the
+  variable.
+
+### The operator who never runs the cleanup
+
+A second operator has a similar file and never runs the cleanup. The file stays
+large. Each upgrade still works, and the web UI works for that operator too.
+
+### Acceptance criteria
+
+These criteria restate the story as tests. They are a proposal.
+
+1. An upgrade alone does not change a byte of `netclaw.json`.
+2. `netclaw doctor` reports a removable value and changes nothing.
+3. The cleanup calls a value safe to remove only when it equals the current
+   default.
+4. For a value that equals an old default, the cleanup shows both values and
+   asks. With no answer, the value stays.
+5. The cleanup makes a backup before it writes. The backup restores the original
+   bytes.
+6. The cleanup compares the effective settings of both files through the binder
+   that the daemon uses. An unapproved difference stops the write, and the
+   message names the key.
+7. An edit through the API changes only the keys in the request.
+8. An install that never runs the cleanup passes criteria 1, 2, and 7.
+
+Examples:
+
+- **Removed.** A `Team` profile holds `ToolsMode: Allowlist`, which is the
+  current default. The operator approves, and the key leaves the file.
+- **Kept.** A `Personal` profile holds `McpServersMode: Allowlist`, and the
+  default is `All`. The value is an operator choice, so the cleanup never offers
+  to remove it.
+
+The section "Pull request sequence" has no PR for the report and the cleanup
+yet. Open decision 19 names a conflict between this story and PR 6b.
 
 ## Design rules
 
@@ -372,6 +474,11 @@ of the design work.
 17. How the hash check of write rule 6 covers a write to `secrets.json`.
 18. How CLI writers and the API writer coexist during PRs 3a to 5. Two writers
     with no shared lock can lose a change.
+19. **Whether the version 2 migration can run without a request.** PR 6b
+    rewrites the file at daemon startup. The user story says that Netclaw never
+    changes the file without a request. Recommendation: the operator starts the
+    migration with `netclaw doctor --fix`. The runtime reads both shapes, so an
+    install that waits keeps its behavior.
 
 ## Alternatives considered
 
@@ -427,3 +534,8 @@ An adversarial review then checked this record against the code. The audits
 and the review built nothing and ran nothing. Two claims need a run before work
 depends on them: the deletion of a key in a different letter case by
 `doctor --fix`, and the replacement of `devices.json` after a parse failure.
+
+The line counts in the section "User story" come from one real `netclaw.json`,
+measured on 2026-12-24. A script compared its values with the code defaults on
+`dev` and removed the matches in memory. No one loaded the smaller file through
+the daemon binder, so the counts are an estimate.
