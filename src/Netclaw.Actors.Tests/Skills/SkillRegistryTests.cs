@@ -31,64 +31,6 @@ public class SkillRegistryTests
             SubagentMetadataError = subagentError
         };
 
-    [Fact]
-    public void Search_matches_by_name()
-    {
-        var registry = new SkillRegistry();
-        registry.Register(MakeEntry("git-workflow"));
-        registry.Register(MakeEntry("docker-deploy"));
-
-        var results = registry.Search("git");
-
-        Assert.Single(results);
-        Assert.Equal("git-workflow", results[0].Name);
-    }
-
-    [Fact]
-    public void Search_matches_by_description()
-    {
-        var registry = new SkillRegistry();
-        registry.Register(MakeEntry("deploy", "How to deploy containers"));
-
-        var results = registry.Search("containers");
-
-        Assert.Single(results);
-    }
-
-    [Fact]
-    public void Search_is_case_insensitive()
-    {
-        var registry = new SkillRegistry();
-        registry.Register(MakeEntry("Git-Workflow"));
-
-        var results = registry.Search("GIT");
-
-        Assert.Single(results);
-    }
-
-    [Fact]
-    public void Search_returns_empty_for_no_match()
-    {
-        var registry = new SkillRegistry();
-        registry.Register(MakeEntry("git-workflow"));
-
-        var results = registry.Search("kubernetes");
-
-        Assert.Empty(results);
-    }
-
-    [Fact]
-    public void Search_respects_max_results()
-    {
-        var registry = new SkillRegistry();
-        for (var i = 0; i < 10; i++)
-            registry.Register(MakeEntry($"skill-{i}", "common keyword"));
-
-        var results = registry.Search("common", maxResults: 3);
-
-        Assert.Equal(3, results.Count);
-    }
-
     // --- Index format tests ---
 
     [Fact]

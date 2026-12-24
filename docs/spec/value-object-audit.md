@@ -106,8 +106,7 @@ Ranked by occurrence × semantic weight.
    `ToolResultOutput.ToolName`, `ToolInteractionRequest.ToolName`, and
    `SerializableToolCall.Name`.
 5. **`AgentName`** (wrap-with-new) — `SubAgentDefinition.Name`,
-   `SubAgentResult.AgentName`, `SubAgentNotification.AgentName`,
-   `SubAgentOutput.AgentName`, `CompletedSubAgentRun.AgentName`,
+   `SubAgentResult.AgentName`, `SubAgentOutput.AgentName`, `CompletedSubAgentRun.AgentName`,
    `AcceptedSubAgentFinding.AgentName`.
 6. **`ModelId`** (wrap-with-new) — `GetModelCapabilities.ModelId`,
    `ModelCapabilitiesResponse.ModelId`, `CapabilityResolved.ModelId`,
