@@ -34,8 +34,6 @@ internal sealed class ProcessingWatchdog
     private TimeSpan? _noProgressDeadline;
 
     public long CurrentOperationId => _operationId;
-    public string? CurrentOperationName => _operationName;
-
     /// <summary>
     /// Start a new watchdog timer for the given operation. When
     /// <paramref name="noProgressDeadline"/> is provided, a second, independent

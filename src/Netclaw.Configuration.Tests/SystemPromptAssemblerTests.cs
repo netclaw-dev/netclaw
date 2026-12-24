@@ -10,6 +10,20 @@ namespace Netclaw.Configuration.Tests;
 
 public sealed class SystemPromptAssemblerTests
 {
+    [Theory]
+    [InlineData("Soul content.", "Agents content.", "Tooling content.", "Soul content.\n\nAgents content.\n\nTooling content.")]
+    [InlineData("  You are helpful.  \n", "\nBe concise.\n", null, "You are helpful.\n\nBe concise.")]
+    [InlineData(null, null, null, "")]
+    [InlineData("   ", "\n\t", "", "")]
+    public void Assemble_orders_and_trims_layers_and_skips_missing_ones(
+        string? soul,
+        string? agents,
+        string? tooling,
+        string expected)
+    {
+        Assert.Equal(expected, SystemPromptAssembler.Assemble(soul, agents, tooling));
+    }
+
     [Fact]
     public void Assemble_includes_project_instructions_when_provided()
     {

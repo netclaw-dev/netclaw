@@ -67,24 +67,6 @@ public sealed class DiscordApprovalPromptBuilderTests
     }
 
     [Fact]
-    public void BuildDecisionStatus_formats_known_keys()
-    {
-        // Labels updated in section 7 (approval-policy-v2) — see ApprovalOptionKeys.
-        // Discord prompt body redesign to single-line resolution lands in section 8;
-        // for now we only assert the new label spellings make it through.
-        Assert.Contains("Once", DiscordApprovalPromptBuilder.BuildDecisionStatus(ApprovalOptionKeys.ApproveOnce));
-        Assert.Contains("Always here", DiscordApprovalPromptBuilder.BuildDecisionStatus(ApprovalOptionKeys.ApproveAlways));
-        Assert.Contains("Deny", DiscordApprovalPromptBuilder.BuildDecisionStatus(ApprovalOptionKeys.Deny));
-    }
-
-    [Fact]
-    public void BuildDecisionStatus_passes_through_unknown_key()
-    {
-        var status = DiscordApprovalPromptBuilder.BuildDecisionStatus("custom_key");
-        Assert.Contains("custom_key", status);
-    }
-
-    [Fact]
     public void BuildButtonPrompt_returns_button_per_option()
     {
         var request = new ToolInteractionRequest

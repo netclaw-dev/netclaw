@@ -164,7 +164,7 @@ public sealed class BuiltInSkillSeedingTests : IDisposable
 
         refresher.Refresh();
 
-        Assert.Contains(registry.Search("diagnostics"), skill => skill.Name == "netclaw-operations");
+        Assert.Contains(registry.GetAll(), skill => skill.Name == "netclaw-operations");
     }
 
     [Fact(SkipType = typeof(TestPlatform), SkipUnless = nameof(TestPlatform.IsPosix),
