@@ -838,7 +838,7 @@ The gate also selects the body of `SessionState.RequireNoticeRun`, the guard of 
 The linked `ChildNoticeReducerTests` source must kill all 21 mutants there.
 A run gets one notice, only an ended run gets one, and the notice must be a user message with the recorded authority of the run owner.
 The gate also selects the requester loop of `SessionExecutionLifetime.ValidateRestartResume`, from the `HasSameRequester` check to `count++`.
-The linked `RestartResumePartitionTests` source must kill all four mutants there.
+The linked `RestartResumeTests` source must kill all four mutants there.
 A restart resume takes the leading inputs of one requester, and the inputs of another requester wait in the queue.
 The selector rejects a missing or repeated source marker before Stryker starts.
 The gate fails for a survivor, a changed mutant count, or a compile error in the span.
