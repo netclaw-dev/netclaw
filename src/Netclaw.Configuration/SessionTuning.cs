@@ -14,6 +14,12 @@ namespace Netclaw.Configuration;
 public sealed record SessionTuning
 {
     /// <summary>
+    /// Repeat the built-in indexes on each model call to keep the prefix stable.
+    /// This costs extra input tokens when the provider cannot reuse the prefix.
+    /// </summary>
+    public bool RepeatStartupIndexes { get; init; }
+
+    /// <summary>
     /// Percentage of context window usage (0.0–1.0) at which compaction triggers.
     /// Default 0.75 — compact when 75% of the context window is consumed.
     /// </summary>

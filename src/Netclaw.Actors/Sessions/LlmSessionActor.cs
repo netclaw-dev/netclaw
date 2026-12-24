@@ -203,7 +203,7 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
         _log = Context.GetLogger().WithContext(NetclawLogProperties.SessionId, _sessionId.Value);
         _modelContext = new SessionModelContext(
             _sessionId, _sessionStorage, services, memory, tools,
-            _discoveredToolCache, _model.InputModalities, _log);
+            _discoveredToolCache, _model.InputModalities, _log, config.Tuning.RepeatStartupIndexes);
         _toolExecutionPipeline = tools is null
             ? null
             : new SessionToolExecutionPipeline(

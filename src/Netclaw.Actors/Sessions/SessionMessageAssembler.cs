@@ -41,7 +41,10 @@ public sealed record ContextAssemblyInput(
     // When set, media references whose modality is not supported by the
     // active model are dropped from the wire message list. The assembler
     // injects a volatile system notice when any media is stripped.
-    ModelModality SupportedInputModalities = ModelModality.Text | ModelModality.Image | ModelModality.Audio | ModelModality.Video);
+    ModelModality SupportedInputModalities = ModelModality.Text | ModelModality.Image | ModelModality.Audio | ModelModality.Video)
+{
+    internal bool RepeatStartupIndexes { get; init; }
+}
 
 /// <summary>
 /// Pure-function assembly of the <see cref="AiChatMessage"/> list sent to
@@ -177,11 +180,10 @@ public static class SessionMessageAssembler
             if (layer.Timing != ContextLayerTiming.OnceAtStart)
                 continue;
 
-            // OnceAtStart layers render only on startup (or right after a
-            // compaction reset). The existing actor contract is that once
-            // they've been injected, they stop appearing — that's what
-            // keeps the static prefix byte-stable across turns.
-            if (input.StartupContextInjected)
+            // Dropping an index changes the prefix before the first user message.
+            // Read each index for the current audience. Never reuse a prior audience's text.
+            if (input.StartupContextInjected && (!input.RepeatStartupIndexes ||
+                layer is not (SkillIndexContextLayer or ToolIndexContextLayer or MemoryIndexContextLayer)))
                 continue;
 
             var content = layer.GetContextLayer(input.Audience);
