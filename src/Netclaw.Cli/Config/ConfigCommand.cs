@@ -11,6 +11,12 @@ internal static class ConfigCommand
 {
     internal const string MissingConfigMessage = "No configuration found. Run `netclaw init` first.";
 
+    // The subcommands that ask the daemon for the source report. ConfigSourceCommand runs them.
+    // The names are here because this file owns the netclaw config subcommand names, and
+    // CliCommandReferenceTests reads them from this file.
+    internal const string ShowSubcommand = "show";
+    internal const string GetSubcommand = "get";
+
     /// <summary>
     /// Runs <c>netclaw config</c> with arguments. Returns false when the caller must open the
     /// dashboard: no argument was given and the install has a config. Any argument is a help
@@ -52,12 +58,16 @@ internal static class ConfigCommand
     private static int WriteHelp(TextWriter writer)
     {
         writer.WriteLine("Usage: netclaw config");
+        writer.WriteLine("       netclaw config show [--json]");
+        writer.WriteLine("       netclaw config get <key> [--json]");
         writer.WriteLine("       netclaw config retention [--logs-days <days>]");
         writer.WriteLine();
         writer.WriteLine("Launch the main post-install settings dashboard.");
         writer.WriteLine("Use `netclaw init` for bootstrap setup on a new install.");
         writer.WriteLine();
         writer.WriteLine("Subcommands:");
+        writer.WriteLine("  show        List each key the daemon uses and the layer that sets it. The daemon must run.");
+        writer.WriteLine("  get         Show one key and the layer that sets it. The daemon must run.");
         writer.WriteLine("  retention   Show or set how long the daemon keeps data (`netclaw config retention --help`).");
         return 0;
     }
