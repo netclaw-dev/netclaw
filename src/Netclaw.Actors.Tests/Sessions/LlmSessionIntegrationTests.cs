@@ -2663,7 +2663,7 @@ public class LlmSessionIntegrationTests : LlmSessionTestBase
         child.Tell(new ToolExecutionSingleCompleted(
             new ToolCallResult(
                 new SerializableChatMessage { Role = Netclaw.Actors.Protocol.ChatRole.Tool, Content = "stale result" },
-                [], [], [], default),
+                [], default),
             oldToken), TestActor);
         child.Tell(new ToolExecutionFailed
         {

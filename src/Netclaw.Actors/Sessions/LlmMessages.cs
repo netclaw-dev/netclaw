@@ -107,12 +107,8 @@ internal sealed record CompletedSubAgentRun : INoSerializationVerificationNeeded
     public required ChildRunCompletion Completion { get; init; }
     public required TimeSpan Duration { get; init; }
     public int FindingsCount { get; init; }
-    public string? MemoryDecision { get; init; }
-    public string? MemoryDecisionReason { get; init; }
-    public bool Success => Completion.Success;
     public SubAgentRunOutcome Outcome => Completion.Outcome;
     public SubAgentOutcomeReason? OutcomeReason => Completion.Reason;
-    public WorkingContextDelta? WorkingContext => Completion.Delta;
 }
 
 internal sealed record AcceptedSubAgentFinding : INoSerializationVerificationNeeded

@@ -232,25 +232,6 @@ public abstract record ChildRunCompletion
 }
 
 /// <summary>
-/// Lightweight subagent activity notification for the tools abstraction layer.
-/// Tools emit these through <see cref="ToolExecutionOutputs"/>;
-/// the session actor converts them to output events.
-/// </summary>
-public sealed record SubAgentNotificationInfo
-{
-    public required SubAgentRunId RunId { get; init; }
-    public required string AgentName { get; init; }
-    public required bool IsStarted { get; init; }
-    public int ToolCount { get; init; }
-    public bool Success { get; init; }
-    public SubAgentRunOutcome? Outcome { get; init; }
-    public SubAgentOutcomeReason? OutcomeReason { get; init; }
-    public TimeSpan Duration { get; init; }
-    public IReadOnlyList<SubAgentFinding> Findings { get; init; } = [];
-    public WorkingContextDelta? WorkingContext { get; init; }
-}
-
-/// <summary>
 /// Structured candidate surfaced by a subagent for parent-session durable-memory review.
 /// </summary>
 public sealed record SubAgentFinding
@@ -378,20 +359,9 @@ public sealed record ToolRunScope
 /// </summary>
 public sealed class ToolExecutionOutputs
 {
-    private readonly Action<SubAgentNotificationInfo>? _subAgentActivitySink;
     private List<FileAttachmentInfo>? _fileAttachments;
     private List<ModelInputFileInfo>? _modelInputFiles;
     private ToolInvocationReceipt? _receipt;
-
-    public ToolExecutionOutputs()
-    {
-    }
-
-    public ToolExecutionOutputs(Action<SubAgentNotificationInfo> subAgentActivitySink)
-    {
-        ArgumentNullException.ThrowIfNull(subAgentActivitySink);
-        _subAgentActivitySink = subAgentActivitySink;
-    }
 
     public IReadOnlyList<FileAttachmentInfo> FileAttachments
         => _fileAttachments?.AsReadOnly() ?? (IReadOnlyList<FileAttachmentInfo>)[];
@@ -413,17 +383,13 @@ public sealed class ToolExecutionOutputs
         _modelInputFiles.Add(new ModelInputFileInfo(filePath, fileName, mimeType));
     }
 
-    public void ReportSubAgentActivity(SubAgentNotificationInfo notification)
-        => _subAgentActivitySink?.Invoke(notification);
-
     internal bool TryComplete(ToolInvocationReceipt receipt)
     {
         ArgumentNullException.ThrowIfNull(receipt);
         return Interlocked.CompareExchange(ref _receipt, receipt, null) is null;
     }
 
-    public ToolExecutionOutputs Fork()
-        => _subAgentActivitySink is null ? new ToolExecutionOutputs() : new ToolExecutionOutputs(_subAgentActivitySink);
+    public ToolExecutionOutputs Fork() => new();
 }
 
 /// <summary>
