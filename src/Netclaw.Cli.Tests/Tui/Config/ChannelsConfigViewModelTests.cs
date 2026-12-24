@@ -179,7 +179,6 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
         var access = DaemonChannelAccess.Load(_paths);
         Assert.True(access.Allows(type, listed));
         Assert.True(access.Allows(type, handSet));
-        Assert.DoesNotContain("DefaultChannelId", File.ReadAllText(_paths.NetclawConfigPath), StringComparison.Ordinal);
     }
 
     // The operator can edit the saved setup of a disabled channel. The editor reports a save, so the
@@ -237,45 +236,212 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
         Assert.Equal("C02", Assert.Single(config.RootElement.GetProperty("Slack").GetProperty("AllowedChannelIds").EnumerateArray()).GetString());
     }
 
-    public static TheoryData<ChannelType, string, bool> MissingAudienceCases()
+    public static TheoryData<ChannelType, string, string[], string[]> UserListEdits()
     {
-        var cases = new TheoryData<ChannelType, string, bool>();
+        var cases = new TheoryData<ChannelType, string, string[], string[]>();
         foreach (var type in new[] { ChannelType.Slack, ChannelType.Discord, ChannelType.Mattermost })
             foreach (var posture in new[] { "Personal", "Team", "Public" })
-                foreach (var hasUsers in new[] { false, true })
-                    cases.Add(type, posture, hasUsers);
+                foreach (var (before, after) in new (string[], string[])[] { ([], []), (["U1"], ["U1"]), (["U1"], []), ([], ["U1"]), (["U1"], ["U1", "U2"]) })
+                    cases.Add(type, posture, before, after);
         return cases;
     }
 
-    // A hand-written file can lack audiences. The daemon then derives one for each conversation. A save
-    // that does not touch the audience must keep that value, and the screen must show it.
+    // A hand-written file can lack audiences. The daemon then derives one for each conversation, from the
+    // sender and the allow lists. A save must not freeze a derived value: the daemon must give what it
+    // gives for the same file with only the user list changed. The screen must show the same value.
     [Theory]
-    [MemberData(nameof(MissingAudienceCases))]
-    public async Task Save_keeps_the_audience_that_the_daemon_gives_when_the_file_has_none(ChannelType type, string posture, bool hasUsers)
+    [MemberData(nameof(UserListEdits))]
+    public async Task Edit_of_the_users_leaves_missing_audiences_to_the_daemon(ChannelType type, string posture, string[] usersBefore, string[] usersAfter)
     {
         var listed = ChannelIdFor(type, "111");
         var defaultOnly = ChannelIdFor(type, "999");
-        string[] users = hasUsers ? ["U1"] : [];
-        WriteOneChannelConfig(type, allowed: [listed], defaultId: defaultOnly, posture: posture, users: users, allowDirectMessages: true);
+        WriteOneChannelConfig(type, allowed: [listed], defaultId: defaultOnly, posture: posture, users: usersAfter, allowDirectMessages: true);
+        var expected = Audiences();
+        WriteOneChannelConfig(type, allowed: [listed], defaultId: defaultOnly, posture: posture, users: usersBefore, allowDirectMessages: true);
         WriteAllChannelSecrets();
-        var before = Audiences();
         using var vm = CreateViewModel();
         vm.OpenAdapterManagement(type);
+
+        vm.BeginAllowedUsers();
+        vm.AllowedUsersInput = string.Join(", ", usersAfter);
+        vm.ApplyAllowedUsers();
+        await vm.PendingConfigWrite;
+
+        Assert.Equal(ConfigStatusTone.Success, vm.Status.Value.Tone);
+        Assert.Equal(expected, Audiences());
         var shown = vm.GetChannelRows(includeAddAction: false).ToDictionary(static row => row.Id, static row => row.Audience);
+        Assert.Equal((expected.Listed, expected.DefaultOnly, expected.DirectMessage), (shown[listed], shown[defaultOnly], shown["dm"]));
 
-        Assert.True(await vm.SaveAsync(TestContext.Current.CancellationToken));
-
-        Assert.Equal(before, Audiences());
-        Assert.Equal(before, (shown[listed], shown[defaultOnly], shown["dm"]));
-
-        (TrustAudience Listed, TrustAudience DefaultOnly, TrustAudience DirectMessage) Audiences()
+        // The history of a thread can hold messages from people who are not allowed users.
+        (TrustAudience Listed, TrustAudience DefaultOnly, TrustAudience DirectMessage, TrustAudience OtherSender) Audiences()
         {
             var access = DaemonChannelAccess.Load(_paths);
-            var sender = hasUsers ? "U1" : "U-other";
+            var sender = usersAfter.FirstOrDefault() ?? "U-other";
             return (access.AudienceOf(type, listed, sender, isDirectMessage: false),
                 access.AudienceOf(type, defaultOnly, sender, isDirectMessage: false),
-                access.AudienceOf(type, "D0123", sender, isDirectMessage: true));
+                access.AudienceOf(type, "D0123", sender, isDirectMessage: true),
+                access.HistoryAudienceOfOtherSender(type, defaultOnly));
         }
+    }
+
+    // The init wizard writes "dm": "personal" for one allowed user. A second user must not get it.
+    [Theory]
+    [InlineData("Team", "", TrustAudience.Team)]
+    [InlineData("Team", "U1, U2", TrustAudience.Team)]
+    [InlineData("Public", "", TrustAudience.Public)]
+    [InlineData("Public", "U1, U2", TrustAudience.Public)]
+    [InlineData("Personal", "", TrustAudience.Personal)]
+    [InlineData("Team", "U2", TrustAudience.Personal)]
+    public async Task Personal_direct_messages_of_a_single_user_follow_the_user_list(string posture, string users, TrustAudience expected)
+    {
+        WriteOneChannelConfig(ChannelType.Slack, allowed: ["C111"], posture: posture, users: ["U1"], allowDirectMessages: true, audiences: """{"C111":"team","dm":"personal"}""");
+        WriteAllChannelSecrets();
+        using var vm = CreateViewModel();
+        vm.OpenAdapterManagement(ChannelType.Slack);
+
+        vm.BeginAllowedUsers();
+        vm.AllowedUsersInput = users;
+        vm.ApplyAllowedUsers();
+        await vm.PendingConfigWrite;
+
+        var sender = users.Split(", ")[^1] is { Length: > 0 } last ? last : "U-other";
+        Assert.Equal(expected, DaemonChannelAccess.Load(_paths).AudienceOf(ChannelType.Slack, "D0123", sender, isDirectMessage: true));
+        Assert.Equal(expected != TrustAudience.Personal, vm.Status.Value.Text.Contains($"Direct messages changed from Personal to {expected}", StringComparison.Ordinal));
+    }
+
+    // The operator chose Personal for more than one user. An edit of that list is not a reason to change it.
+    [Fact]
+    public async Task Personal_direct_messages_that_the_operator_chose_for_two_users_stay()
+    {
+        WriteOneChannelConfig(ChannelType.Slack, allowed: ["C111"], posture: "Team", users: ["U1", "U2"], allowDirectMessages: true, audiences: """{"dm":"personal"}""");
+        WriteAllChannelSecrets();
+        using var vm = CreateViewModel();
+        vm.OpenAdapterManagement(ChannelType.Slack);
+
+        vm.BeginAllowedUsers();
+        vm.AllowedUsersInput = "U1, U2, U3";
+        vm.ApplyAllowedUsers();
+        await vm.PendingConfigWrite;
+
+        Assert.Equal(TrustAudience.Personal, DaemonChannelAccess.Load(_paths).AudienceOf(ChannelType.Slack, "D0123", "U3", isDirectMessage: true));
+    }
+
+    // The runtime matches channel IDs only, so a name must resolve before the editor reports it as added.
+    [Theory]
+    [MemberData(nameof(ChannelTypes))]
+    public async Task Name_added_to_a_disabled_adapter_is_saved_as_its_ID(ChannelType type)
+    {
+        var stored = ChannelIdFor(type, "11111111111111111");
+        var resolved = ChannelIdFor(type, "222");
+        WriteOneChannelConfig(type, allowed: [stored], enabled: false);
+        WriteAllChannelSecrets();
+        using var vm = ViewModelResolving(type, "general", resolved);
+
+        await AddChannel(vm, type, "general");
+
+        Assert.False(StoredEnabled(type));
+        Assert.Contains(resolved, PersistedChannels(type));
+        Assert.DoesNotContain("general", PersistedChannels(type));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Name_that_does_not_resolve_is_not_added_to_a_disabled_adapter(bool hasCredentials)
+    {
+        WriteOneChannelConfig(ChannelType.Slack, allowed: ["C111"], enabled: false);
+        if (hasCredentials)
+            WriteAllChannelSecrets();
+        using var vm = ViewModelUnresolved(ChannelType.Slack, "no-such-channel");
+
+        await AddChannel(vm, ChannelType.Slack, "no-such-channel");
+
+        Assert.Equal(["C111"], PersistedChannels(ChannelType.Slack));
+        Assert.Equal(ConfigStatusTone.Warning, vm.Status.Value.Tone);
+        Assert.Contains("no-such-channel", vm.Status.Value.Text, StringComparison.Ordinal);
+    }
+
+    // The daemon uses DefaultChannelName only when there is no DefaultChannelId.
+    [Fact]
+    public async Task Removed_default_channel_does_not_open_the_stored_default_name()
+    {
+        WriteOneChannelConfig(ChannelType.Slack, allowed: ["C111"], defaultId: "C999", defaultName: "general");
+        WriteAllChannelSecrets();
+        using var vm = CreateViewModel();
+        vm.OpenAdapterManagement(ChannelType.Slack);
+        Assert.Equal(["C111", "C999"], vm.GetChannelRows(includeAddAction: false).Select(static row => row.Id));
+
+        vm.MoveChannelRow(1);
+        vm.RemoveSelectedChannel();
+        await vm.PendingConfigWrite;
+
+        var slack = DaemonChannelAccess.Load(_paths).Slack;
+        Assert.Null(slack.DefaultChannelId);
+        Assert.Null(slack.DefaultChannelName);
+        Assert.Equal(["C111"], slack.AllowedChannelIds);
+    }
+
+    // The ID keeps the role of the name: a default channel gives Team only to an allowed user.
+    [Theory]
+    [InlineData("[]", null, TrustAudience.Public)]
+    [InlineData("[\"C999\"]", null, TrustAudience.Team)]
+    [InlineData("[]", """{"C999":"personal"}""", TrustAudience.Personal)]
+    public async Task Default_channel_name_becomes_its_ID_with_the_same_access(string allowed, string? audiences, TrustAudience expected)
+    {
+        WriteOneChannelConfig(ChannelType.Slack, allowed: JsonSerializer.Deserialize<string[]>(allowed)!, defaultName: "general", audiences: audiences);
+        WriteAllChannelSecrets();
+        using var vm = ViewModelResolving(ChannelType.Slack, "general", "C999");
+
+        await vm.RefreshChannelLabelsAsync(ChannelType.Slack, TestContext.Current.CancellationToken);
+
+        var access = DaemonChannelAccess.Load(_paths);
+        Assert.Null(access.Slack.DefaultChannelName);
+        Assert.True(access.Allows(ChannelType.Slack, "C999"));
+        Assert.Equal(expected, access.AudienceOf(ChannelType.Slack, "C999", "U-other", isDirectMessage: false));
+    }
+
+    // The daemon looks up DefaultChannelName itself. A failed lookup in the editor does not show that the
+    // name is wrong, so the name must stay when the operator adds a different channel.
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task Stored_default_channel_name_stays_when_the_lookup_fails(bool enabled, bool hasCredentials)
+    {
+        WriteOneChannelConfig(ChannelType.Slack, allowed: ["C111"], enabled: enabled, defaultName: "general");
+        if (hasCredentials)
+            WriteAllChannelSecrets();
+        using var vm = CreateViewModel(slackProbe: new FakeSlackProbe
+        {
+            NextResolutionResult = new SlackChannelResolutionResult(false, "token_revoked", [], [])
+        });
+
+        await AddChannel(vm, ChannelType.Slack, "C222, typed-name");
+
+        var slack = DaemonChannelAccess.Load(_paths).Slack;
+        Assert.Equal("general", slack.DefaultChannelName);
+        Assert.Equal(["C111", "C222"], slack.AllowedChannelIds);
+        Assert.Contains("Dropped #typed-name", vm.Status.Value.Text, StringComparison.Ordinal);
+    }
+
+    // The editor has no row for one direct message, and it does not show an empty user ID. An edit of
+    // another field must not change either: an empty ID in the list denies every sender.
+    [Fact]
+    public async Task Edit_keeps_the_stored_values_that_the_editor_does_not_show()
+    {
+        const string stored = """{"D0123":"public","C111":"team","dm":"personal"}""";
+        WriteOneChannelConfig(ChannelType.Slack, allowed: ["C111", "C222"], users: [""], allowDirectMessages: true, audiences: stored);
+        WriteAllChannelSecrets();
+        using var vm = CreateViewModel();
+        vm.OpenAdapterManagement(ChannelType.Slack);
+
+        vm.RemoveSelectedChannel();
+        await vm.PendingConfigWrite;
+
+        var slack = DaemonChannelAccess.Load(_paths).Slack;
+        Assert.Equal(["C222"], slack.AllowedChannelIds);
+        Assert.Equal([""], slack.AllowedUserIds);
+        Assert.Equal(["D0123", "dm"], slack.ChannelAudiences.Keys.Order(StringComparer.Ordinal));
     }
 
     // An explicit false stops the Slack channel, so a save repairs it. A save adds no SocketMode key,
@@ -318,14 +484,24 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
         vm.ActivateManagementMenuItem();
     }
 
+    private static async Task AddChannel(ChannelsConfigViewModel vm, ChannelType type, string reference)
+    {
+        vm.OpenAdapterManagement(type);
+        vm.BeginAddChannel();
+        vm.AddChannelInput = reference;
+        await vm.ApplyAddChannelAsync(TestContext.Current.CancellationToken);
+    }
+
     private void WriteOneChannelConfig(
         ChannelType type,
         string[] allowed,
-        string defaultId,
+        string? defaultId = null,
         bool enabled = true,
         string posture = "Personal",
         string[]? users = null,
-        bool allowDirectMessages = false)
+        bool allowDirectMessages = false,
+        string? defaultName = null,
+        string? audiences = null)
     {
         var server = type == ChannelType.Mattermost ? "\"ServerUrl\": \"https://mattermost.example.com\"," : "";
         File.WriteAllText(_paths.NetclawConfigPath,
@@ -337,8 +513,10 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
                 "Enabled": {{JsonSerializer.Serialize(enabled)}}, {{server}}
                 "AllowDirectMessages": {{JsonSerializer.Serialize(allowDirectMessages)}},
                 "AllowedUserIds": {{JsonSerializer.Serialize(users ?? [])}},
-                "AllowedChannelIds": {{JsonSerializer.Serialize(allowed)}},
-                "DefaultChannelId": "{{defaultId}}"
+                {{(audiences is null ? "" : $"\"ChannelAudiences\": {audiences},")}}
+                {{(defaultId is null ? "" : $"\"DefaultChannelId\": \"{defaultId}\",")}}
+                {{(defaultName is null ? "" : $"\"DefaultChannelName\": \"{defaultName}\",")}}
+                "AllowedChannelIds": {{JsonSerializer.Serialize(allowed)}}
               }
             }
             """);

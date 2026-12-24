@@ -70,6 +70,28 @@ internal sealed record DaemonChannelAccess(
         return decision.Audience;
     }
 
+    /// <summary>
+    /// The audience of an older message in an accepted channel thread, when its sender is not an allowed
+    /// user. The thread history fetchers of the daemon apply the same rule.
+    /// </summary>
+    public TrustAudience HistoryAudienceOfOtherSender(ChannelType type, string channelId)
+    {
+        var (audiences, allowedChannels) = type switch
+        {
+            ChannelType.Slack => (Slack.ChannelAudiences, Slack.AllowedChannelIds),
+            ChannelType.Discord => (Discord.ChannelAudiences, Discord.AllowedChannelIds),
+            ChannelType.Mattermost => (Mattermost.ChannelAudiences, Mattermost.AllowedChannelIds),
+            _ => throw new ArgumentOutOfRangeException(nameof(type), type, null)
+        };
+
+        return AudienceResult.Resolve(
+            channelId,
+            isDirectMessage: false,
+            audiences,
+            isExplicitUser: false,
+            isExplicitChannel: allowedChannels.Contains(channelId, StringComparer.Ordinal)).Audience;
+    }
+
     private ChannelAclDecision Evaluate(ChannelType type, string channelId, string senderId, bool isDirectMessage)
     {
         if (type == ChannelType.Slack)

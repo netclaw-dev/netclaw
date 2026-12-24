@@ -57,7 +57,7 @@ Supported Discord settings:
 
 - `Enabled` - toggles Discord channel startup
 - `BotToken` - bot token used by Discord gateway/reply clients
-- `DefaultChannelId` - an extra allowed channel ID, beside `AllowedChannelIds`. You do not need it for a channel that `AllowedChannelIds` lists. The setup wizard and the channel editor do not write it. When the editor saves an enabled channel, it moves an existing value to `AllowedChannelIds`
+- `DefaultChannelId` - an extra allowed channel ID, beside `AllowedChannelIds`. You do not need it for a channel that `AllowedChannelIds` lists. The setup wizard does not write it. The channel editor lists the channel, and it deletes the key when you remove the channel there
 - `AllowDirectMessages` - defaults to `false` (secure by default)
 - `AllowedChannelIds` - allow-list for non-DM channel traffic
 - `AllowedUserIds` - optional user allow-list (empty means no user filter)
