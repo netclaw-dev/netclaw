@@ -190,7 +190,7 @@ internal static class ManagedTemporaryEnvironment
 
     // Each check reads the folder without following a link: not a link, owned by the daemon user,
     // and no group or other permission bit. The path-access mutation gate
-    // (scripts/run-path-access-mutations.sh) mutates this method, from its first check to the
+    // (scripts/run-mutation-gates.sh path-access) mutates this method, from its first check to the
     // marker comment on the last line.
     private static string? CheckFolder(string folder, IManagedTemporaryFolderInspector inspector)
     {

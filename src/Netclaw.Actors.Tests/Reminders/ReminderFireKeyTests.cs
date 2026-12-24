@@ -11,7 +11,7 @@ namespace Netclaw.Actors.Tests.Reminders;
 /// <summary>
 /// The fire key is the text that old journal rows already hold, so the parser must read that text back and
 /// refuse anything else. These cases also kill the mutants of <see cref="ReminderFireKey.TryParse"/>
-/// (<c>scripts/run-reminder-execution-mutations.sh</c>).
+/// (<c>scripts/run-mutation-gates.sh reminder-execution</c>).
 /// </summary>
 public sealed class ReminderFireKeyTests
 {

@@ -471,4 +471,4 @@ The pinned mixed case in `LlmSessionIntegrationTests.Buffered_messages_are_batch
 `RecoveredApprovalAbandonmentTests` and `AutomatedInputApprovalWaitTests` check that a reminder keeps an open approval and runs later.
 `WaitingReminderRestartTests` and `WaitingReminderPassivationTests` check that the waiting reminder survives a restart and a passivation, runs once, and leaves no pending input.
 `AdoptedAuthorityTrustTests`, `WaitingInputStartsAfterApprovalTests`, and `NewInputAbandonmentPlanTests` cover trust and prompt adoption, the start after an approval closes with no re-drive, and the automation matrix.
-The focused gate `./scripts/run-input-one-authority-mutations.sh` kills 10 mutants with `SessionInputFlowRequesterTests` and `NewInputAbandonmentPlanTests`.
+The focused gate `./scripts/run-mutation-gates.sh input-one-authority` kills 10 mutants with `SessionInputFlowRequesterTests` and `NewInputAbandonmentPlanTests`.

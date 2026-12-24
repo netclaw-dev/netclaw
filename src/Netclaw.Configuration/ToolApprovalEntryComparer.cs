@@ -174,7 +174,7 @@ public static class ToolApprovalEntryComparer
         IReadOnlyList<string> candidateWords,
         ApprovalShell shell)
     {
-        // Focused mutation gate: run-exact-verb-chain-mutations.sh. A mutant of
+        // Focused mutation gate: scripts/run-mutation-gates.sh exact-verb-chain. A mutant of
         // these checks lets a program-only grant cover a verb ("gh" would cover
         // "gh auth logout"), or lets a grant cover a shorter word list.
         var grantLength = grantWords.Count;
