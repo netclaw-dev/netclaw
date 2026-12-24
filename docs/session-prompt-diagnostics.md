@@ -24,3 +24,21 @@ The estimate uses four characters per token and the base64 size of media.
 The comparison puts tool definitions before messages. It uses process-local hashes and stops at the first different item.
 It cannot detect a partial match inside an item. Providers can change the order, template or content.
 Use the inference server to measure actual tokens, cache hits and eviction.
+
+## Test stable indexes on a server with a prefix cache
+
+The first model call includes the tool, skill and memory indexes.
+By default Netclaw omits these indexes on later calls until compaction.
+That change occurs before the conversation history.
+A prefix cache can then miss the rest of the previous request.
+
+To test repeated indexes, set `Session:Tuning:RepeatStartupIndexes` to `true` and restart the daemon.
+The default is `false`. Netclaw asks each built-in index for the current audience on every call.
+If access or content changes, the next request reflects that change.
+Other startup layers keep their original schedule.
+
+Compare fresh sessions with the same prompts and model.
+Check the second request, tool continuations and later turns separately.
+Use provider cache hits, prefill time, total input and answer quality.
+Each repeated index consumes context space. Providers can charge for these additional tokens.
+Disable the option if the extra cost exceeds the benefit.

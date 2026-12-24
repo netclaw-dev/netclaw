@@ -33,6 +33,76 @@ public sealed class SessionMessageAssemblerTests
     private const string PersistedSystemPrompt = "You are Netclaw, a helpful assistant.";
     private static readonly SessionId TestSession = new("C99999/1708531200.000100");
 
+    private sealed class StartupNotice : IContextLayerProvider
+    {
+        public ContextLayerTiming Timing => ContextLayerTiming.OnceAtStart;
+        public string GetContextLayer(TrustAudience audience) => "one-time notice";
+    }
+
+    [Fact]
+    public void Repeat_indexes_keeps_the_first_request_as_a_prefix()
+    {
+        var skills = new SkillIndexContextLayer();
+        skills.Update("sample skill");
+        var memory = new MemoryIndexContextLayer();
+        memory.Update(MemoryContextState.SqlitePrimary);
+        var history = SeedHistory("hello");
+        var first = MakeInput(history, null) with
+        {
+            ContextLayers = [skills, memory],
+            RepeatStartupIndexes = true
+        };
+        var later = first with
+        {
+            StartupContextInjected = true,
+            State = first.State with
+            {
+                History = history
+                    .Add(new SerializableChatMessage { Role = ProtocolChatRole.Assistant, Content = "Hi" })
+                    .Add(new SerializableChatMessage { Role = ProtocolChatRole.User, Content = "Next" })
+            }
+        };
+        var before = SessionMessageAssembler.Assemble(first, out var head, out var count);
+        var after = SessionMessageAssembler.Assemble(later, out var next, out var nextCount);
+        Assert.Contains("sample skill", head!.Text);
+        Assert.Contains("find_memories", head.Text);
+        Assert.Equal(head.Text, next!.Text);
+        Assert.Equal("sample skill".Length, count);
+        Assert.Equal(count, nextCount);
+        Assert.Equal(before.Select(m => (m.Role, m.Text)), after.Take(before.Count).Select(m => (m.Role, m.Text)));
+        var original = SessionMessageAssembler.Assemble(later with { RepeatStartupIndexes = false });
+        Assert.DoesNotContain("sample skill", original[1].Text);
+        Assert.DoesNotContain("find_memories", original[1].Text);
+    }
+
+    [Fact]
+    public void Repeat_indexes_tracks_audience_and_changes_without_replaying_other_startup_layers()
+    {
+        var skills = new SkillIndexContextLayer();
+        skills.Update(TrustAudience.Personal, "personal index");
+        skills.Update(TrustAudience.Team, "team index");
+        var memory = new MemoryIndexContextLayer();
+        memory.Update(MemoryContextState.SqlitePrimary);
+        var input = MakeInput(SeedHistory("hello"), null) with
+        {
+            ContextLayers = [skills, memory, new StartupNotice()],
+            RepeatStartupIndexes = true
+        };
+        string Head(ContextAssemblyInput current) => SessionMessageAssembler.Assemble(current)[1].Text;
+        Assert.Contains("one-time notice", Head(input));
+        var next = input with { StartupContextInjected = true };
+        Assert.DoesNotContain("one-time notice", Head(next));
+        Assert.Contains("personal index", Head(next));
+        skills.Update(TrustAudience.Personal, "new index");
+        Assert.Contains("new index", Head(next));
+        var team = Head(next with { Audience = TrustAudience.Team });
+        Assert.Contains("team index", team);
+        Assert.DoesNotContain("new index", team);
+        var external = Head(next with { Audience = TrustAudience.Public, FileReadGranted = false });
+        Assert.DoesNotContain("index", external);
+        Assert.DoesNotContain("find_memories", external);
+    }
+
     [Fact]
     public void Prefix_is_stable_across_turns_for_same_session()
     {
