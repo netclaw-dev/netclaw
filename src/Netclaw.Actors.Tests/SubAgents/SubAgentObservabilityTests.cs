@@ -22,10 +22,8 @@ namespace Netclaw.Actors.Tests.SubAgents;
 
 /// <summary>
 /// Observability coverage for <see cref="SubAgentActor"/>: progress phases and
-/// lifecycle events must surface in the logs (and therefore Seq) even on the
-/// non-streaming spawn path, where the actor has no activity sink to write to.
-/// Before the observability work these phases only reached a parent-owned channel
-/// (or, with no sink, nothing at all). Regression coverage for issues #1429/#1431.
+/// lifecycle events must surface in the logs (and therefore Seq).
+/// Regression coverage for issues #1429/#1431.
 /// </summary>
 public sealed class SubAgentObservabilityTests : TestKit
 {
@@ -66,8 +64,7 @@ public sealed class SubAgentObservabilityTests : TestKit
     [Fact]
     public async Task Progress_phase_is_logged_on_the_non_streaming_path()
     {
-        // No ActivitySink is supplied (the non-streaming spawn_agent path). Before
-        // the fix EmitActivity was a no-op here, so a long run emitted almost nothing
+        // Before the fix EmitActivity logged nothing here, so a long run emitted almost nothing
         // between start and completion. Now the phase is logged, so it is visible and
         // diagnosable in Seq. The scope id mirrors a real spawn so the SessionId/
         // SubSessionId enrichment branch is exercised too.

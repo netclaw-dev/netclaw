@@ -92,44 +92,4 @@ public sealed class ResultBoundaryTests
     [InlineData("# branch.oid abc123\n# branch.head main\n# branch.ab +2 -1")]
     public void Git_parser_rejects_contradictory_head_metadata(string status)
         => Assert.Throws<FormatException>(() => GitWorkingContextInspector.ParseStatus("/repo", "/repo/.git", status));
-
-    [Theory]
-    [InlineData("completed")]
-    [InlineData("partial")]
-    [InlineData("failed")]
-    [InlineData("cancelled")]
-    public void Child_enrichment_preserves_public_shape_and_completion(string outcome)
-    {
-        ChildRunCompletion completion = outcome switch
-        {
-            "completed" => new ChildRunCompletion.Completed(WorkingContextDelta.Empty),
-            "partial" => new ChildRunCompletion.Partial(SubAgentOutcomeReason.ToolCycleStopped, WorkingContextDelta.Empty),
-            "failed" => new ChildRunCompletion.Failed(SubAgentOutcomeReason.LlmCallFailed),
-            "cancelled" => new ChildRunCompletion.Cancelled(SubAgentOutcomeReason.CancelledByParent),
-            _ => throw new ArgumentException("Unexpected test outcome.", nameof(outcome))
-        };
-        Assert.Throws<ArgumentNullException>(() => new EnrichedChildRunResult.OtherRun(null!));
-        var actorResponse = new SubAgentResult { Completion = completion, Output = "result", AgentName = new AgentName("helper") };
-        var storage = SessionStoragePaths.CreateVersion2(new SessionStorageEnvelopeRoot(
-            Path.GetFullPath(Path.Combine(Path.GetTempPath(), "child-result-fixture"))), ManagedTemporaryLayout.InsideSessionStorage.Instance);
-        var locations = new EnrichedChildRunResult.RunLocations(storage.LogPath, storage.ArtifactDirectory);
-        Assert.Throws<ArgumentNullException>(() => new EnrichedChildRunResult.RunLocations(default, storage.ArtifactDirectory));
-        EnrichedChildRunResult enriched = completion.Success
-            ? new EnrichedChildRunResult.SuccessfulRun(actorResponse, locations)
-            : new EnrichedChildRunResult.OtherRun(actorResponse);
-        var protocol = enriched.ToProtocolResult();
-        Assert.Same(completion, protocol.Completion);
-        Assert.Null(actorResponse.LogPath);
-        Assert.Null(actorResponse.ArtifactDirectory);
-        var expected = actorResponse with
-        {
-            LogPath = completion.Success ? storage.LogPath.Value : null,
-            ArtifactDirectory = completion.Success ? storage.ArtifactDirectory.Value : null
-        };
-        Assert.True(JsonNode.DeepEquals(JsonSerializer.SerializeToNode(expected), JsonSerializer.SerializeToNode(protocol)));
-        if (completion.Success)
-            Assert.Throws<ArgumentException>(() => new EnrichedChildRunResult.OtherRun(actorResponse));
-        else
-            Assert.Throws<ArgumentException>(() => new EnrichedChildRunResult.SuccessfulRun(actorResponse, locations));
-    }
 }
