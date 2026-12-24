@@ -41,7 +41,6 @@ public sealed class MattermostChannel : IChannel
     private volatile string? _connectFailureDetail;
 
     internal IActorRef? Gateway => _gateway;
-    internal IMattermostGatewayClient GatewayClient => _gatewayClient;
 
     internal MattermostChannelId? DefaultChannelId =>
         !string.IsNullOrWhiteSpace(_options.DefaultChannelId)

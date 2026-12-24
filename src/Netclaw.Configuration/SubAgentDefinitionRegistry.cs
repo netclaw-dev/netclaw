@@ -78,17 +78,6 @@ public sealed class SubAgentDefinitionRegistry
     }
 
     /// <summary>
-    /// Returns true when a profile with the given name exists.
-    /// </summary>
-    public bool Contains(string name)
-    {
-        lock (_gate)
-        {
-            return _registeredProfiles.ContainsKey(name) || _fileProfiles.ContainsKey(name);
-        }
-    }
-
-    /// <summary>
     /// Returns all user-facing profiles (visible to <c>spawn_agent</c> and discovery).
     /// </summary>
     public IReadOnlyList<SubAgentProfile> GetUserFacing()

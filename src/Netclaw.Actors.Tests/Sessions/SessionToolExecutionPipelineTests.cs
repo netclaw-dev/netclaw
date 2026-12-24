@@ -1065,8 +1065,8 @@ public sealed class SessionToolExecutionPipelineTests(ITestOutputHelper output) 
             Audience = TrustAudience.Personal,
             ModelInputModalities = ModelModality.Text | ModelModality.Image
         });
-        context.AddModelInputFile(firstImagePath, "first.png", "image/png");
-        context.AddModelInputFile(secondImagePath, "second.png", "image/png");
+        context.Outputs.AddModelInputFile(firstImagePath, "first.png", new Netclaw.Media.MimeType("image/png"));
+        context.Outputs.AddModelInputFile(secondImagePath, "second.png", new Netclaw.Media.MimeType("image/png"));
         var budget = new ModelInputBatchBudget(FakePngBytes.Length);
 
         var result = SessionToolExecutionPipeline.MaterializeModelInputFiles(
@@ -1168,9 +1168,6 @@ public sealed class SessionToolExecutionPipelineTests(ITestOutputHelper output) 
     /// </summary>
     private sealed class ParallelStreamingExecutor : IToolExecutor
     {
-        public Task AuthorizeAsync(FunctionCallContent toolCall, ToolExecutionContext? context = null, CancellationToken ct = default)
-            => Task.CompletedTask;
-
         public Task<string> ExecuteAsync(FunctionCallContent toolCall, ToolExecutionContext? context = null, CancellationToken ct = default)
             => throw new NotSupportedException("ParallelStreamingExecutor is streaming-only.");
 
@@ -1203,9 +1200,6 @@ public sealed class SessionToolExecutionPipelineTests(ITestOutputHelper output) 
     {
         public TaskCompletionSource ActivitySeen { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        public Task AuthorizeAsync(FunctionCallContent toolCall, ToolExecutionContext? context = null, CancellationToken ct = default)
-            => Task.CompletedTask;
-
         public Task<string> ExecuteAsync(FunctionCallContent toolCall, ToolExecutionContext? context = null, CancellationToken ct = default)
             => throw new NotSupportedException("ChattyOpaqueExecutor is streaming-only.");
 
@@ -1228,9 +1222,6 @@ public sealed class SessionToolExecutionPipelineTests(ITestOutputHelper output) 
 
         public ToolLivenessMode GetLivenessMode(FunctionCallContent toolCall) => ToolLivenessMode.SelfMonitoring;
 
-        public Task AuthorizeAsync(FunctionCallContent toolCall, ToolExecutionContext? context = null, CancellationToken ct = default)
-            => Task.CompletedTask;
-
         public Task<string> ExecuteAsync(FunctionCallContent toolCall, ToolExecutionContext? context = null, CancellationToken ct = default)
             => throw new NotSupportedException("SelfMonitoringStreamingExecutor is streaming-only.");
 
@@ -1249,12 +1240,9 @@ public sealed class SessionToolExecutionPipelineTests(ITestOutputHelper output) 
 
     private sealed class ModelInputFileExecutor(string imagePath, string mimeType = "image/png") : IToolExecutor
     {
-        public Task AuthorizeAsync(FunctionCallContent toolCall, ToolExecutionContext? context = null, CancellationToken ct = default)
-            => Task.CompletedTask;
-
         public Task<string> ExecuteAsync(FunctionCallContent toolCall, ToolExecutionContext? context = null, CancellationToken ct = default)
         {
-            context?.AddModelInputFile(imagePath, "diagram.png", mimeType);
+            context?.Outputs.AddModelInputFile(imagePath, "diagram.png", new Netclaw.Media.MimeType(mimeType));
             return Task.FromResult("image loaded");
         }
     }
@@ -1270,9 +1258,6 @@ public sealed class SessionToolExecutionPipelineTests(ITestOutputHelper output) 
         private int _attempt;
 
         public List<AuthorizationAttemptId> AttemptIds { get; } = [];
-
-        public Task AuthorizeAsync(FunctionCallContent toolCall, ToolExecutionContext? context = null, CancellationToken ct = default)
-            => ExecuteAsync(toolCall, context, ct);
 
         public Task<string> ExecuteAsync(FunctionCallContent toolCall, ToolExecutionContext? context = null, CancellationToken ct = default)
         {
@@ -1303,12 +1288,6 @@ public sealed class SessionToolExecutionPipelineTests(ITestOutputHelper output) 
 
     private sealed class CorrectiveReceiptExecutor : IToolExecutor
     {
-        public Task AuthorizeAsync(
-            FunctionCallContent toolCall,
-            ToolExecutionContext? context = null,
-            CancellationToken ct = default)
-            => Task.CompletedTask;
-
         public Task<string> ExecuteAsync(
             FunctionCallContent toolCall,
             ToolExecutionContext? context = null,
@@ -1329,15 +1308,6 @@ public sealed class SessionToolExecutionPipelineTests(ITestOutputHelper output) 
 
         public Task<ShellProcessLaunch> PrepareShellLaunchAsync(
             FunctionCallContent toolCall, ToolExecutionContext context, CancellationToken ct)
-        {
-            AuthorizationAttempts++;
-            throw CreateCorrection();
-        }
-
-        public Task AuthorizeAsync(
-            FunctionCallContent toolCall,
-            ToolExecutionContext? context = null,
-            CancellationToken ct = default)
         {
             AuthorizationAttempts++;
             throw CreateCorrection();
@@ -1401,12 +1371,6 @@ public sealed class SessionToolExecutionPipelineTests(ITestOutputHelper output) 
                 TestManagedTemporaryDirectory,
                 "/tmp"));
 
-        public Task AuthorizeAsync(
-            FunctionCallContent toolCall,
-            ToolExecutionContext? context = null,
-            CancellationToken ct = default)
-            => ExecuteAsync(toolCall, context, ct);
-
         public Task<string> ExecuteAsync(
             FunctionCallContent toolCall,
             ToolExecutionContext? context = null,
@@ -1419,12 +1383,6 @@ public sealed class SessionToolExecutionPipelineTests(ITestOutputHelper output) 
         : IToolExecutor, IApprovalShellProvider
     {
         public ApprovalShell Shell => ApprovalShell.Bash;
-
-        public Task AuthorizeAsync(
-            FunctionCallContent toolCall,
-            ToolExecutionContext? context = null,
-            CancellationToken ct = default)
-            => ExecuteAsync(toolCall, context, ct);
 
         public Task<string> ExecuteAsync(
             FunctionCallContent toolCall,
@@ -1457,9 +1415,6 @@ public sealed class SessionToolExecutionPipelineTests(ITestOutputHelper output) 
     private sealed class BypassRequiredOnRetryExecutor : IToolExecutor
     {
         private static readonly string[] Patterns = ["gh api", "base64", "head"];
-
-        public Task AuthorizeAsync(FunctionCallContent toolCall, ToolExecutionContext? context = null, CancellationToken ct = default)
-            => Task.CompletedTask;
 
         public Task<string> ExecuteAsync(FunctionCallContent toolCall, ToolExecutionContext? context = null, CancellationToken ct = default)
         {
@@ -1496,12 +1451,6 @@ public sealed class SessionToolExecutionPipelineTests(ITestOutputHelper output) 
     {
         public ToolExecutionContext? Context { get; private set; }
 
-        public Task AuthorizeAsync(
-            FunctionCallContent toolCall,
-            ToolExecutionContext? context = null,
-            CancellationToken ct = default)
-            => Task.CompletedTask;
-
         public Task<string> ExecuteAsync(
             FunctionCallContent toolCall,
             ToolExecutionContext? context = null,
@@ -1515,9 +1464,6 @@ public sealed class SessionToolExecutionPipelineTests(ITestOutputHelper output) 
     private sealed class ApprovalWithCwdExecutor(string cwd) : IToolExecutor
     {
         private int _attempt;
-
-        public Task AuthorizeAsync(FunctionCallContent toolCall, ToolExecutionContext? context = null, CancellationToken ct = default)
-            => ExecuteAsync(toolCall, context, ct);
 
         public Task<string> ExecuteAsync(FunctionCallContent toolCall, ToolExecutionContext? context = null, CancellationToken ct = default)
         {
