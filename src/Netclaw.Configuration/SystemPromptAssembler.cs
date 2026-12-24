@@ -39,17 +39,6 @@ public static class SystemPromptAssembler
             : string.Empty;
     }
 
-    /// <summary>
-    /// Legacy overload for migration compatibility. Assembles from old-style parameter names.
-    /// </summary>
-    public static string AssembleLegacy(
-        string? personality = null,
-        string? instructions = null,
-        string? userPreferences = null)
-    {
-        return Assemble(soul: personality, agents: instructions, tooling: userPreferences);
-    }
-
     private static void AddSection(List<string> sections, string? content)
     {
         if (!string.IsNullOrWhiteSpace(content))

@@ -37,15 +37,9 @@ public sealed partial class LlmSessionActor
             _toolWorkflow.ValidateRecoveredAuthority(context);
             _input.RestoreTurnAuthority(context, _trustContextDeriver);
         }
-        if (evt.Manifest is "ic-v1" or "tbs-v1" or "tcr-v1")
-        {
-            switch (LegacyCoordinationReplay.GetCoreEvent(_state, evt))
-            {
-                case InputClosed closed: RecoverParentClosure(closed); break;
-                case ToolBatchStarted batch: RecoverParentBatch(batch); break;
-                case ToolCallRecorded result: ApplyToolCallRecorded(result); break;
-            }
-        }
+        if (evt.Manifest is "ic-v1" or "tbs-v1" or "tcr-v1"
+            && LegacyCoordinationReplay.GetCoreEvent(_state, evt) is { } coreEvent)
+            ReplayEvent(coreEvent);
         HydrateLegacyChildApprovals();
         foreach (var evidence in _state.LegacyCoordinationEvidence.Where(item =>
                      item.Disposition is LegacyCoordinationDisposition.QuarantinedInvalidAdoption or LegacyCoordinationDisposition.UnresolvedLegacyChild))

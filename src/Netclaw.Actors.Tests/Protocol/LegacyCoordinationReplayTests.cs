@@ -494,17 +494,10 @@ public sealed class LegacyCoordinationReplayTests : TestKit
             ToolBatchStarted batch => workflow.ApplyBatchStarted(
                 state, LegacyCoordinationReplay.TranslateParentDecision(state, batch)),
             ToolCallRecorded result => workflow.ApplyRecordedResult(state, result.ToolResult),
-            TurnRecorded turn => ApplyParentTurn(state, turn),
+            TurnRecorded turn => state.ReplayTurn(LegacyCoordinationReplay.TranslateParentDecision(state, turn)),
             InputAdmitted input => state.Apply(input),
             _ => throw new InvalidDataException($"Fixture '{name}' is not a replayable session event.")
         };
-    }
-
-    private static SessionState ApplyParentTurn(SessionState state, TurnRecorded recorded)
-    {
-        var translated = LegacyCoordinationReplay.TranslateParentDecision(state, recorded);
-        var userAlreadyInHistory = translated.ChildContinuation is not null || translated.ConsumedInputIds.Count > 0;
-        return state.Apply(translated, userAlreadyInHistory);
     }
 
     private T RoundTrip<T>(NetclawProtobufSerializer serializer, T value) where T : notnull

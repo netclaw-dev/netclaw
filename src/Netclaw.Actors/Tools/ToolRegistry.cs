@@ -151,17 +151,6 @@ public sealed class ToolRegistry
         }
     }
 
-    /// <summary>All registered tools as AITool for ChatOptions.Tools.</summary>
-    public IReadOnlyList<AITool> GetAllTools() =>
-        GetRegistrationsSnapshot().Select(t => t.Tool.ToAITool()).ToList();
-
-    /// <summary>Only tools whose grant category is in the allowed set.</summary>
-    public IReadOnlyList<AITool> GetToolsForGrants(IReadOnlySet<string> grantedCategories) =>
-        GetRegistrationsSnapshot()
-            .Where(t => grantedCategories.Contains(t.GrantCategory))
-            .Select(t => t.Tool.ToAITool())
-            .ToList();
-
     /// <summary>Find a tool by name for dispatch. Accepts either the
     /// canonical name (<c>server/tool</c> for MCP) or the LLM-facing
     /// sanitized alias (<c>server__tool</c>).</summary>
@@ -263,16 +252,6 @@ public sealed class ToolRegistry
                 entry.Registration.Tool.Name,
                 canonicalName,
                 StringComparison.Ordinal));
-
-    /// <summary>
-    /// Returns tools that should always be loaded into the LLM context.
-    /// All non-MCP tools are always loaded; MCP tools use dynamic discovery via search_tools.
-    /// </summary>
-    public IReadOnlyList<AITool> GetAlwaysLoadedTools() =>
-        GetRegistrationsSnapshot()
-            .Where(t => t.Tool is not McpToolAdapter)
-            .Select(t => t.Tool.ToAITool())
-            .ToList();
 
     /// <summary>
     /// Returns a read-only view of all registered tools without copying the snapshot.

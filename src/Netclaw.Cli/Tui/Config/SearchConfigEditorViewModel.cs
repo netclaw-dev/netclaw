@@ -92,8 +92,6 @@ internal sealed class SearchConfigEditorViewModel : ReactiveViewModel
     public bool IsDirty => ComputeIsDirty();
     public SearchProbeResult? LastProbeResult => _lastProbeResult;
     public string CurrentBackendValue => _model.Backend.ToWireValue();
-    public string CurrentBackendLabel => _spec.GetBackendLabel(_model.Backend);
-
     public IReadOnlyList<ConfigEnumOption> BackendOptions { get; } =
     [
         new("duckduckgo", "DuckDuckGo"),
@@ -102,13 +100,6 @@ internal sealed class SearchConfigEditorViewModel : ReactiveViewModel
     ];
 
     public ProjectedConfigField? CurrentProviderField => _spec.GetProviderField(_model);
-
-    public bool IsCurrentBackendConfigured => _model.Backend switch
-    {
-        SearchBackend.Brave => HasEffectiveBraveKey(),
-        SearchBackend.SearXng => !string.IsNullOrWhiteSpace(_model.SearXng.Endpoint),
-        _ => true,
-    };
 
     public string GetProviderDescription(string backend) => _spec.GetProviderDescription(backend);
 
@@ -176,35 +167,8 @@ internal sealed class SearchConfigEditorViewModel : ReactiveViewModel
             ? property.Value
             : GetCurrentFieldValue(field.Path);
 
-    public IReadOnlyList<ConfigValidationIssue> GetIssues(ProjectedConfigField field)
-        => ValidationSummary.Value.IssuesFor(field.Path);
-
     public IReadOnlyList<ConfigValidationIssue> GetCurrentProviderIssues()
         => CurrentProviderField is { } field ? ValidationSummary.Value.IssuesFor(field.Path) : [];
-
-    public string GetSummaryStateText()
-        => _model.Backend switch
-        {
-            SearchBackend.Brave => HasEffectiveBraveKey() ? "API key configured." : "API key required.",
-            SearchBackend.SearXng => !string.IsNullOrWhiteSpace(_model.SearXng.Endpoint) ? "Endpoint configured." : "Endpoint required.",
-            _ => "No additional setup required."
-        };
-
-    public ConfigStatusTone GetSummaryStateTone()
-        => _model.Backend switch
-        {
-            SearchBackend.Brave when !HasEffectiveBraveKey() => ConfigStatusTone.Warning,
-            SearchBackend.SearXng when string.IsNullOrWhiteSpace(_model.SearXng.Endpoint) => ConfigStatusTone.Warning,
-            _ => ConfigStatusTone.Neutral,
-        };
-
-    public string? GetCurrentProviderSupportText()
-        => _model.Backend switch
-        {
-            SearchBackend.Brave when _model.Brave.HasPersistedApiKey => "Existing key is configured. Leave blank to keep it.",
-            SearchBackend.SearXng => "Enter the base URL of your SearXNG instance.",
-            _ => null,
-        };
 
     public bool HasPersistedSecret(string path)
         => string.Equals(path, "Search.BraveApiKey", StringComparison.Ordinal) && _model.Brave.HasPersistedApiKey;
@@ -228,12 +192,6 @@ internal sealed class SearchConfigEditorViewModel : ReactiveViewModel
         CommitField(path, property.Value);
     }
 
-    public void CommitCurrentProviderDraft()
-    {
-        if (CurrentProviderField is { } field)
-            CommitFieldValue(field.Path);
-    }
-
     public void BeginBackendSelection()
     {
         ActiveDialog.Value = SearchConfigEditorDialog.None;
@@ -247,12 +205,6 @@ internal sealed class SearchConfigEditorViewModel : ReactiveViewModel
         CommitField("Search.Backend", backend);
         ActiveDialog.Value = SearchConfigEditorDialog.None;
         CurrentScreen.Value = SearchConfigEditorScreen.Entry;
-        RequestRedraw();
-    }
-
-    public void ReturnToSummary()
-    {
-        BeginBackendSelection();
         RequestRedraw();
     }
 
@@ -290,24 +242,6 @@ internal sealed class SearchConfigEditorViewModel : ReactiveViewModel
 
         return await RunDynamicValidationAsync(persistOnSuccess: true, ct);
     }
-
-    public async Task TestCurrentConfigurationAsync(CancellationToken ct = default)
-    {
-        Revalidate();
-        if (_validation.HasErrors)
-        {
-            Status.Value = BuildValidationErrorStatus(
-                "Fix structural validation errors before testing this search configuration.");
-            CurrentScreen.Value = SearchConfigEditorScreen.Entry;
-            RequestRedraw();
-            return;
-        }
-
-        await RunDynamicValidationAsync(persistOnSuccess: false, ct);
-    }
-
-    public async Task SaveAsync(CancellationToken ct = default)
-        => await SubmitCurrentConfigurationAsync(ct);
 
     // Guards against a second Enter (or Enter while a probe is still running) launching an overlapping
     // submit. The dispatch is fire-and-forget from the synchronous key handler, so without this two
@@ -360,14 +294,6 @@ internal sealed class SearchConfigEditorViewModel : ReactiveViewModel
         ActiveDialog.Value = SearchConfigEditorDialog.None;
         CurrentScreen.Value = SearchConfigEditorScreen.Saved;
         Status.Value = new ConfigStatusMessage("Saved Search settings.", ConfigStatusTone.Success);
-        RequestRedraw();
-    }
-
-    public void ResetDraft()
-    {
-        if (!ReloadPersistedDraft())
-            return;
-        Status.Value = new ConfigStatusMessage("Reverted unsaved Search edits.", ConfigStatusTone.Neutral);
         RequestRedraw();
     }
 
@@ -564,9 +490,6 @@ internal sealed class SearchConfigEditorViewModel : ReactiveViewModel
 
         return ConfigFileHelper.ReadDecryptedSecret(_paths, "Search.BraveApiKey") ?? string.Empty;
     }
-
-    private bool HasEffectiveBraveKey()
-        => !string.IsNullOrWhiteSpace(_model.Brave.ApiKeyDraft) || _model.Brave.HasPersistedApiKey;
 
     private bool ComputeIsDirty()
     {

@@ -83,7 +83,13 @@ jobs:
         # 30-min job cap) and is diagnosable from the CI log + the uploaded dump instead of a silent
         # timeout. The full dump carries every thread's stack — needed to confirm the suspected
         # macOS/ARM64 weak-memory-ordering hang in the TUI view-models.
-        run: dotnet test -c Release --no-build --filter "Category!=NativeShell" --blame-hang-timeout 300s --blame-hang-dump-type full --results-directory ./TestResults
+        #
+        # On Windows, `-m:1` runs one test project at a time. With `--no-build`, all test projects
+        # start together. The three largest then share the four cores of the Windows runner for
+        # four minutes, and tests with a 10 or 20 second limit time out. Linux does not show this.
+        env:
+          TEST_PROJECT_CONCURRENCY: ${{ runner.os == 'Windows' && '-m:1' || '' }}
+        run: dotnet test -c Release --no-build $TEST_PROJECT_CONCURRENCY --filter "Category!=NativeShell" --blame-hang-timeout 300s --blame-hang-dump-type full --results-directory ./TestResults
 
       - name: "dotnet test (native shell, serial)"
         if: runner.os == 'Windows'
@@ -167,37 +173,24 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - group: shell-command-analysis-a
-            gates: shell-command-analysis-a
-          - group: shell-command-analysis-b
-            gates: shell-command-analysis-b
-          - group: shell-assignment-and-paths
-            gates: shell-assignment path-access
-          - group: config-read-and-admission
-            gates: shell-config-read tool-authorizer-order mcp-artifact-admission
-          - group: verb-chain
-            gates: exact-verb-chain
-          - group: reminder
-            gates: reminder-execution literal-twin stream-commit-gate shutdown-notice-identity
-          - group: authorization-and-directory
-            gates: tool-authorization approval-directory
-          - group: shell-consent
-            gates: shell-once-identity compound-redirect thinking-settings
-          - group: guard-and-authority
-            gates: skill-manage-guard no-program input-one-authority skill-remove
-          - group: stop-proof
-            gates: stop-proof secrets-plaintext-leaf local-daemon-address
-          - group: daemon-log-retention
-            gates: daemon-log-retention config-startup-reconciliation log-redaction-registration
-          - group: session-reliability
-            gates: tool-batch-readiness headless-stop-rule open-child-runs local-control-proof stopped-turn-continuation
-          - group: child-owner-and-report
-            gates: child-owner-and-report chat-close-dispatch-expiry gateway-retry-stability session-binding
-          - group: loopback-host-origin
-            gates: loopback-host-origin curation-same-name check-in-withdrawal
-          - group: child-consent
-            gates: child-consent text-answer-guard child-resume-gate
+        # scripts/mutation-gates.json assigns each gate to one of these groups.
+        # scripts/tests/test_mutation_gates.py fails when the two lists differ.
+        group:
+          - shell-command-analysis-a
+          - shell-command-analysis-b
+          - shell-assignment-and-paths
+          - config-read-and-admission
+          - verb-chain
+          - reminder
+          - authorization-and-directory
+          - shell-consent
+          - guard-and-authority
+          - stop-proof
+          - daemon-log-retention
+          - session-reliability
+          - child-owner-and-report
+          - loopback-host-origin
+          - child-consent
 
     steps:
       - name: "Checkout"
@@ -213,27 +206,12 @@ jobs:
       - name: "Restore .NET tools"
         run: dotnet tool restore
 
-      # Run every gate in the group, even after a failure, so one run reports
-      # all failed gates. The step fails if any gate fails.
+      # The runner runs every gate in the group, even after a failure, so one
+      # run reports all failed gates. The step fails if any gate fails.
       - name: "Run mutation gates"
         env:
-          GATES: ${{ matrix.gates }}
-        run: |
-          failed=()
-          for gate in $GATES; do
-            echo "::group::$gate"
-            if "./scripts/run-${gate}-mutations.sh"; then
-              echo "- \`$gate\`: passed" >> "$GITHUB_STEP_SUMMARY"
-            else
-              echo "- \`$gate\`: FAILED" >> "$GITHUB_STEP_SUMMARY"
-              failed+=("$gate")
-            fi
-            echo "::endgroup::"
-          done
-          if (( ${#failed[@]} > 0 )); then
-            echo "::error::Mutation gates failed: ${failed[*]}"
-            exit 1
-          fi
+          GROUP: ${{ matrix.group }}
+        run: ./scripts/run-mutation-gates.sh --group "$GROUP"
 
       - name: "Upload mutation reports"
         if: always()

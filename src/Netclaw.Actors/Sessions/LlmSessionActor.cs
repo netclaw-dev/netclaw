@@ -220,37 +220,7 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
         }
 
         // ── Recovery handlers ──
-        Recover<TurnRecorded>(RecoverParentTurn);
-        Recover<SessionTitleSet>(evt => _state = _state.Apply(evt));
-        Recover<SessionBackgroundJobsReaped>(evt => _state = _state.Apply(evt));
-        Recover<SessionCompacted>(evt =>
-        {
-            _state = _state.Apply(evt);
-            _toolWorkflow.CompleteTurn();
-            _input.ClearTurnContext();
-        });
-        Recover<ToolBatchStarted>(RecoverParentBatch);
-        Recover<InputAdmitted>(evt =>
-        {
-            _state = _state.Apply(evt);
-            // Live admission of a new input clears the delivery state of the earlier turn. Replay does the same.
-            _deliveryRetry.Clear();
-        });
-        Recover<InputClosed>(RecoverParentClosure);
-        Recover<ContinuationAuthorized>(evt => _authorizedContinuations.Add(evt.InputId));
-        Recover<ChildRunAccepted>(evt => _state = _state.Apply(evt));
-        // Replay does not close child approvals here. RecoveryCompleted closes every child entry that replay left open.
-        Recover<ChildRunEvent>(evt => _state = _state.Apply(evt));
-        Recover<LegacyCoordinationEvent>(ApplyLegacyCoordination);
-        Recover<ToolCallRecorded>(ApplyToolCallRecorded);
-        Recover<ToolApprovalRequested>(ApplyToolApprovalRequested);
-        Recover<ToolApprovalResolved>(ApplyToolApprovalResolved);
-        Recover<ToolBatchAbandoned>(evt =>
-        {
-            // An abandoned batch ends its turn, so the noticed runs of that turn end too.
-            ApplyToolBatchAbandoned(evt);
-            _input.ClearNoticeRuns();
-        });
+        Recover<SessionEvent>(ReplayEvent);
         Recover<SnapshotOffer>(offer =>
         {
             if (offer.Snapshot is SessionSnapshot snapshot)
@@ -2396,7 +2366,7 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
 
         var closed = new InputClosed { SessionId = _sessionId, InputIds = closes, ClosedAtMs = NowMs(), KeepsTurn = true };
         _ = _state.Apply(closed);
-        PersistAll<ISessionEvent>([closed, admitted], committed =>
+        PersistAll<SessionEvent>([closed, admitted], committed =>
         {
             if (committed is InputClosed close)
             {
@@ -2466,13 +2436,60 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
         TryReplyAck();
     }
 
+    // The one replay entry of the journal. It is a switch expression because the compiler checks only an expression for
+    // a missing case. Each arm names the replay of its event. Live code does not call this method: after its own commit
+    // it also emits output, answers a sender, or starts the next step, and several arms here do work that live code
+    // does at another time.
+    private void ReplayEvent(SessionEvent replayed)
+    {
+        Action replay = replayed switch
+        {
+            TurnRecorded evt => () => RecoverParentTurn(evt),
+            InputAdmitted evt => () => RecoverAdmission(evt),
+            InputClosed evt => () => RecoverParentClosure(evt),
+            ToolBatchStarted evt => () => RecoverParentBatch(evt),
+            ToolCallRecorded evt => () => ApplyToolCallRecorded(evt),
+            ToolApprovalRequested evt => () => ApplyToolApprovalRequested(evt),
+            ToolApprovalResolved evt => () => ApplyToolApprovalResolved(evt),
+            ToolBatchAbandoned evt => () => RecoverAbandonment(evt),
+            SessionBackgroundJobsReaped evt => () => _state = _state.Apply(evt),
+            AdoptedContextRecorded evt => () => _state = _state.Apply(evt),
+            ContinuationAuthorized evt => () => _authorizedContinuations.Add(evt.InputId),
+            SessionTitleSet evt => () => _state = _state.Apply(evt),
+            SessionCompacted evt => () => RecoverCompaction(evt),
+            ChildRunAccepted evt => () => _state = _state.Apply(evt),
+            // Replay does not close child approvals here. RecoveryCompleted closes every child entry that replay left open.
+            ChildRunEvent evt => () => _state = _state.Apply(evt),
+            LegacyCoordinationEvent evt => () => ApplyLegacyCoordination(evt)
+        };
+        replay();
+    }
+
+    private void RecoverAdmission(InputAdmitted evt)
+    {
+        _state = _state.Apply(evt);
+        // Live admission of a new input clears the delivery state of the earlier turn. Replay does the same.
+        _deliveryRetry.Clear();
+    }
+
+    private void RecoverCompaction(SessionCompacted evt)
+    {
+        _state = _state.Apply(evt);
+        _toolWorkflow.CompleteTurn();
+        _input.ClearTurnContext();
+    }
+
+    private void RecoverAbandonment(ToolBatchAbandoned evt)
+    {
+        // An abandoned batch ends its turn, so the noticed runs of that turn end too.
+        ApplyToolBatchAbandoned(evt);
+        _input.ClearNoticeRuns();
+    }
+
     private void RecoverParentTurn(TurnRecorded recorded)
     {
         var evt = LegacyCoordinationReplay.TranslateParentDecision(_state, recorded);
-        RestoreConsumedInputs(evt.ConsumedInputIds, evt.UserMessage);
-        var userAlreadyInHistory = evt.ChildContinuation is not null || evt.ConsumedInputIds.Count > 0
-                                   || _state.FindLastUserMessage() == evt.UserMessage;
-        _state = _state.Apply(evt, userAlreadyInHistory);
+        _state = _state.ReplayTurn(evt);
         _toolWorkflow.CompleteTurn();
         _input.ClearTurnContext();
         _input.ClearNoticeRuns();
@@ -2502,7 +2519,7 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
         _input.RestoreNoticeRuns(evt.ConsumedInputIds
             .Select(id => pendingById.TryGetValue(id, out var input) ? input.ChildNotice?.RunId : null)
             .OfType<SubAgentRunId>());
-        RestoreConsumedInputs(evt.ConsumedInputIds, evt.UserMessage);
+        _state = _state.RestoreConsumedInputs(evt.ConsumedInputIds, evt.UserMessage);
         ApplyToolBatchStarted(evt);
     }
 
@@ -2514,25 +2531,6 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
         _state = _state.Apply(closed);
         if (!closed.KeepsTurn)
             _input.ClearNoticeRuns();
-    }
-
-    private void RestoreConsumedInputs(IReadOnlyList<InputId> inputIds, SerializableChatMessage lastUserMessage)
-    {
-        if (inputIds.Count == 0)
-            return;
-
-        var pendingById = _state.PendingInputs.ToDictionary(evt => evt.InputId);
-        for (var index = 0; index < inputIds.Count; index++)
-        {
-            var id = inputIds[index];
-            if (!pendingById.TryGetValue(id, out var input))
-                throw new InvalidOperationException($"Journal input {id} is missing before its terminal event.");
-
-            var message = index == inputIds.Count - 1 ? lastUserMessage : input.UserMessage;
-            _state = _state with { History = _state.History.Add(message) };
-        }
-
-        _state = _state.CloseInputs(inputIds);
     }
 
     private void ContinueIncomingUserMessage(SendUserMessage cmd, bool replyAck)
