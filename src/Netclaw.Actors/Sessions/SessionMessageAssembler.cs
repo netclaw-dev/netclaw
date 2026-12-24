@@ -41,10 +41,7 @@ public sealed record ContextAssemblyInput(
     // When set, media references whose modality is not supported by the
     // active model are dropped from the wire message list. The assembler
     // injects a volatile system notice when any media is stripped.
-    ModelModality SupportedInputModalities = ModelModality.Text | ModelModality.Image | ModelModality.Audio | ModelModality.Video)
-{
-    internal bool RepeatStartupIndexes { get; init; }
-}
+    ModelModality SupportedInputModalities = ModelModality.Text | ModelModality.Image | ModelModality.Audio | ModelModality.Video);
 
 /// <summary>
 /// Pure-function assembly of the <see cref="AiChatMessage"/> list sent to
@@ -64,9 +61,8 @@ public sealed record ContextAssemblyInput(
 /// </code>
 ///
 /// When the system messages stay the same, the prefix extends through the
-/// prior history. By default, the second call drops the startup indexes.
-/// RepeatStartupIndexes keeps them in place while their content and audience
-/// stay the same. Other startup layers still appear only on the first call.
+/// prior history. Each request includes the current built-in indexes.
+/// Other startup layers appear only at startup and after compaction.
 ///
 /// All volatile content (memory recall, current time, working context,
 /// skill hint, slash command, overlay, turn restart, background jobs) is
@@ -181,8 +177,8 @@ public static class SessionMessageAssembler
 
             // Dropping an index changes the prefix before the first user message.
             // Read each index for the current audience. Never reuse a prior audience's text.
-            if (input.StartupContextInjected && (!input.RepeatStartupIndexes ||
-                layer is not (SkillIndexContextLayer or ToolIndexContextLayer or MemoryIndexContextLayer)))
+            if (input.StartupContextInjected &&
+                layer is not (SkillIndexContextLayer or ToolIndexContextLayer or MemoryIndexContextLayer))
                 continue;
 
             var content = layer.GetContextLayer(input.Audience);

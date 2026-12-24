@@ -102,7 +102,6 @@ public sealed partial class SessionModelContextTests
             tools,
             discoveredTools ?? new DiscoveredToolCache(),
             ModelModality.Text,
-            new SessionTuning(),
             (ILoggingAdapter)NoLogger.Instance);
     }
 
