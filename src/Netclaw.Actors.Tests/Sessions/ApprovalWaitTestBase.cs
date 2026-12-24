@@ -75,8 +75,6 @@ public abstract class ApprovalWaitTestBase : LlmSessionTestBase
         services.AddSingleton(registry);
     }
 
-    protected IActorRef SessionManager => ActorRegistry.Get<SessionManagerActorKey>();
-
     // Parks a tool call on an approval. The session waits for the requester to answer.
     protected Task ParkApprovalAsync(SessionId sessionId) => ParkApprovalAsync(sessionId, RequesterSource(Requester));
 
@@ -113,36 +111,9 @@ public abstract class ApprovalWaitTestBase : LlmSessionTestBase
         return subscriber;
     }
 
-    // Ask keeps the join reply away from the test actor, which must see only the Terminated message.
-    protected async Task JoinAsync(Akka.TestKit.TestProbe subscriber, SessionId sessionId, OutputFilter filter)
-    {
-        await SessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = filter
-        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
-    }
-
     protected async Task<IActorRef> ResolveSessionAsync(SessionId sessionId)
         => await Sys.ActorSelection($"/user/session-manager/{Uri.EscapeDataString(sessionId.Value)}")
             .ResolveOne(TimeSpan.FromSeconds(15), TestContext.Current.CancellationToken);
-
-    protected async Task StopSessionAsync(SessionId sessionId)
-    {
-        var session = await ResolveSessionAsync(sessionId);
-        Watch(session);
-        Sys.Stop(session);
-        await ExpectTerminatedAsync(session, cancellationToken: TestContext.Current.CancellationToken);
-    }
-
-    protected async Task SendAsync(SessionId sessionId, string content, MessageSource source)
-        => await SessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = content,
-            Source = source
-        }, TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
 
     protected Task SendReminderAsync(SessionId sessionId, string fireKey)
         => SendAsync(sessionId, ReminderText, ReminderSource(fireKey));

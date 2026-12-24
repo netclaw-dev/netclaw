@@ -255,7 +255,7 @@ public sealed class TurnCheckInSessionTests(ITestOutputHelper output) : LlmSessi
         return subscriber;
     }
 
-    private Task<CommandAck> SendAsync(SessionId sessionId, string content, MessageSource? source)
+    protected override Task<CommandAck> SendAsync(SessionId sessionId, string content, MessageSource? source)
         => ActorRegistry.Get<SessionManagerActorKey>().Ask<CommandAck>(new SendUserMessage
         {
             SessionId = sessionId, Content = content, Source = source

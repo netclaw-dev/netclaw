@@ -79,23 +79,6 @@ public sealed class HealthCheckRunner
         return true;
     }
 
-    /// <summary>
-    /// Add a placeholder "in progress" item, then update it with the final result.
-    /// </summary>
-    public async Task RunCheckAsync(string label, Func<CancellationToken, Task<HealthCheckItem>> check, CancellationToken ct)
-    {
-        Add(new HealthCheckItem(label, null));
-        try
-        {
-            var result = await check(ct);
-            UpdateLast(result);
-        }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-        {
-            UpdateLast(new HealthCheckItem($"{label} timed out", false));
-        }
-    }
-
     /// <summary>Whether all checks passed so far.</summary>
     public bool AllPassed
     {
