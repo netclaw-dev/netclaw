@@ -83,7 +83,13 @@ jobs:
         # 30-min job cap) and is diagnosable from the CI log + the uploaded dump instead of a silent
         # timeout. The full dump carries every thread's stack — needed to confirm the suspected
         # macOS/ARM64 weak-memory-ordering hang in the TUI view-models.
-        run: dotnet test -c Release --no-build --filter "Category!=NativeShell" --blame-hang-timeout 300s --blame-hang-dump-type full --results-directory ./TestResults
+        #
+        # On Windows, `-m:1` runs one test project at a time. With `--no-build`, all test projects
+        # start together. The three largest then share the four cores of the Windows runner for
+        # four minutes, and tests with a 10 or 20 second limit time out. Linux does not show this.
+        env:
+          TEST_PROJECT_CONCURRENCY: ${{ runner.os == 'Windows' && '-m:1' || '' }}
+        run: dotnet test -c Release --no-build $TEST_PROJECT_CONCURRENCY --filter "Category!=NativeShell" --blame-hang-timeout 300s --blame-hang-dump-type full --results-directory ./TestResults
 
       - name: "dotnet test (native shell, serial)"
         if: runner.os == 'Windows'
