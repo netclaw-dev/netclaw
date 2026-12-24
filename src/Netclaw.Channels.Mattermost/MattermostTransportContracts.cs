@@ -191,57 +191,6 @@ public sealed record MattermostPostResult(
 }
 
 /// <summary>
-/// Placeholder transport client that fails loud until the real Mattermost
-/// gateway wiring is added.
-/// </summary>
-public sealed class UnconfiguredMattermostGatewayClient : IMattermostGatewayClient
-{
-    public event Func<MattermostGatewayMessage, Task>? MessageReceived
-    {
-        add { }
-        remove { }
-    }
-
-    public event Func<string, Task>? CleanReconnectRequired
-    {
-        add { }
-        remove { }
-    }
-
-    public event Func<MattermostGatewaySnapshot, Task>? ConnectionRestored
-    {
-        add { }
-        remove { }
-    }
-
-    public bool IsConnected => false;
-
-    public bool IsReady => false;
-
-    public MattermostUserId? BotUserId => null;
-
-    public string? BotUsername => null;
-
-    public Task<MattermostGatewaySnapshot> GetSnapshotAsync(CancellationToken cancellationToken = default) =>
-        Task.FromResult(new MattermostGatewaySnapshot(
-            IsConnected: false,
-            IsReady: false,
-            HealthDetail: "Mattermost gateway client is not configured.",
-            BotUserId: null,
-            BotUsername: null));
-
-    public Task<MattermostGatewaySnapshot> ConnectAsync(
-        string serverUrl,
-        string botToken,
-        CancellationToken cancellationToken = default)
-        => Task.FromException<MattermostGatewaySnapshot>(new InvalidOperationException(
-            "Mattermost channel is enabled, but no Mattermost gateway client is configured."));
-
-    public Task DisconnectAsync(CancellationToken cancellationToken = default)
-        => Task.CompletedTask;
-}
-
-/// <summary>
 /// Placeholder reply client that fails loud until Mattermost outbound delivery is wired.
 /// </summary>
 public sealed class UnconfiguredMattermostReplyClient : IMattermostReplyClient

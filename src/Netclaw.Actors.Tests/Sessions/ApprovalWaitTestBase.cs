@@ -75,10 +75,10 @@ public abstract class ApprovalWaitTestBase : LlmSessionTestBase
         services.AddSingleton(registry);
     }
 
-    protected IActorRef SessionManager => ActorRegistry.Get<SessionManagerActorKey>();
-
     // Parks a tool call on an approval. The session waits for the requester to answer.
-    protected async Task ParkApprovalAsync(SessionId sessionId)
+    protected Task ParkApprovalAsync(SessionId sessionId) => ParkApprovalAsync(sessionId, RequesterSource(Requester));
+
+    protected async Task ParkApprovalAsync(SessionId sessionId, MessageSource source)
     {
         ToolExecutor.GatedTools.Add("shell_execute");
         FakeChat.ToolCallsOnFirstCall =
@@ -89,7 +89,7 @@ public abstract class ApprovalWaitTestBase : LlmSessionTestBase
 
         var first = CreateTestProbe("first-subscriber");
         await JoinAsync(first, sessionId, OutputFilter.Full);
-        await SendAsync(sessionId, "Run git status", RequesterSource(Requester));
+        await SendAsync(sessionId, "Run git status", source);
         await first.ExpectMsgAsync<ToolCallOutput>(
             TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
         await first.ExpectMsgAsync<ToolInteractionRequest>(
@@ -111,36 +111,9 @@ public abstract class ApprovalWaitTestBase : LlmSessionTestBase
         return subscriber;
     }
 
-    // Ask keeps the join reply away from the test actor, which must see only the Terminated message.
-    protected async Task JoinAsync(Akka.TestKit.TestProbe subscriber, SessionId sessionId, OutputFilter filter)
-    {
-        await SessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = filter
-        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
-    }
-
     protected async Task<IActorRef> ResolveSessionAsync(SessionId sessionId)
         => await Sys.ActorSelection($"/user/session-manager/{Uri.EscapeDataString(sessionId.Value)}")
             .ResolveOne(TimeSpan.FromSeconds(15), TestContext.Current.CancellationToken);
-
-    protected async Task StopSessionAsync(SessionId sessionId)
-    {
-        var session = await ResolveSessionAsync(sessionId);
-        Watch(session);
-        Sys.Stop(session);
-        await ExpectTerminatedAsync(session, cancellationToken: TestContext.Current.CancellationToken);
-    }
-
-    protected async Task SendAsync(SessionId sessionId, string content, MessageSource source)
-        => await SessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = content,
-            Source = source
-        }, TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
 
     protected Task SendReminderAsync(SessionId sessionId, string fireKey)
         => SendAsync(sessionId, ReminderText, ReminderSource(fireKey));
@@ -256,6 +229,9 @@ public abstract class ApprovalWaitTestBase : LlmSessionTestBase
     }
 
     protected async Task<long> LatestSnapshotSequenceNrAsync(SessionId sessionId)
+        => (await LatestSnapshotAsync(sessionId))?.Metadata.SequenceNr ?? 0;
+
+    protected async Task<SelectedSnapshot?> LatestSnapshotAsync(SessionId sessionId)
     {
         var probe = CreateTestProbe("snapshot-reader-" + Guid.NewGuid().ToString("N"));
         AkkaPersistence.Instance.Apply(Sys).SnapshotStoreFor(null).Tell(
@@ -263,7 +239,7 @@ public abstract class ApprovalWaitTestBase : LlmSessionTestBase
             probe.Ref);
         var result = await probe.ExpectMsgAsync<LoadSnapshotResult>(
             TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
-        return result.Snapshot?.Metadata.SequenceNr ?? 0;
+        return result.Snapshot;
     }
 
     protected static string? LastUserText(IReadOnlyList<ChatMessage> request)

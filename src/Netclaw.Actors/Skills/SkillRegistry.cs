@@ -136,25 +136,6 @@ public sealed class SkillRegistry
     public IReadOnlyList<SkillScanIssue> GetScanIssues() => _snapshot.ScanIssues;
 
     /// <summary>
-    /// Case-insensitive substring search against name, display name, and description.
-    /// </summary>
-    public IReadOnlyList<SkillEntry> Search(string query, int maxResults = 5)
-    {
-        if (string.IsNullOrWhiteSpace(query))
-            return [];
-
-        var queryLower = query.Trim().ToLowerInvariant();
-
-        return _snapshot.Skills
-            .Where(s =>
-                s.Name.Contains(queryLower, StringComparison.OrdinalIgnoreCase)
-                || s.DisplayName.Contains(queryLower, StringComparison.OrdinalIgnoreCase)
-                || s.Description.Contains(queryLower, StringComparison.OrdinalIgnoreCase))
-            .Take(maxResults)
-            .ToList();
-    }
-
-    /// <summary>
     /// Generates a skill index for injection into the LLM context layer.
     /// Includes skill descriptions so the model knows WHEN to load each skill.
     /// Skills with <c>DisableModelInvocation</c> are excluded from the index
