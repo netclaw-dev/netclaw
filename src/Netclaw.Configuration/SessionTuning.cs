@@ -94,10 +94,9 @@ public sealed record SessionTuning
 
     /// <summary>
     /// Character budget for memory content injected by automatic recall in a
-    /// single turn. Items are admitted in rank order until the next item's
-    /// content would exceed the budget; whole items are dropped, never
-    /// truncated (a truncated memory is worse than an absent one — it reads
-    /// as complete while missing its distinguishing detail). The July 2026
+    /// single turn. Recall checks every item in rank order, including the first.
+    /// It skips a whole item if the body exceeds the remaining budget and
+    /// continues to check smaller candidates. The July 2026
     /// audit measured a mean 3-item recall at ~1,400 chars (~349 tokens), so
     /// the default only clips outlier turns dominated by oversized memories.
     /// Set to 0 to disable the budget.
