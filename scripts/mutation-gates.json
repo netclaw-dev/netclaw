@@ -234,6 +234,13 @@
         {"file": "Tools/ToolApprovalActor.cs", "text": "!ToolApprovalEntryComparer.Equals(scope!.CommonDirectory, repository.CommonDirectory)", "mutants": 1},
         {"file": "Tools/ToolApprovalActor.cs", "text": "!PathUtility.AreEquivalentPaths(\n                scope.WorktreeRoot, grant.RepositoryWorktree)", "mutants": 1},
         {"file": "Authorization/Consent/GrantBuilder.cs", "text": "candidate.Directory ?? workingDirectory", "mutants": 3} ] } ] },
+  { "id": "channel-access-writer", "group": "authorization-and-directory",
+    "why": "The channel editor writes the keys that the daemon reads for its access decision. A default channel stays out of the allow list, a removed channel loses its access, and an unlisted audience stays.",
+    "runs": [
+      {"output": "channel-access-writer", "project": "Netclaw.Cli", "tests": "Netclaw.Cli.MutationTests", "config": "stryker-config.json", "total": 6, "match": "span", "targets": [
+        {"name": "default channel stays out of the allow list", "file": "Tui/Config/ChannelsConfigViewModel.cs", "text": "!rules.IsDefaultOnly(id)", "mutants": 1},
+        {"name": "removed channel loses its access", "file": "Tui/Config/ChannelsConfigViewModel.cs", "after": "private static void AddDefaultChannel(", "text": "rules.DefaultChannel is null || !channelIds.Contains(rules.DefaultChannel, StringComparer.Ordinal)", "mutants": 4},
+        {"name": "unlisted audience stays", "file": "Tui/Config/ChannelsConfigViewModel.cs", "after": "foreach (var (conversationId, audience) in rules.UnlistedAudiences)", "text": "Add(conversationId, audience);", "mutants": 1} ] } ] },
   { "id": "shell-once-identity", "group": "shell-consent",
     "why": "Shell Once consent covers only the exact case-sensitive source.",
     "runs": [
