@@ -22,7 +22,7 @@ namespace Netclaw.Actors.MutationTests;
 /// the session: the model cannot start a child, and automated input and child result notices wait. A person input
 /// still runs, and an approval notice is never held and runs alone. A mutant that weakens the pause lets automation
 /// run while the operator must answer. A mutant that widens it blocks a person or the notice that explains the pause.
-/// <c>scripts/run-child-consent-mutations.sh</c> runs these tests. No test uses an actor, a timer, or a delay.
+/// <c>scripts/run-mutation-gates.sh child-consent</c> runs these tests. No test uses an actor, a timer, or a delay.
 /// </summary>
 public sealed class ChildConsentPauseMutationTests
 {

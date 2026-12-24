@@ -13,7 +13,7 @@ namespace Netclaw.Actors.MutationTests;
 
 /// <summary>
 /// Kill list for the issue #2554 targets of the <c>path-access</c> Stryker gate
-/// (<c>scripts/run-path-access-mutations.sh</c>):
+/// (<c>scripts/run-mutation-gates.sh path-access</c>):
 /// <list type="bullet">
 /// <item>Fix A, the Personal audience check: <see cref="Team_read_does_not_follow_a_wider_write_profile"/>.</item>
 /// <item>Fix A, the Read and Attach operation check: <see cref="Project_declaration_does_not_follow_the_write_profile"/>

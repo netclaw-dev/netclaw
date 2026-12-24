@@ -15,7 +15,7 @@ namespace Netclaw.Actors.Tests.Sessions;
 
 /// <summary>
 /// One turn has one requester. These deterministic cases kill the focused mutants of the same-requester rule in
-/// <see cref="SessionInputFlow"/> (<c>scripts/run-input-one-authority-mutations.sh</c>).
+/// <see cref="SessionInputFlow"/> (<c>scripts/run-mutation-gates.sh input-one-authority</c>).
 /// <c>SessionInputFlowAccordantTests</c> states the same rule over generated sequences.
 /// </summary>
 public sealed class SessionInputFlowRequesterTests
