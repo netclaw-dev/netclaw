@@ -63,11 +63,10 @@ public sealed record ContextAssemblyInput(
 ///                               History at turn-start (see remarks).
 /// </code>
 ///
-/// The critical cache property: when the same session fires two turns in
-/// sequence, the longest common prefix of both assemblies extends through
-/// the leading System prefix and the ENTIRE conversation history. Adding
-/// a turn extends the cache prefix for the next turn by every user, nudge,
-/// assistant, and tool message of the completed turn.
+/// When the system messages stay the same, the prefix extends through the
+/// prior history. By default, the second call drops the startup indexes.
+/// RepeatStartupIndexes keeps them in place while their content and audience
+/// stay the same. Other startup layers still appear only on the first call.
 ///
 /// All volatile content (memory recall, current time, working context,
 /// skill hint, slash command, overlay, turn restart, background jobs) is
