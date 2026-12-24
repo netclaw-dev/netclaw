@@ -206,12 +206,17 @@ PR 1 builds the first part of this rule.
   that a Netclaw layer holds.
 - A key that no layer holds is absent from the report, and
   `GET /api/config/entry?key=` answers 404.
-- A secret reports its source and never its value. A key is secret when
-  `secrets.json` holds it, when a segment is the name of a `SensitiveString`
-  property, when a segment matches the credential name rules, when its name
-  ends in `Key`, or when it is under `McpServers:<name>:Command`,
-  `McpServers:<name>:Arguments`, or `Providers:<name>:VendorOptions`. An
-  environment value can also be a secret, so the rules apply to each source.
+- The report shows a value only when the value cannot hold a credential. It
+  shows a number, a switch, a time span, and the text settings on one list
+  (`ConfigSourceReportBuilder.ShownTextSettings`).
+- Each other text value is hidden, and the report still shows its source. A
+  text setting that a later release adds stays hidden until someone puts it on
+  the list. An endpoint, a URL, and an MCP server argument are not on the list,
+  because an operator can put a credential in them.
+- The name rules apply before the list. They hide each value that
+  `secrets.json` holds, each value under a credential name, and each value
+  under `Providers:<name>:VendorOptions`. They apply to each source, because an
+  environment value can also be a credential.
 
 A later PR adds two sources: the code default of a key that no layer holds, and
 the origin of a derived value. The tool audience profiles and the shell mode
