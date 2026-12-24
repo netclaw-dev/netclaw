@@ -58,7 +58,7 @@ internal sealed class SessionModelContext
     private readonly SessionRecallManager _recall = new();
     private InspectionIntent? _inspection;
     private readonly PromptDiagnostics _diagnostics = new();
-    private readonly bool _repeatStartupIndexes;
+    private readonly SessionTuning _tuning;
     private bool _startupContextInjected;
     private string? _overlay;
     private ToolExposureDiagnostic? _lastExposure;
@@ -87,14 +87,14 @@ internal sealed class SessionModelContext
         SessionToolServices? tools,
         DiscoveredToolCache discoveredTools,
         ModelModality inputModalities,
-        ILoggingAdapter log,
-        bool repeatStartupIndexes = false)
+        SessionTuning tuning,
+        ILoggingAdapter log)
     {
         _sessionId = sessionId;
         _storage = storage;
         _promptProvider = services.PromptProvider;
         _contextLayers = services.ContextLayers;
-        _repeatStartupIndexes = repeatStartupIndexes;
+        _tuning = tuning;
         _snapshots = services.WorkingContextSnapshots;
         _recallCoordinator = memory?.RecallCoordinator ?? NullMemoryRecallCoordinator.Instance;
         _memoryConfig = memory?.MemoryConfig ?? new MemoryConfig();
@@ -278,7 +278,7 @@ internal sealed class SessionModelContext
             ToolNameToLlmFacing: _fullRegistry is null ? null : _fullRegistry.ToLlmFacingName,
             SupportedInputModalities: _inputModalities)
         {
-            RepeatStartupIndexes = _repeatStartupIndexes
+            RepeatStartupIndexes = _tuning.RepeatStartupIndexes
         };
 
     private IReadOnlyList<AITool> ResolveExposedTools(EffectiveTrustContext? toolTrust)
