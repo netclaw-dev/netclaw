@@ -4,6 +4,7 @@
 // </copyright>
 // -----------------------------------------------------------------------
 using Akka.Actor;
+using Akka.Event;
 using Akka.Persistence;
 using Netclaw.Actors.Authorization.Consent;
 using Netclaw.Actors.Protocol;
@@ -78,10 +79,7 @@ public sealed class RecoveredApprovalLogTests : ApprovalWaitTestBase
         var answered = request with { CallId = AnsweredCall, AuthorizationAttemptId = "auth-answered" };
         await SeedJournalAsync(sessionId, answered, Resolved(answered));
 
-        await EventFilter.Info(contains: "Tool approval requested").ExpectAsync(0, async () =>
-        {
-            await JoinNewSubscriberAsync(sessionId);
-        }, TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await AssertRecoveryLogsNoApprovalRequestAsync(sessionId, runsNoticeTurn: false);
     }
 
     // Regression guard (passes before the fix): an answer that reaches the recovered session for an answered,
@@ -149,10 +147,7 @@ public sealed class RecoveredApprovalLogTests : ApprovalWaitTestBase
 
         await SeedJournalAsync(sessionId, journal.ToArray());
 
-        await EventFilter.Info(contains: "Tool approval requested").ExpectAsync(0, async () =>
-        {
-            await JoinNewSubscriberAsync(sessionId);
-        }, TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await AssertRecoveryLogsNoApprovalRequestAsync(sessionId, runsNoticeTurn: true);
     }
 
     // The stashed answer runs right after RecoveryCompleted, before the RecoverChildRuns self message. The child entry
@@ -272,6 +267,45 @@ public sealed class RecoveredApprovalLogTests : ApprovalWaitTestBase
             Assert.True(await LatestSnapshotSequenceNrAsync(sessionId) >= last,
                 "A snapshot must cover the whole journal after recovery.");
         }, TimeSpan.FromSeconds(10), cancellationToken: TestContext.Current.CancellationToken);
+    }
+
+    // Joins the recovered session and fails on a "Tool approval requested" line until the recovery work ends. The
+    // session logs the recovery lines before it handles the first join. A notice turn is part of the recovery work when
+    // the journal holds a child run with no consumed result notice. The session queues its child recovery before it
+    // answers the first join, so it handles the second join after that recovery. The log line of each join therefore
+    // ends one search, and no wait for a deadline is necessary.
+    private async Task AssertRecoveryLogsNoApprovalRequestAsync(SessionId sessionId, bool runsNoticeTurn)
+    {
+        var logs = CreateTestProbe("approval-log-reader");
+        Sys.EventStream.Subscribe(logs.Ref, typeof(Info));
+        try
+        {
+            var subscriber = await JoinNewSubscriberAsync(sessionId);
+            await AssertNoApprovalRequestBeforeJoinLineAsync(logs, subscriber);
+            if (runsNoticeTurn)
+                await ExpectTurnsAsync(subscriber, 1);
+            await AssertNoApprovalRequestBeforeJoinLineAsync(logs, await JoinNewSubscriberAsync(sessionId));
+        }
+        finally
+        {
+            Sys.EventStream.Unsubscribe(logs.Ref);
+        }
+    }
+
+    // Reads the log lines up to the join line of the subscriber.
+    private static async Task AssertNoApprovalRequestBeforeJoinLineAsync(
+        Akka.TestKit.TestProbe logs, Akka.TestKit.TestProbe subscriber)
+    {
+        while (true)
+        {
+            var info = await logs.ExpectMsgAsync<Info>(ColdRecoveryCeiling,
+                cancellationToken: TestContext.Current.CancellationToken);
+            var line = info.Message?.ToString() ?? string.Empty;
+            Assert.DoesNotContain("Tool approval requested", line, StringComparison.Ordinal);
+            if (line.Contains(subscriber.Ref.Path.Name, StringComparison.Ordinal)
+                && line.Contains(" joined (filter=", StringComparison.Ordinal))
+                return;
+        }
     }
 
     private async Task SeedFourCallsAsync(SessionId sessionId, bool includeOpenParentCall = true)
