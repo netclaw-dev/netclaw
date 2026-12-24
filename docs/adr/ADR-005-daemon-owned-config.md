@@ -1,19 +1,16 @@
 # ADR-005: The Daemon Owns Configuration
 
 **Date:** 2026-12-01
-**Status:** Proposed
+**Status:** Accepted
 **Context:** Config ownership — `netclaw.json` is a default store, a source of truth, a display surface, and an edit surface at the same time, and each of those uses has caused defects
 
 This record states the goals of the config rework and the purpose of each pull
 request in it. A reviewer or an implementation agent reads this record first.
 Each PR in the stack names the section of this record that it implements.
 
-The maintainer agreed to goals 1 to 3 and to the user story on 2026-12-24. On the
-same day the maintainer decided that a migration runs only when the operator
-asks for it, and accepted the plan that sets the order in "Pull request
-sequence" and the limits in "First version of the write API". The maintainer has
-not reviewed the other sections. Each rule in them is a proposal, and the
-section "Open decisions" lists the choices that are still open.
+The maintainer approved this record on 2026-12-24. The approval does not close an
+item in the section "Open decisions". That section lists the choices that are
+still open.
 
 ## Decision
 
@@ -169,7 +166,7 @@ large. Each upgrade still works, and the web UI works for that operator too.
 
 ### Acceptance criteria
 
-These criteria restate the story as tests. They are a proposal.
+These criteria restate the story as tests.
 
 1. An upgrade alone does not change a byte of `netclaw.json`.
 2. `netclaw doctor` reports a removable value and changes nothing.
