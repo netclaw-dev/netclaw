@@ -330,34 +330,28 @@ internal static partial class NetclawProtoMapper
 
     internal static Proto.ChildRunEventV2Proto ToProto(ChildRunEvent evt)
     {
-        var proto = new Proto.ChildRunEventV2Proto
+        var proto = evt switch
         {
-            SessionId = ToProto(evt.SessionId),
-            RunId = evt.RunId.Value,
-            RecordedAtMs = evt.RecordedAtMs
+            ChildRunEvent.Checkpointed checkpoint => new Proto.ChildRunEventV2Proto
+            {
+                Checkpoint = ToProto(checkpoint.Checkpoint)
+            },
+            ChildRunEvent.CancellationRequested => new Proto.ChildRunEventV2Proto { CancellationRequested = true },
+            ChildRunEvent.TerminalRecorded terminal => new Proto.ChildRunEventV2Proto
+            {
+                Terminal = LegacyCoordinationReplay.ToLegacyTerminal(terminal.Terminal)
+            },
+            ChildRunEvent.Parked parked => new Proto.ChildRunEventV2Proto
+            {
+                Parked = ToProto(parked.Park, parked.Requests.Select(static request => new ChildParkRequest(request, null)))
+            },
+            ChildRunEvent.Resumed => new Proto.ChildRunEventV2Proto { Resumed = true },
+            ChildRunEvent.ResultPrepared =>
+                throw new InvalidDataException("A prepared child result is legacy read-only data. No writer persists it.")
         };
-        switch (evt)
-        {
-            case ChildRunEvent.Checkpointed checkpoint:
-                proto.Checkpoint = ToProto(checkpoint.Checkpoint);
-                break;
-            case ChildRunEvent.CancellationRequested:
-                proto.CancellationRequested = true;
-                break;
-            case ChildRunEvent.TerminalRecorded terminal:
-                proto.Terminal = LegacyCoordinationReplay.ToLegacyTerminal(terminal.Terminal);
-                break;
-            case ChildRunEvent.Parked parked:
-                proto.Parked = ToProto(parked.Park, parked.Requests.Select(static request => new ChildParkRequest(request, null)));
-                break;
-            case ChildRunEvent.Resumed:
-                proto.Resumed = true;
-                break;
-            case ChildRunEvent.ResultPrepared:
-                throw new InvalidDataException("A prepared child result is legacy read-only data. No writer persists it.");
-            default:
-                throw new InvalidDataException("A v2 child event has an unsupported variant.");
-        }
+        proto.SessionId = ToProto(evt.SessionId);
+        proto.RunId = evt.RunId.Value;
+        proto.RecordedAtMs = evt.RecordedAtMs;
         return proto;
     }
 
