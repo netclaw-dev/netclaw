@@ -43,24 +43,53 @@ public sealed class ChannelAccessWriterMutationTests : IDisposable
         Assert.Null(slack["DefaultChannelId"]);
     }
 
-    // The daemon ignores this entry today. The editor does not list it, so a save must not delete it.
-    // The added channel makes the save write the audiences: a save writes only the fields that changed.
+    // The name in AllowedChannelIds admits nothing, but a later lookup would change it to the channel ID.
     [Fact]
-    public async Task A_save_keeps_an_audience_that_the_editor_does_not_list()
+    public async Task The_removal_of_the_default_channel_also_deletes_its_name_from_the_allow_list()
+    {
+        var slack = await SaveAsync("C111", """ "DefaultChannelName": "general", "AllowedChannelIds": ["C111", "general"] """);
+
+        Assert.Equal(["C111"], slack["AllowedChannelIds"]!.AsArray().Select(static id => id!.GetValue<string>()));
+        Assert.Null(slack["DefaultChannelName"]);
+    }
+
+    // The daemon ignores this entry today. The editor does not list it, so a save must not delete it.
+    [Fact]
+    public async Task An_added_channel_changes_no_other_entry()
     {
         var slack = await SaveAsync("C111, C999, C333");
 
+        Assert.Equal(["C111", "C333"], slack["AllowedChannelIds"]!.AsArray().Select(static id => id!.GetValue<string>()));
         Assert.NotNull(slack["ChannelAudiences"]?["C333"]);
         Assert.Equal("public", slack["ChannelAudiences"]?["C222"]?.GetValue<string>());
     }
 
-    private async Task<JsonNode> SaveAsync(string channels)
+    [Fact]
+    public async Task The_removal_of_a_channel_deletes_its_entries()
+    {
+        var slack = await SaveAsync("C999");
+
+        Assert.Null(slack["AllowedChannelIds"]);
+        Assert.Null(slack["ChannelAudiences"]?["C111"]);
+    }
+
+    // The editor shows "#C333" as C333, and it has no row for "dm".
+    [Fact]
+    public async Task The_removal_of_a_channel_deletes_each_form_of_its_ID_only()
+    {
+        var slack = await SaveAsync("C222, C333", """ "AllowedChannelIds": ["C111", "#C111", "C222", "#C333", "dm"] """);
+
+        Assert.Equal(["C222", "#C333", "dm"], slack["AllowedChannelIds"]!.AsArray().Select(static id => id!.GetValue<string>()));
+    }
+
+    private const string TwoChannels =
+        """ "DefaultChannelId": "C999", "AllowedChannelIds": ["C111"], "ChannelAudiences": { "C111": "team", "C222": "public" } """;
+
+    private async Task<JsonNode> SaveAsync(string channels, string stored = TwoChannels)
     {
         var paths = new NetclawPaths(_home);
         paths.EnsureDirectoriesExist();
-        await File.WriteAllTextAsync(paths.NetclawConfigPath, """
-            { "configVersion": 1, "Slack": { "Enabled": true, "DefaultChannelId": "C999", "AllowedChannelIds": ["C111"], "ChannelAudiences": { "C222": "public" } } }
-            """);
+        await File.WriteAllTextAsync(paths.NetclawConfigPath, $$"""{ "configVersion": 1, "Slack": { "Enabled": true, {{stored}} } }""");
         await File.WriteAllTextAsync(paths.SecretsPath, """
             { "configVersion": 1, "Slack": { "BotToken": "xoxb-made-up", "AppToken": "xapp-made-up" } }
             """);

@@ -639,6 +639,41 @@ public sealed class ChannelsConfigNavigationTests : IDisposable
         await run;
     }
 
+    // "," has no user ID, and an empty list admits everyone.
+    [Theory]
+    [InlineData(0, "xoxb-new", "xapp-new", "C111")]
+    [InlineData(1, "discord-new", "11111111111111111")]
+    [InlineData(2, "https://mattermost.example.com", "mattermost-new", "aaaaaaaaaaaaaaaaaaaaaaaaaa")]
+    public async Task First_setup_refuses_a_user_list_without_an_ID(int row, params string[] answers)
+    {
+        WriteEmptyChannelFiles();
+        var app = CreateHeadlessApp(out var input, out var dashboardVm, out var getChannelsVm);
+        OpenChannels(dashboardVm);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var run = app.RunAsync(cts.Token);
+        for (var i = 0; i < row; i++)
+            input.EnqueueKey(ConsoleKey.DownArrow);
+        input.EnqueueKey(ConsoleKey.Enter);
+        foreach (var answer in answers)
+        {
+            input.EnqueueString(answer);
+            input.EnqueueKey(ConsoleKey.Enter);
+        }
+
+        SelectSecondOption(input);                   // no direct messages
+        input.EnqueueKey(ConsoleKey.Enter);          // only specific users
+        await HandledAsync(app, input);
+        var question = getChannelsVm()!.Step.GetHelpText();
+        input.EnqueueString(",");
+        input.EnqueueKey(ConsoleKey.Enter);
+        await HandledAsync(app, input);
+
+        Assert.True(getChannelsVm()!.Step.IsInSubFlow);
+        Assert.Equal(question, getChannelsVm()!.Step.GetHelpText());
+        input.EnqueueKey(ConsoleKey.Q, false, false, true);
+        await run;
+    }
+
     // The setup screen keeps the typed text for a return to an earlier step. A reset must delete it.
     [Theory]
     [InlineData(true)]

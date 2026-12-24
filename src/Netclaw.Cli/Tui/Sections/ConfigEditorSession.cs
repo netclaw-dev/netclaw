@@ -21,11 +21,13 @@ internal sealed class ConfigEditorSession
     private readonly NetclawPaths _paths;
     private readonly ConfigEditorStateStore _stateStore;
     private readonly List<SectionContribution> _secretContributions = [];
+    private readonly string? _configText;
 
     public ConfigEditorSession(NetclawPaths paths)
     {
         _paths = paths;
         _stateStore = new ConfigEditorStateStore(paths);
+        _configText = ReadText(paths.NetclawConfigPath);
         Config = ConfigFileHelper.LoadJsonDict(paths.NetclawConfigPath);
         Secrets = ConfigFileHelper.LoadJsonDict(paths.SecretsPath);
     }
@@ -48,20 +50,65 @@ internal sealed class ConfigEditorSession
         _paths.EnsureDirectoriesExist();
         Config["configVersion"] = EmbeddedSchemaLoader.CurrentSchemaVersion;
         EnsureLoads();
-        ConfigFileHelper.WriteConfigFile(_paths.NetclawConfigPath, Config);
 
+        string? secretsBefore = null;
+        string? secretsAfter = null;
         if (_secretContributions.Count > 0)
         {
             ConfigFileHelper.UpdateSecretsFile(_paths, (secrets, fileExisted) =>
             {
+                secretsBefore = ReadText(_paths.SecretsPath);
                 var changed = false;
                 foreach (var contribution in _secretContributions)
                     changed |= ApplySecretActions(secrets, contribution);
 
                 return changed && (fileExisted || HasUserSecretData(secrets));
             });
+            secretsAfter = ReadText(_paths.SecretsPath);
+        }
+
+        // The access rules are in netclaw.json, so it is the last one: after a failure of the write above, the
+        // screen says "not saved", and no channel or user may have access. After a failure here, secrets.json
+        // gets its old text back for the same reason.
+        try
+        {
+            // Another process can change the access rules after this session read them.
+            if (ReadText(_paths.NetclawConfigPath) != _configText)
+                throw new IOException("netclaw.json changed during the save. Repeat the edit.");
+
+            ConfigFileHelper.WriteConfigFile(_paths.NetclawConfigPath, Config);
+        }
+        catch (Exception ex) when (secretsAfter != secretsBefore)
+        {
+            RestoreSecrets(secretsBefore, secretsAfter, ex);
+            throw;
         }
     }
+
+    private void RestoreSecrets(string? before, string? after, Exception cause)
+    {
+        try
+        {
+            // This gives the lock of the file only. The text goes back as it was, so there is no update to write.
+            ConfigFileHelper.UpdateSecretsFile(_paths, (_, _) =>
+            {
+                if (ReadText(_paths.SecretsPath) != after)
+                    throw new IOException("another process changed the file.");
+
+                if (before is null)
+                    File.Delete(_paths.SecretsPath);
+                else
+                    AtomicFile.WriteAllText(_paths.SecretsPath, before, AtomicFile.HardenOwnerOnly);
+                return false;
+            });
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or TimeoutException)
+        {
+            throw new IOException($"{cause.Message} secrets.json keeps the new secrets: {ex.Message}", cause);
+        }
+    }
+
+    private static string? ReadText(string path) => File.Exists(path) ? File.ReadAllText(path) : null;
 
     // Validate after the version assignment, which can introduce a duplicate key.
     private void EnsureLoads()

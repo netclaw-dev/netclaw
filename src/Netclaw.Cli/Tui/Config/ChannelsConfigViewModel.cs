@@ -5,6 +5,7 @@
 // -----------------------------------------------------------------------
 using System.Diagnostics;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Netclaw.Actors.Channels;
 using Netclaw.Channels;
 using Netclaw.Channels.Slack;
@@ -32,6 +33,9 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
     private readonly ChannelsEditorValidationAdapter _validator = new();
     private readonly WizardContext _context;
     private readonly HashSet<ChannelType> _knownProviders = [];
+
+    // The text of the file that the screen of each type comes from. A type has none after a read that failed.
+    private readonly Dictionary<ChannelType, string> _readTexts = [];
     private readonly Dictionary<ChannelType, ChannelRules> _channelRules = [];
     private readonly Dictionary<ChannelType, Dictionary<string, string>> _savedSetups = [];
     private ChannelType _activeAdapterType = ChannelType.Slack;
@@ -165,12 +169,9 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
                 {
                     OpenChannelPermissionsAfterInitialSetup(completedAdapter);
                     var saved = AutosaveCompletedAction($"{GetAdapterDisplayName(completedAdapter)} channel setup saved.");
-                    var failure = Status.Value;
                     ApplyWaitingLookups();
                     if (saved)
                         StartChannelLookup(completedAdapter, namesMustResolve: false);
-                    else
-                        Status.Value = failure;
                 }
 
                 NotifyContentChanged();
@@ -228,12 +229,17 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
         return true;
     }
 
-    private bool CheckSetup(IEnumerable<ChannelType> types)
+    private ChannelsEditorValidationResult Validate(IEnumerable<ChannelType> types)
     {
         var sections = types.Select(static type => $"{ChannelsConfigPersistenceMapper.SectionOf(type)}.").ToList();
-        var validation = new ChannelsEditorValidationResult(
+        return new ChannelsEditorValidationResult(
             [.. _validator.Validate(ChannelsEditorModel.FromStep(Step)).Issues.Where(issue =>
                 issue.FieldId is null || sections.Exists(section => issue.FieldId.StartsWith(section, StringComparison.Ordinal)))]);
+    }
+
+    private bool CheckSetup(IEnumerable<ChannelType> types)
+    {
+        var validation = Validate(types);
         if (!validation.HasErrors)
             return true;
 
@@ -255,15 +261,33 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
     // Writes the current in-memory Step (tokens + channels + audiences) to disk. The reload
     // that SaveAsync performs afterward is deliberately NOT done here so callers that only
     // touch the persisted shape (e.g. label normalization) keep their live resolution state.
-    private void WriteChannelConfigToDisk(IReadOnlyList<ChannelType> types)
+    private void WriteChannelConfigToDisk(IReadOnlyList<ChannelType> types, bool isLookup = false)
     {
         var session = new ConfigEditorSession(_paths);
-        session.Apply(_mapper.BuildContribution(session.Config, Step, types, _channelRules, _savedSetups, SelectedPosture));
+        if (types.Any(type => !IsOnScreen(type, session.Config) && !IsFirstSetup(type, session.Config)))
+        {
+            // An edit of an older state can give a user or a channel the access back that another process removed.
+            LoadSavedSetup(types);
+            throw new InvalidOperationException("netclaw.json changed. The screen now shows the file. Repeat the edit.");
+        }
+
+        // A first setup has no older state. The posture gives its default audiences, so use the one of now.
+        _context.SelectedPosture = ReadDeploymentPosture(session.Config);
+        session.Apply(_mapper.BuildContribution(session.Config, Step, types, _channelRules, _savedSetups, SelectedPosture, isLookup));
         session.Save();
 
         foreach (var type in types)
+        {
             RememberSavedSetup(type);
+            _readTexts[type] = ChannelsConfigPersistenceMapper.TextOf(type, session.Config);
+        }
     }
+
+    private bool IsFirstSetup(ChannelType type, Dictionary<string, object> config)
+        => !_knownProviders.Contains(type) && !config.ContainsKey(ChannelsConfigPersistenceMapper.SectionOf(type));
+
+    private bool IsOnScreen(ChannelType type, Dictionary<string, object> config)
+        => _readTexts.GetValueOrDefault(type) == ChannelsConfigPersistenceMapper.TextOf(type, config);
 
     // The probe succeeded but some channel names/ids did not resolve. We saved the
     // whole adapter anyway (token + resolved channels + unresolved names kept as-is)
@@ -309,7 +333,10 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
     }
 
     private bool ReloadSavedSetup(IReadOnlyList<ChannelType> types)
-        => ConfigAutosave.Run(
+    {
+        foreach (var type in types)
+            _readTexts.Remove(type);
+        return ConfigAutosave.Run(
             () =>
             {
                 LoadSavedSetup(types);
@@ -318,6 +345,7 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
             Status,
             "Could not read the channel settings",
             RequestRedraw);
+    }
 
     internal bool TryOpenSelectedAdapterManagement()
     {
@@ -347,7 +375,6 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
             return true;
 
         UpdateAdapterPickerSummary(type);
-        AlwaysWrite("Enabled");
         AutosaveCompletedAction($"{GetAdapterDisplayName(type)} {(!wasEnabled ? "enabled" : "disabled")} and saved.");
         NotifyContentChanged();
         return true;
@@ -485,10 +512,11 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
     {
         if (pending.Result is not null)
             SetLastChannelResolution(pending.Type, pending.Result);
-        else
-            Status.Value = new ConfigStatusMessage(pending.Error!, ConfigStatusTone.Warning);
 
+        var before = Status.Value;
         ReconcileResolvedChannels(pending.Type, pending.Probed, pending.Error, pending.Resolved);
+        if (pending.Result is null && ReferenceEquals(before, Status.Value))
+            ReportLookup(pending.Error!, ConfigStatusTone.Warning);
     }
 
     // Carries one off-loop label-resolution outcome to the loop thread. Immutable: the only fields are the
@@ -743,6 +771,20 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
         if (row.IsAction || row.IsDirectMessage)
             return;
 
+        // The daemon admits a direct message without the list. Without its own rule, it gets the audience of "dm".
+        if (_activeAdapterType == ChannelType.Slack
+            && IsSlackDirectMessageId(row.Id)
+            && GetAllowDirectMessages(_activeAdapterType)
+            && GetChannelAudience(_activeAdapterType, "dm", DefaultDirectMessageAudience()) is var directMessages
+            && directMessages > row.Audience)
+        {
+            Status.Value = new ConfigStatusMessage(
+                $"Not removed: without this row, the direct message {row.Id} gets the audience {directMessages} of all direct messages. Lower that one first.",
+                ConfigStatusTone.Error);
+            NotifyContentChanged();
+            return;
+        }
+
         var remaining = GetChannelIds(_activeAdapterType)
             .Where(id => !string.Equals(id, row.Id, StringComparison.Ordinal))
             .ToArray();
@@ -751,7 +793,10 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
 
         UpdateAdapterPickerSummary(_activeAdapterType);
         _channelRowIndex = Clamp(_channelRowIndex, GetChannelRows().Count);
-        AutosaveCompletedAction($"Removed {row.DisplayName} and saved.");
+
+        // The next key must act on the row that the operator still sees, not on the one below it.
+        if (!AutosaveCompletedAction($"Removed {row.DisplayName} and saved."))
+            SelectChannelRow(row, row.Id);
         NotifyContentChanged();
     }
 
@@ -793,10 +838,30 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
             return false;
         }
 
-        var existing = GetChannelIds(_activeAdapterType);
-        var existingSet = new HashSet<string>(existing, StringComparer.Ordinal);
-        var fresh = references.Where(reference => existingSet.Add(reference)).ToList();
-        if (fresh.Count == 0)
+        // The file cannot have a rule for "c111" and one for "C111". The daemon compares the exact text, so a
+        // channel ID replaces its misspelled form, and each other reference gets the spelling that the file has.
+        var rules = _channelRules[_activeAdapterType];
+        var known = GetChannelIds(_activeAdapterType).Concat(rules.StoredIds).ToList();
+        var typedIds = references.Where(IsExactId).ToList();
+        references = [.. references
+            .Select(reference => typedIds.Find(id => id.Equals(reference, StringComparison.OrdinalIgnoreCase))
+                ?? known.Find(id => id == reference)
+                ?? known.Find(id => id.Equals(reference, StringComparison.OrdinalIgnoreCase))
+                ?? reference)
+            .Distinct(StringComparer.Ordinal)];
+        var respelled = GetChannelIds(_activeAdapterType)
+            .Where(id => !references.Contains(id, StringComparer.Ordinal) && !IsChannelId(_activeAdapterType, id))
+            .Select(id => (Old: id, New: references.FirstOrDefault(reference => reference.Equals(id, StringComparison.OrdinalIgnoreCase))))
+            .Where(static pair => pair.New is not null)
+            .ToDictionary(static pair => pair.Old, static pair => pair.New!, StringComparer.Ordinal);
+
+        var existing = GetChannelIds(_activeAdapterType).Select(id => respelled.GetValueOrDefault(id, id)).Distinct(StringComparer.Ordinal).ToList();
+        MoveRulesToIds(_activeAdapterType, respelled);
+
+        // The list can show C1 for a stored "#C1", which the daemon ignores. An add of C1 makes it effective.
+        var corrected = references.Where(reference => rules.UseExactEntry(reference) || respelled.ContainsValue(reference)).ToList();
+        var fresh = references.Except(existing, StringComparer.Ordinal).ToList();
+        if (fresh.Count + corrected.Count == 0)
         {
             Status.Value = new ConfigStatusMessage("Those channels are already configured.", ConfigStatusTone.Neutral);
             NotifyContentChanged();
@@ -827,10 +892,18 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
             _channelRowIndex = lastRow.index;
 
         NotifyContentChanged();
-        var added = fresh.Count == 1
-            ? $"Added {fresh[0]} at the {DefaultChannelAudience()} default and saved."
-            : $"Added {Pluralize(fresh.Count, "channel", "channels")} and saved.";
+        var added = fresh.Count + corrected.Count > 1
+            ? $"Added {Pluralize(fresh.Count + corrected.Count, "channel", "channels")} and saved."
+            : fresh.Count == 1 ? $"Added {fresh[0]} at the {DefaultChannelAudience()} default and saved." : $"Added {corrected[0]} and saved.";
         return AutosaveCompletedAction(CountNamesWithoutId(_activeAdapterType) == 0 ? added : $"{added} Looking up the channel ID...");
+
+        // A Slack name in capitals, such as "GENERAL" or "GPU4", has the form of an ID. A text without a digit is an ID
+        // only when it is long enough. The stored name of the default channel is never one: as DefaultChannelId, it
+        // would admit no channel.
+        bool IsExactId(string reference)
+            => IsChannelId(_activeAdapterType, reference)
+               && !reference.Equals(rules.DefaultChannelName, StringComparison.OrdinalIgnoreCase)
+               && (_activeAdapterType != ChannelType.Slack || reference.Any(char.IsAsciiDigit) || reference.Length >= ShortestSlackId);
     }
 
     // The rules of the direct messages have the key "dm".
@@ -843,7 +916,9 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
     internal void FinishChannelPermissions()
     {
         Screen.Value = ChannelsConfigScreen.AdapterMenu;
-        Status.Value = new ConfigStatusMessage("Done adding channels. Completed changes are already saved.", ConfigStatusTone.Neutral);
+        Status.Value = _knownProviders.Contains(_activeAdapterType)
+            ? new ConfigStatusMessage("Done adding channels. Completed changes are already saved.", ConfigStatusTone.Neutral)
+            : new ConfigStatusMessage($"The {ActiveAdapterName} setup is not saved.", ConfigStatusTone.Error);
         NotifyContentChanged();
     }
 
@@ -858,15 +933,35 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
     internal void ApplyAllowedUsers()
     {
         var userIds = ChannelCsv.ParseCsv(AllowedUsersInput, trimHash: false);
+        if (userIds.Count == 0 && !string.IsNullOrWhiteSpace(AllowedUsersInput))
+        {
+            Status.Value = new ConfigStatusMessage("Not saved: the text has no user ID. Type an ID, or clear the field to admit everyone.", ConfigStatusTone.Error);
+            NotifyContentChanged();
+            return;
+        }
+
+        if (userIds.Count == 0 && _channelRules[_activeAdapterType].AdmitsNoUser)
+        {
+            Status.Value = new ConfigStatusMessage("Not saved: AllowedUserIds in netclaw.json has a blank entry, so nobody has access. Type an ID, or delete it there.", ConfigStatusTone.Error);
+            NotifyContentChanged();
+            return;
+        }
+
         var previousCount = GetAllowedUserIds(_activeAdapterType).Count;
         SetAllowedUserIds(_activeAdapterType, userIds);
-        AlwaysWrite("AllowedUserIds");
+
+        // The page shows the whole list, so a confirmation also replaces a stored form that the daemon does not
+        // match, such as " U1".
+        if (userIds.Count > 0)
+            _savedSetups[_activeAdapterType].Remove($"{ChannelsConfigPersistenceMapper.SectionOf(_activeAdapterType)}.AllowedUserIds");
 
         // The stored audience of direct messages was the choice for the old list. It must not stay above
         // the default of the posture when one user becomes more, or when the empty list admits everyone.
         var message = "Allowed users saved.";
         var directMessageDefault = DefaultDirectMessageAudience();
-        var admitsMore = previousCount == 1 && userIds.Count > 1 || previousCount > 0 && userIds.Count == 0;
+        var admitsMore = previousCount > 0 && userIds.Count == 0
+            || userIds.Count > 1
+                && (_channelRules[_activeAdapterType].AdmitsNoUser || (previousCount > 0 && _channelRules[_activeAdapterType].AdmittedUsers <= 1));
         if (admitsMore
             && _channelRules[_activeAdapterType].Audiences.GetValueOrDefault("dm") is { } current
             && current > directMessageDefault)
@@ -917,7 +1012,6 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
         if (audience != GetChannelAudience(_activeAdapterType, "dm", DefaultDirectMessageAudience()))
             SetChannelAudience(_activeAdapterType, "dm", audience);
         SetAllowDirectMessages(_activeAdapterType, DirectMessagesEnabled);
-        AlwaysWrite("AllowDirectMessages");
         UpdateAdapterPickerSummary(_activeAdapterType);
         Screen.Value = ChannelsConfigScreen.AdapterMenu;
         AutosaveCompletedAction("Direct message settings saved.");
@@ -1143,7 +1237,7 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
             return ChannelAccessOutcome.Blocked(Error(ChannelsEditorFieldPaths.SlackAllowedChannelIds, BuildUnresolvedChannelMessage(result.Unresolved)));
 
         SetChannelIds(ChannelType.Slack, [.. resolvedChannels.Distinct(StringComparer.Ordinal)]);
-        _channelRules[ChannelType.Slack].Rename(remap);
+        MoveRulesToIds(ChannelType.Slack, remap);
         UpdateAdapterPickerSummary(ChannelType.Slack);
         return ChannelAccessOutcome.None;
     }
@@ -1256,7 +1350,7 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
         }
 
         SetChannelIds(type, [.. resolvedChannels.Distinct(StringComparer.Ordinal)]);
-        _channelRules[type].Rename(remap);
+        MoveRulesToIds(type, remap);
         UpdateAdapterPickerSummary(type);
     }
 
@@ -1366,13 +1460,29 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
 
         canonical = [.. canonical.Distinct(StringComparer.Ordinal)];
         var changed = !current.SequenceEqual(canonical, StringComparer.Ordinal);
+        if (changed && !ConfigAutosave.Run(
+                () => IsOnScreen(type, ConfigFileHelper.LoadJsonDict(_paths.NetclawConfigPath)), Status, "Could not read the channel settings", RequestRedraw))
+        {
+            // The names are the ones of an older state. A page with input can be open, so the screen stays as it is.
+            ReportLookup("Channel names not resolved: netclaw.json changed.", ConfigStatusTone.Warning);
+            return;
+        }
+
+        // The check refused this first setup before, so a save now would write a wrong token. The names stay on the
+        // screen, and the save of the corrected setup starts a new lookup.
+        if (changed && !_knownProviders.Contains(type) && Validate([type]).HasErrors)
+        {
+            ReportLookup($"Channel names not resolved: the {GetAdapterDisplayName(type)} setup is not saved.", ConfigStatusTone.Warning);
+            return;
+        }
+
         if (changed)
         {
             var selected = type == _activeAdapterType ? GetChannelRows()[_channelRowIndex] : null;
             SetChannelIds(type, canonical);
-            rules.Rename(remap);
+            MoveRulesToIds(type, remap);
             foreach (var name in dropped)
-                rules.Remove(name);
+                rules.Forget(name);
             if (selected is not null)
                 SelectChannelRow(selected, remap.GetValueOrDefault(selected.Id, selected.Id));
             UpdateAdapterPickerSummary(type);
@@ -1380,7 +1490,9 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
             var saved = ConfigAutosave.Run(
                 () =>
                 {
-                    WriteChannelConfigToDisk([type]);
+                    WriteChannelConfigToDisk([type], isLookup: true);
+                    if (!_knownProviders.Contains(type))
+                        LoadSavedSetup([type]);
                     return true;
                 },
                 Status,
@@ -1388,7 +1500,9 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
                 RequestRedraw);
             if (!saved)
             {
-                ReloadSavedSetup([type]);
+                // A first setup stays, as after a failed save of the operator.
+                if (_knownProviders.Contains(type))
+                    ReloadSavedSetup([type]);
                 return;
             }
 
@@ -1405,22 +1519,29 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
             var reason = string.IsNullOrWhiteSpace(errorMessage)
                 ? "check the name, that the bot is invited, and that it has channel-read scope"
                 : errorMessage;
-            Status.Value = new ConfigStatusMessage(
-                $"Dropped {string.Join(", ", dropped.Select(static c => $"#{c}"))} — {reason}",
-                ConfigStatusTone.Warning);
+            var names = $"Dropped {string.Join(", ", dropped.Select(static c => $"#{c}"))}";
+            ReportLookup($"{names} — {reason}", ConfigStatusTone.Warning, $"{names}.");
         }
         else if (changed)
         {
-            Status.Value = new ConfigStatusMessage(
-                $"Resolved {GetAdapterDisplayName(type)} channels to canonical IDs and saved.",
-                ConfigStatusTone.Neutral);
+            ReportLookup($"Resolved {GetAdapterDisplayName(type)} channels to canonical IDs and saved.", ConfigStatusTone.Neutral);
         }
+    }
+
+    // A lookup can end at any time. Its message must not hide a problem that the operator did not read yet. The
+    // status bar has one row, so the short form of the new message comes first and the earlier one follows.
+    private void ReportLookup(string text, ConfigStatusTone tone, string? shortText = null)
+    {
+        var current = Status.Value;
+        Status.Value = current.Tone is ConfigStatusTone.Error or ConfigStatusTone.Warning
+            ? new ConfigStatusMessage($"{shortText ?? text} {current.Text}", current.Tone)
+            : new ConfigStatusMessage(text, tone);
     }
 
     // Whether a typed reference is already the platform's canonical channel id (the stable ACL key) as
     // opposed to a human display name that must be resolved to one. Mirrors each platform's id format:
     // Slack C…/G…; Discord numeric snowflake; Mattermost 26-char base-32.
-    private static bool IsChannelId(ChannelType type, string reference) => type switch
+    internal static bool IsChannelId(ChannelType type, string reference) => type switch
     {
         ChannelType.Slack => IsSlackChannelId(reference),
         ChannelType.Discord => IsDiscordChannelId(reference),
@@ -1607,7 +1728,6 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
             Step.ToggleAdapter(selectedIndex);
 
         UpdateAdapterPickerSummary(_activeAdapterType);
-        AlwaysWrite("Enabled");
 
         AutosaveCompletedAction($"{ActiveAdapterName} {(enabled ? "enabled" : "disabled")} and saved.");
     }
@@ -1620,6 +1740,12 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
 
     private void UpdateAdapterPickerSummary(ChannelType type)
     {
+        if (!_knownProviders.Contains(type))
+        {
+            Step.SetAdapterSummary(type, "not saved");
+            return;
+        }
+
         if (!Step.IsAdapterEnabled(type))
         {
             Step.SetAdapterSummary(type, "disabled, saved setup");
@@ -1649,17 +1775,19 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
     // Reads only the given types again. Another type can have a first setup that the operator still corrects.
     private void LoadSavedSetup(IReadOnlyList<ChannelType> types)
     {
-        var draft = _mapper.Load(_paths);
+        var config = ConfigFileHelper.LoadJsonDict(_paths.NetclawConfigPath);
+        var drafts = _mapper.Load(_paths, config, types);
         var selected = _channelRules.ContainsKey(_activeAdapterType) ? GetChannelRows()[_channelRowIndex] : null;
-        _context.SelectedPosture = LoadDeploymentPosture(_paths);
+        _context.SelectedPosture = ReadDeploymentPosture(config);
         // "Back" keeps the cursor. A second key in the picker must act on the same type as the first one.
         Step.OnEnter(_context, NavigationDirection.Back);
-        _mapper.ApplyToStep(Step, draft, types);
+        _mapper.ApplyToStep(Step, drafts);
 
         foreach (var type in types)
         {
-            var provider = draft.For(type);
+            var provider = drafts[type];
             _channelRules[type] = provider.Rules;
+            _readTexts[type] = ChannelsConfigPersistenceMapper.TextOf(type, config);
             RememberSavedSetup(type);
             if (provider.IsKnown)
             {
@@ -1677,11 +1805,6 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
             SelectChannelRow(selected, selected.Id);
     }
 
-    // The operator confirmed this field. The next save writes it even when the editor sees no change: the
-    // file can have another value since the last read, or a value that the editor shows in a clean form.
-    private void AlwaysWrite(string field)
-        => _savedSetups[_activeAdapterType].Remove($"{ChannelsConfigPersistenceMapper.SectionOf(_activeAdapterType)}.{field}");
-
     // A later save writes only the fields that differ from this state.
     private void RememberSavedSetup(ChannelType type)
         => _savedSetups[type] = _mapper.DescribeSetup(type, Step, _channelRules[type], SelectedPosture);
@@ -1695,6 +1818,9 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
         if (!rules.Audiences.TryGetValue(channelId, out var audience))
             return defaultAudience;
 
+        if (type == ChannelType.Slack && IsSlackDirectMessageId(channelId))
+            audience ??= rules.Audiences.GetValueOrDefault("dm");
+
         var isDirectMessage = channelId == "dm";
         return audience ?? AudienceResult.Resolve(
             channelId,
@@ -1706,6 +1832,9 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
 
     private void SetChannelAudience(ChannelType type, string channelId, TrustAudience audience)
         => _channelRules[type].Audiences[channelId] = audience;
+
+    private void MoveRulesToIds(ChannelType type, IReadOnlyDictionary<string, string> idsByName)
+        => _channelRules[type].Rename(idsByName, name => GetChannelAudience(type, name, DefaultChannelAudience()));
 
     private bool GetChannelMentionRequired(ChannelType type, string channelId)
         => _channelRules[type].MentionRequired.GetValueOrDefault(channelId);
@@ -1925,10 +2054,22 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
         return 0;
     }
 
+    // The ID of one direct message, such as "D024BE91L". A channel name in capitals, such as "DEV2", is shorter.
+    private static bool IsSlackDirectMessageId(string value)
+        => value.Length >= ShortestSlackId
+           && value[0] is 'D'
+           && value.Any(char.IsAsciiDigit)
+           && value.All(static ch => char.IsAsciiLetterUpper(ch) || char.IsAsciiDigit(ch));
+
+    private const int ShortestSlackId = 9;
+
+    // A direct message in the list has its own rule. A lookup does not find it, and must not delete the rule: the
+    // conversation would get the audience of "dm", which can be higher.
     internal static bool IsSlackChannelId(string value)
-        => value.Length > 1
-           && value[0] is 'C' or 'G'
-           && value.Skip(1).All(static ch => char.IsUpper(ch) || char.IsDigit(ch));
+        => IsSlackDirectMessageId(value)
+           || (value.Length > 1
+               && value[0] is 'C' or 'G'
+               && value.Skip(1).All(static ch => char.IsUpper(ch) || char.IsDigit(ch)));
 
     private static string? Normalize(string? value)
         => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
@@ -1976,9 +2117,9 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
     // Channels only consumes posture for channel/DM audience ACL defaults, where Public is the safe
     // restrictive default. Throwing here previously made the entire Channels page inaccessible on a
     // value the Security page reads without crashing.
-    private static DeploymentPosture LoadDeploymentPosture(NetclawPaths paths)
+    private static DeploymentPosture ReadDeploymentPosture(Dictionary<string, object> config)
     {
-        DeploymentPostureReader.TryRead(ConfigFileHelper.LoadJsonDict(paths.NetclawConfigPath), out var posture, out _);
+        DeploymentPostureReader.TryRead(config, out var posture, out _);
         return posture;
     }
 }
@@ -2050,23 +2191,30 @@ internal sealed class ChannelsConfigPersistenceMapper
 
     internal static string SectionOf(ChannelType type) => ChannelSpecs[type].ConfigSection;
 
-    internal ChannelsConfigDraft Load(NetclawPaths paths)
+    /// <summary>
+    /// The part of the file that the screen of <paramref name="type"/> comes from. The posture gives the
+    /// default audiences.
+    /// </summary>
+    internal static string TextOf(ChannelType type, Dictionary<string, object> config)
+        => JsonSerializer.Serialize(new[] { config.GetValueOrDefault(SectionOf(type)), config.GetValueOrDefault("Security") });
+
+    // Another type can have a value that the editor cannot read. That is no reason to stop an edit of this one.
+    internal IReadOnlyDictionary<ChannelType, ChannelProviderDraft> Load(NetclawPaths paths, Dictionary<string, object> config, IReadOnlyList<ChannelType> types)
     {
-        var config = ConfigFileHelper.LoadJsonDict(paths.NetclawConfigPath);
         var secrets = ConfigFileHelper.LoadJsonDict(paths.SecretsPath);
-        return new ChannelsConfigDraft
+        return types.ToDictionary(static type => type, ChannelProviderDraft (type) => type switch
         {
-            Slack = LoadSlack(paths, config, secrets),
-            Discord = LoadDiscord(paths, config, secrets),
-            Mattermost = LoadMattermost(paths, config, secrets)
-        };
+            ChannelType.Slack => LoadSlack(paths, config, secrets),
+            ChannelType.Discord => LoadDiscord(paths, config, secrets),
+            ChannelType.Mattermost => LoadMattermost(paths, config, secrets),
+            _ => throw new ArgumentOutOfRangeException(nameof(types), type, "The channel editor does not support this type.")
+        });
     }
 
-    internal void ApplyToStep(ChannelPickerStepViewModel step, ChannelsConfigDraft draft, IReadOnlyList<ChannelType> types)
+    internal void ApplyToStep(ChannelPickerStepViewModel step, IReadOnlyDictionary<ChannelType, ChannelProviderDraft> drafts)
     {
-        foreach (var type in types)
+        foreach (var (type, provider) in drafts)
         {
-            var provider = draft.For(type);
             step.LoadAdapterState(type, provider.Enabled, summary: null, vm => Apply(vm, provider), provider.IsKnown);
         }
     }
@@ -2095,23 +2243,32 @@ internal sealed class ChannelsConfigPersistenceMapper
         IReadOnlyList<ChannelType> types,
         IReadOnlyDictionary<ChannelType, ChannelRules> rules,
         IReadOnlyDictionary<ChannelType, Dictionary<string, string>> savedSetups,
-        DeploymentPosture posture)
+        DeploymentPosture posture,
+        bool isLookup)
     {
         var fields = new List<SectionFieldAction>();
         var secrets = new List<SectionSecretAction>();
         foreach (var type in types)
         {
-            var changed = BuildSetup(type, step, rules[type], posture)
-                .Where(field => savedSetups[type].GetValueOrDefault(field.Path) != Describe(field))
-                .ToList();
+            var changed = new List<SectionFieldAction>();
+            foreach (var field in BuildSetup(type, step, rules[type], posture))
+            {
+                var saved = savedSetups[type].GetValueOrDefault(field.Path);
+                if (saved is null && !IsInFile(field, config))
+                    changed.Add(field);
+                else if (saved is not null && saved != Describe(field))
+                    changed.Add(ApplyEditToFile(field, saved, config));
+            }
 
             var typeSecrets = new List<SectionSecretAction>();
             AddSecrets(typeSecrets, type, step);
             secrets.AddRange(typeSecrets);
 
             // Socket Mode is the default and the only transport. An explicit false stops the channel, so
-            // an edit of an enabled Slack setup removes it. An existing true stays as it is.
+            // an edit of an enabled Slack setup removes it. An existing true stays as it is. A lookup is not an
+            // edit: it runs when the operator only opens the list.
             if (type == ChannelType.Slack
+                && !isLookup
                 && (changed.Count > 0 || typeSecrets.Exists(static secret => secret.Action == SectionSecretActionKind.Set))
                 && step.IsAdapterEnabled(type)
                 && ConfigFileHelper.TryGetPathValue(config, ConfigFileHelper.ResolveExistingKeyPath(config, "Slack.SocketMode"), out var socketMode)
@@ -2158,6 +2315,65 @@ internal sealed class ChannelsConfigPersistenceMapper
 
     private static string Describe(SectionFieldAction field) => JsonSerializer.Serialize(field);
 
+    private static bool IsInFile(SectionFieldAction field, Dictionary<string, object> config)
+        => ConfigFileHelper.TryGetPathValue(config, field.Path, out var value)
+            ? field.Action == SectionFieldActionKind.Set && JsonSerializer.Serialize(value) == JsonSerializer.Serialize(field.Value)
+            : field.Action == SectionFieldActionKind.Delete;
+
+    // The file can have an entry that the screen shows in another form, such as "#C1", or that it does not show,
+    // such as the audience of one direct message. A write of the shown entries would change the access of
+    // those. Thus a save changes only the entries that the operator changed.
+    private static SectionFieldAction ApplyEditToFile(SectionFieldAction edited, string saved, Dictionary<string, object> config)
+    {
+        var name = edited.Path[(edited.Path.IndexOf('.', StringComparison.Ordinal) + 1)..];
+        var isList = name is "AllowedChannelIds" or "AllowedUserIds";
+        if (!isList && name is not ("ChannelAudiences" or "MentionRequiredInThreadByChannel"))
+            return edited;
+
+        var before = Entries(JsonNode.Parse(saved)![nameof(SectionFieldAction.Value)]);
+        var after = Entries(JsonSerializer.SerializeToNode(edited.Value));
+        if (isList)
+        {
+            // The removal of C1 removes each entry with C1, also "#C1", "c1", and "C1, C2". For the last one the
+            // edit has C2 as a new entry.
+            var trimHash = name == "AllowedChannelIds";
+            var removed = Ids(before.Keys).Except(Ids(after.Keys), StringComparer.Ordinal).ToList();
+            var stored = GetStringArray(config, edited.Path)
+                .Where(entry => after.ContainsKey(entry)
+                    || (!before.ContainsKey(entry) && !Ids([entry]).Intersect(removed, StringComparer.OrdinalIgnoreCase).Any()))
+                .ToList();
+            string[] values = [.. stored, .. after.Keys.Where(entry => !before.ContainsKey(entry) && !stored.Contains(entry, StringComparer.Ordinal))];
+            return values.Length > 0
+                ? new SectionFieldAction(edited.Path, SectionFieldActionKind.Set, values)
+                : new SectionFieldAction(edited.Path, SectionFieldActionKind.Delete);
+
+            IEnumerable<string> Ids(IEnumerable<string> entries) => entries.SelectMany(entry => ChannelCsv.ParseCsv(entry, trimHash));
+        }
+
+        var map = ConfigFileHelper.TryGetPathValue(config, edited.Path, out var value) && value is Dictionary<string, object> current
+            ? new Dictionary<string, object>(current, StringComparer.Ordinal)
+            : [];
+        foreach (var key in before.Keys.Union(after.Keys, StringComparer.Ordinal))
+        {
+            // The daemon refuses a file with two spellings of one key, so both calls replace each spelling.
+            if (!after.TryGetValue(key, out var entry))
+                ApprovalOverrideKeys.Remove(map, key);
+            else if (entry != before.GetValueOrDefault(key))
+                ApprovalOverrideKeys.Set(map, key, JsonSerializer.Deserialize<JsonElement>(entry));
+        }
+
+        return map.Count > 0
+            ? new SectionFieldAction(edited.Path, SectionFieldActionKind.Set, map)
+            : new SectionFieldAction(edited.Path, SectionFieldActionKind.Delete);
+
+        static Dictionary<string, string> Entries(JsonNode? node) => node switch
+        {
+            JsonArray list => list.ToDictionary(static item => item!.GetValue<string>(), static _ => string.Empty, StringComparer.Ordinal),
+            JsonObject pairs => pairs.ToDictionary(static pair => pair.Key, static pair => pair.Value!.ToJsonString(), StringComparer.Ordinal),
+            _ => new Dictionary<string, string>(StringComparer.Ordinal)
+        };
+    }
+
     private static List<SectionFieldAction> BuildSetup(ChannelType type, ChannelPickerStepViewModel step, ChannelRules rules, DeploymentPosture posture)
     {
         // The picker (Step.IsAdapterEnabled) is the single source of truth for "is this adapter enabled?" —
@@ -2195,7 +2411,7 @@ internal sealed class ChannelsConfigPersistenceMapper
             var userIds = restrictToUsers ? ChannelCsv.ParseCsv(usersInput, trimHash: false) : [];
 
             fields.Add(new SectionFieldAction($"{section}.AllowDirectMessages", SectionFieldActionKind.Set, allowDirectMessages));
-            SetArrayOrDelete(fields, $"{section}.AllowedChannelIds", [.. channelIds.Where(id => !rules.IsDefaultOnly(id))]);
+            SetArrayOrDelete(fields, $"{section}.AllowedChannelIds", [.. channelIds.Where(rules.IsInAllowedList).Select(rules.StoredEntry).Distinct(StringComparer.Ordinal)]);
             AddDefaultChannel(fields, section, channelIds, rules);
             SetArrayOrDelete(fields, $"{section}.AllowedUserIds", userIds);
             SetDictionaryOrDelete(fields, $"{section}.ChannelAudiences", BuildAudienceMap(channelIds, userIds, allowDirectMessages, rules, posture));
@@ -2243,7 +2459,7 @@ internal sealed class ChannelsConfigPersistenceMapper
         var hasAppToken = HasSecret(paths, secrets, "Slack.AppToken");
         var sectionPresent = SectionPresent(config, "Slack");
         var allowDirectMessages = GetBool(config, "Slack.AllowDirectMessages", defaultValue: false);
-        var (channels, rules) = ReadConversations(config, "Slack", allowDirectMessages);
+        var (channels, rules) = ReadConversations(config, ChannelType.Slack, allowDirectMessages);
         return new SlackChannelDraft
         {
             IsKnown = sectionPresent || hasBotToken || hasAppToken,
@@ -2265,7 +2481,7 @@ internal sealed class ChannelsConfigPersistenceMapper
         var hasBotToken = HasSecret(paths, secrets, "Discord.BotToken");
         var sectionPresent = SectionPresent(config, "Discord");
         var allowDirectMessages = GetBool(config, "Discord.AllowDirectMessages", defaultValue: false);
-        var (channels, rules) = ReadConversations(config, "Discord", allowDirectMessages);
+        var (channels, rules) = ReadConversations(config, ChannelType.Discord, allowDirectMessages);
         return new DiscordChannelDraft
         {
             IsKnown = sectionPresent || hasBotToken,
@@ -2286,7 +2502,7 @@ internal sealed class ChannelsConfigPersistenceMapper
         var hasBotToken = HasSecret(paths, secrets, "Mattermost.BotToken");
         var sectionPresent = SectionPresent(config, "Mattermost");
         var allowDirectMessages = GetBool(config, "Mattermost.AllowDirectMessages", defaultValue: false);
-        var (channels, rules) = ReadConversations(config, "Mattermost", allowDirectMessages);
+        var (channels, rules) = ReadConversations(config, ChannelType.Mattermost, allowDirectMessages);
         return new MattermostChannelDraft
         {
             IsKnown = sectionPresent || hasBotToken,
@@ -2427,9 +2643,6 @@ internal sealed class ChannelsConfigPersistenceMapper
             "dm",
             allowDirectMessages ? ChannelAudienceDefaults.ForDirectMessage(posture, userIds.Count) : null));
 
-        foreach (var (conversationId, audience) in rules.UnlistedAudiences)
-            Add(conversationId, audience);
-
         return map;
 
         void Add(string conversationId, TrustAudience? audience)
@@ -2471,9 +2684,11 @@ internal sealed class ChannelsConfigPersistenceMapper
     // the channel that DefaultChannelName names when there is no ID.
     private static (IReadOnlyList<string> Channels, ChannelRules Rules) ReadConversations(
         Dictionary<string, object> config,
-        string sectionName,
+        ChannelType type,
         bool allowDirectMessages)
     {
+        var sectionName = SectionOf(type);
+
         // The rules of the direct messages have the key "dm", and no channel has this ID.
         var allowed = GetStringArray(config, $"{sectionName}.AllowedChannelIds").Where(static id => !ChannelRules.IsDirectMessages(id)).ToList();
         var defaultId = GetString(config, $"{sectionName}.DefaultChannelId");
@@ -2488,15 +2703,32 @@ internal sealed class ChannelsConfigPersistenceMapper
             defaultChannel = defaultName = null;
         }
 
+        // The daemon ignores the letter case of a rule key, so "c111" and "C111" have one rule. Only the exact ID
+        // admits a channel. A row for the other spelling would change the rule of that channel.
+        var defaultIsId = defaultName is null && defaultChannel is not null && ChannelsConfigViewModel.IsChannelId(type, defaultChannel);
+        var listed = ChannelCsv.ParseCsv(string.Join(',', allowed), trimHash: true);
         var channels = ChannelCsv.ParseCsv(string.Join(',', [.. allowed, defaultChannel]), trimHash: true);
+        channels.RemoveAll(id => id != defaultChannel && (IsMisspelled(id, defaultIsId ? defaultChannel : null)
+            || allowed.Exists(other => other != defaultChannel && ChannelsConfigViewModel.IsChannelId(type, other) && IsMisspelled(id, other))));
         var stored = GetChannelAudiences(config, $"{sectionName}.ChannelAudiences");
+        var userEntries = GetStringArray(config, $"{sectionName}.AllowedUserIds");
         var rules = new ChannelRules
         {
             DefaultChannel = defaultChannel,
             DefaultChannelName = defaultName,
+            ListedDefaultChannel = listed.Exists(id => id == defaultChannel || (defaultIsId && IsMisspelled(id, defaultChannel))) ? defaultChannel : null,
             DefaultChannelIsExtra = defaultName is not null || !allowed.Contains(defaultChannel, StringComparer.Ordinal),
-            MentionRequired = GetChannelMentionRequired(config, $"{sectionName}.MentionRequiredInThreadByChannel")
+            MentionRequired = GetChannelMentionRequired(config, $"{sectionName}.MentionRequiredInThreadByChannel"),
+            AdmittedUsers = userEntries.Distinct(StringComparer.Ordinal).Count(static entry => ChannelCsv.ParseCsv(entry, trimHash: false).SequenceEqual([entry], StringComparer.Ordinal)),
+            AdmitsNoUser = userEntries.Count == 0
+                && ConfigFileHelper.TryGetPathValue(config, $"{sectionName}.AllowedUserIds", out var users) && users is object[] { Length: > 0 }
         };
+
+        foreach (var entry in allowed)
+        {
+            foreach (var id in ChannelCsv.ParseCsv(entry, trimHash: true).Where(id => !allowed.Contains(id, StringComparer.Ordinal) && !rules.IsDefaultOnly(id)))
+                rules.OtherEntries.TryAdd(id, entry);
+        }
 
         foreach (var conversationId in allowDirectMessages ? [.. channels, "dm"] : channels)
             rules.Audiences[conversationId] = null;
@@ -2511,6 +2743,8 @@ internal sealed class ChannelsConfigPersistenceMapper
         }
 
         return (channels, rules);
+
+        static bool IsMisspelled(string id, string? channelId) => id != channelId && id.Equals(channelId, StringComparison.OrdinalIgnoreCase);
     }
 
     private static IReadOnlyList<string> GetStringArray(Dictionary<string, object> config, string path)
@@ -2601,21 +2835,6 @@ internal sealed class ChannelsConfigPersistenceMapper
         => count == 1 ? $"1 {singular}" : $"{count} {plural}";
 }
 
-internal sealed class ChannelsConfigDraft
-{
-    public required SlackChannelDraft Slack { get; init; }
-    public required DiscordChannelDraft Discord { get; init; }
-    public required MattermostChannelDraft Mattermost { get; init; }
-
-    public ChannelProviderDraft For(ChannelType type) => type switch
-    {
-        ChannelType.Slack => Slack,
-        ChannelType.Discord => Discord,
-        ChannelType.Mattermost => Mattermost,
-        _ => throw new ArgumentOutOfRangeException(nameof(type), type, "The channel editor does not support this type.")
-    };
-}
-
 internal abstract class ChannelProviderDraft
 {
     public bool IsKnown { get; init; }
@@ -2641,6 +2860,38 @@ internal sealed class ChannelRules
 
     public Dictionary<string, bool> MentionRequired { get; init; } = new(StringComparer.Ordinal);
 
+    /// <summary>
+    /// The entry of <c>AllowedChannelIds</c> for each channel that the list has only in another form, such as
+    /// "#C1" or "C1, C2". The daemon ignores such an entry. The default channel has access without the list, and
+    /// an exact entry would raise its audience, so it is not in this map.
+    /// </summary>
+    public Dictionary<string, string> OtherEntries { get; } = new(StringComparer.Ordinal);
+
+    public string StoredEntry(string channelId) => OtherEntries.GetValueOrDefault(channelId, channelId);
+
+    /// <summary>True when the user list has only blank entries. The daemon then admits nobody.</summary>
+    public bool AdmitsNoUser { get; init; }
+
+    /// <summary>The number of users that the daemon admits by the stored list. It ignores an entry such as "U1,U2".</summary>
+    public int AdmittedUsers { get; init; }
+
+    /// <summary>Each channel ID that has a stored rule.</summary>
+    public IEnumerable<string> StoredIds => UnlistedAudiences.Keys.Concat(MentionRequired.Keys);
+
+    /// <summary>
+    /// The next save writes the exact ID in place of the entry in another form. The entry can have more
+    /// channels, and each of them then gets its own entry. False when the channel has no such entry.
+    /// </summary>
+    public bool UseExactEntry(string channelId)
+    {
+        if (!OtherEntries.TryGetValue(channelId, out var entry))
+            return false;
+
+        foreach (var id in OtherEntries.Where(pair => pair.Value == entry).Select(static pair => pair.Key).ToList())
+            OtherEntries.Remove(id);
+        return true;
+    }
+
     /// <summary>The channel that <c>DefaultChannelId</c> or <c>DefaultChannelName</c> admits.</summary>
     public string? DefaultChannel { get; set; }
 
@@ -2653,6 +2904,15 @@ internal sealed class ChannelRules
     /// </summary>
     public bool DefaultChannelIsExtra { get; init; }
 
+    /// <summary>
+    /// The default channel, when <c>AllowedChannelIds</c> has it too, as a name, as "#C1", or as "c1". The daemon ignores
+    /// such an entry, but a later lookup would change the name to the ID. Thus the entry leaves the list together
+    /// with the default channel.
+    /// </summary>
+    public string? ListedDefaultChannel { get; init; }
+
+    public bool IsInAllowedList(string channelId) => !IsDefaultOnly(channelId) || channelId == ListedDefaultChannel;
+
     public bool IsDefaultOnly(string channelId) => DefaultChannelIsExtra && channelId == DefaultChannel;
 
     /// <summary>
@@ -2664,47 +2924,84 @@ internal sealed class ChannelRules
     /// <summary>True for the key that has the rules of the direct messages.</summary>
     public static bool IsDirectMessages(string key) => key.Equals("dm", StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>Forgets the rules of a channel that is no longer in the list.</summary>
+    /// <summary>
+    /// Forgets the rules of a channel that the operator removed. An entry such as "C1, C2" would keep C1 in the file,
+    /// also when C1 has an entry of its own, so the other channels get their own entries.
+    /// </summary>
     public void Remove(string channelId)
+    {
+        foreach (var id in OtherEntries.Where(pair => ChannelCsv.ParseCsv(pair.Value, trimHash: true).Contains(channelId, StringComparer.OrdinalIgnoreCase))
+                     .Select(static pair => pair.Key).ToList())
+        {
+            OtherEntries.Remove(id);
+        }
+
+        Forget(channelId);
+    }
+
+    /// <summary>Forgets the rules of one text of the list. An entry that also has other channels stays as it is.</summary>
+    public void Forget(string channelId)
     {
         if (IsDirectMessages(channelId))
             return;
 
         Audiences.Remove(channelId);
         MentionRequired.Remove(channelId);
+        UseExactEntry(channelId);
     }
 
     /// <summary>
     /// Moves the rules of each channel name to the channel ID that it resolved to. The file must have them
-    /// on the ID. A channel that the list already has keeps its own rules.
+    /// on the ID. A channel that the list already has keeps its own rules. A stored rule of the ID, for which the
+    /// editor has no row, must not give more than the row of the name showed.
     /// </summary>
-    public void Rename(IReadOnlyDictionary<string, string> idsByName)
+    public void Rename(IReadOnlyDictionary<string, string> idsByName, Func<string, TrustAudience> shownAudience)
     {
         foreach (var (name, id) in idsByName)
         {
+            var shown = shownAudience(name);
             var isListed = Audiences.ContainsKey(id);
             var isKnown = Audiences.TryGetValue(name, out var audience);
             var hasMentionRule = MentionRequired.TryGetValue(name, out var mentionRequired);
-            Remove(name);
+            Forget(name);
+
+            // An entry such as "general, C2" gets the ID too. The removal of the channel C1 then also finds this entry.
+            foreach (var (other, entry) in OtherEntries.ToList())
+            {
+                var texts = ChannelCsv.ParseCsv(entry, trimHash: true);
+                if (texts.Contains(name, StringComparer.Ordinal))
+                    OtherEntries[other] = string.Join(", ", texts.Select(text => text == name ? id : text));
+            }
+
+            // The daemon ignores an entry such as "#C1". C1 has access as the default channel, with its own rules, and
+            // an exact entry would raise its audience.
+            var isDefault = name == DefaultChannel;
+            if (isDefault && OtherEntries.Remove(id))
+            {
+                DefaultChannel = id;
+                continue;
+            }
 
             // AllowedChannelIds already has a listed ID, so the default channel admits nothing more.
-            var isDefault = name == DefaultChannel;
             if (isDefault)
                 DefaultChannel = isListed ? null : id;
             if (isListed)
+            {
+                UseExactEntry(id);
                 continue;
+            }
 
             // The daemon already applies the stored rules of the ID to its default channel, and it has no
             // rule by name. For another channel, the rules that the editor showed for the name win.
             var stored = UnlistedAudiences.Remove(id, out var storedAudience) ? storedAudience : (TrustAudience?)null;
-            if (isDefault)
+            if (isDefault && DefaultChannelIsExtra)
             {
                 Audiences[id] = stored;
                 continue;
             }
 
             if (isKnown || stored is not null)
-                Audiences[id] = audience ?? stored;
+                Audiences[id] = audience ?? (stored > shown ? shown : stored);
             if (hasMentionRule)
                 MentionRequired[id] = mentionRequired;
         }
