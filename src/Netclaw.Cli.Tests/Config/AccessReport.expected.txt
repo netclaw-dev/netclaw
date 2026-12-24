@@ -1,0 +1,188 @@
+### no overrides
+Slack: [unlisted] from [unlisted]: channel = denied (channel_not_allowed), direct message = denied (direct_messages_disabled), history = Public
+Slack: enabled = False
+Discord: [unlisted] from [unlisted]: channel = denied (channel_not_allowed), direct message = denied (direct_messages_disabled), history = Public
+Discord: enabled = False
+Mattermost: [unlisted] from [unlisted]: channel = denied (channel_not_allowed), direct message = denied (direct_messages_disabled), history = Public
+Mattermost: enabled = False
+Tools: Personal MCP server [unlisted] = allowed, tools [unlisted]
+Tools: Personal approval = null
+Tools: Personal files = read All, write All, attach All
+Tools: Personal tools = [attach_file, cancel_reminder, delete_webhook, file_edit, file_list, file_read, file_search, file_write, get_reminder_history, list_reminders, list_webhooks, run_reminder, set_reminder, set_webhook, set_working_directory, shell_execute, skill_manage, tool_output_read, web_fetch, web_search]
+Tools: Public MCP server [unlisted] = denied, tools [unlisted]
+Tools: Public approval = null
+Tools: Public files = read [{session_dir}], write [{session_dir}], attach [{session_dir}]
+Tools: Public tools = [attach_file, file_list, file_read, file_search, tool_output_read]
+Tools: Team MCP server [unlisted] = denied, tools [unlisted]
+Tools: Team approval = null
+Tools: Team files = read [{session_dir}], write [{session_dir}], attach [{session_dir}]
+Tools: Team tools = [attach_file, cancel_reminder, file_edit, file_list, file_read, file_search, file_write, get_reminder_history, list_reminders, run_reminder, set_reminder, set_working_directory, skill_manage, tool_output_read, web_fetch, web_search]
+Tools: posture = Public
+Tools: read by each audience = [~/identity, ~/skills, ~/workspaces]
+Tools: shell = Off, denied patterns = []
+Daemon: exposure = Local
+
+### posture Personal
+- Tools: Personal approval = null
++ Tools: Personal approval = {"DefaultMode":"Auto","ToolOverrides":{"shell_execute":"Approval"},"McpServerDefaults":{}}
++ Tools: posture = Personal
+- Tools: posture = Public
++ Tools: shell = HostAllowed, denied patterns = []
+- Tools: shell = Off, denied patterns = []
+
+### posture Team
+- Tools: posture = Public
++ Tools: posture = Team
+
+### posture Public
+
+### posture Personal, saved by an old init
+- Tools: Personal approval = null
++ Tools: Personal approval = {"DefaultMode":"Auto","ToolOverrides":{"shell_execute":"Approval"},"McpServerDefaults":{}}
++ Tools: posture = Personal
+- Tools: posture = Public
++ Tools: shell = HostAllowed, denied patterns = []
+- Tools: shell = Off, denied patterns = []
+
+### posture Team, saved by an old init
+- Tools: posture = Public
++ Tools: posture = Team
+
+### posture Public, saved by an old init
+
+### shell off, denied patterns
+- Tools: Personal approval = null
++ Tools: Personal approval = {"DefaultMode":"Auto","ToolOverrides":{"shell_execute":"Approval"},"McpServerDefaults":{}}
++ Tools: posture = Personal
+- Tools: posture = Public
+- Tools: shell = Off, denied patterns = []
++ Tools: shell = Off, denied patterns = [rm -rf]
+
+### Slack, listed channels and users
++ Slack: [C01] from [U01]: channel = Team as TrustedInternal, direct message = denied (direct_messages_disabled), history = Team
++ Slack: [C01] from [unlisted]: channel = denied (user_not_allowed), direct message = denied (direct_messages_disabled), history = Team
++ Slack: [C02] from [U01]: channel = Public as TrustedInternal, direct message = denied (direct_messages_disabled), history = Public
++ Slack: [C02] from [unlisted]: channel = denied (user_not_allowed), direct message = denied (direct_messages_disabled), history = Public
++ Slack: [unlisted] from [U01]: channel = denied (channel_not_allowed), direct message = denied (direct_messages_disabled), history = Team
+- Slack: enabled = False
++ Slack: enabled = True
+
+### Slack, direct messages as Personal
++ Slack: [C01] from [U01]: channel = Team as TrustedInternal, direct message = Team as TrustedInternal, history = Team
++ Slack: [C01] from [unlisted]: channel = denied (user_not_allowed), direct message = denied (user_not_allowed), history = Team
++ Slack: [dm] from [U01]: channel = denied (channel_not_allowed), direct message = Personal as TrustedInternal, history = Personal
++ Slack: [dm] from [unlisted]: channel = denied (channel_not_allowed), direct message = denied (user_not_allowed), history = Personal
++ Slack: [unlisted] from [U01]: channel = denied (channel_not_allowed), direct message = Personal as TrustedInternal, history = Team
+- Slack: [unlisted] from [unlisted]: channel = denied (channel_not_allowed), direct message = denied (direct_messages_disabled), history = Public
++ Slack: [unlisted] from [unlisted]: channel = denied (channel_not_allowed), direct message = denied (user_not_allowed), history = Public
+- Slack: enabled = False
++ Slack: enabled = True
+
+### Slack, each user, no audiences
++ Slack: [C01] from [unlisted]: channel = Team as UntrustedExternal, direct message = Team as UntrustedExternal, history = Team
++ Slack: [unlisted] from [unlisted]: channel = denied (channel_not_allowed), direct message = Public as UntrustedExternal, history = Public
+- Slack: [unlisted] from [unlisted]: channel = denied (channel_not_allowed), direct message = denied (direct_messages_disabled), history = Public
+- Slack: enabled = False
++ Slack: enabled = True
+
+### Slack, default channel only
++ Slack: [C09] from [U01]: channel = Team as TrustedInternal, direct message = denied (direct_messages_disabled), history = Team
++ Slack: [C09] from [unlisted]: channel = denied (user_not_allowed), direct message = denied (direct_messages_disabled), history = Public
++ Slack: [unlisted] from [U01]: channel = denied (channel_not_allowed), direct message = denied (direct_messages_disabled), history = Team
+- Slack: enabled = False
++ Slack: enabled = True
+
+### Slack, default channel by name
++ Slack: [unlisted] from [U01]: channel = denied (channel_not_allowed), direct message = denied (direct_messages_disabled), history = Team
++ Slack: default channel by name = ops
+- Slack: enabled = False
++ Slack: enabled = True
+
+### Slack, audience for a channel that is not listed
++ Slack: [C01] from [unlisted]: channel = Team as UntrustedExternal, direct message = denied (direct_messages_disabled), history = Team
++ Slack: [C05] from [unlisted]: channel = denied (channel_not_allowed), direct message = denied (direct_messages_disabled), history = Personal
+- Slack: enabled = False
++ Slack: enabled = True
+
+### Slack, audience under a channel name
++ Slack: [C01] from [U01]: channel = Team as TrustedInternal, direct message = Personal as TrustedInternal, history = Team
++ Slack: [C01] from [unlisted]: channel = denied (user_not_allowed), direct message = denied (user_not_allowed), history = Team
++ Slack: [dm] from [U01]: channel = denied (channel_not_allowed), direct message = Personal as TrustedInternal, history = Personal
++ Slack: [dm] from [unlisted]: channel = denied (channel_not_allowed), direct message = denied (user_not_allowed), history = Personal
++ Slack: [general] from [U01]: channel = denied (channel_not_allowed), direct message = Team as TrustedInternal, history = Team
++ Slack: [general] from [unlisted]: channel = denied (channel_not_allowed), direct message = denied (user_not_allowed), history = Team
++ Slack: [unlisted] from [U01]: channel = denied (channel_not_allowed), direct message = Personal as TrustedInternal, history = Team
+- Slack: [unlisted] from [unlisted]: channel = denied (channel_not_allowed), direct message = denied (direct_messages_disabled), history = Public
++ Slack: [unlisted] from [unlisted]: channel = denied (channel_not_allowed), direct message = denied (user_not_allowed), history = Public
+- Slack: enabled = False
++ Slack: enabled = True
+
+### Slack, turned off
++ Slack: [C01] from [unlisted]: channel = Team as UntrustedExternal, direct message = denied (direct_messages_disabled), history = Team
+
+### Slack, names in other letter case
++ Slack: [C01] from [unlisted]: channel = Team as UntrustedExternal, direct message = denied (direct_messages_disabled), history = Team
+- Slack: enabled = False
++ Slack: enabled = True
+
+### Slack, a value that does not bind
+- Slack: [unlisted] from [unlisted]: channel = denied (channel_not_allowed), direct message = denied (direct_messages_disabled), history = Public
+- Slack: enabled = False
++ Slack: the daemon does not start: Failed to convert configuration value 'sometimes' at 'Slack:AllowDirectMessages' to type 'System.Boolean'.
+
+### Discord
++ Discord: [101] from [201]: channel = Team as TrustedInternal, direct message = Team as TrustedInternal, history = Team
++ Discord: [101] from [unlisted]: channel = denied (user_not_allowed), direct message = denied (user_not_allowed), history = Team
++ Discord: [109] from [201]: channel = Team as TrustedInternal, direct message = Personal as TrustedInternal, history = Team
++ Discord: [109] from [unlisted]: channel = denied (user_not_allowed), direct message = denied (user_not_allowed), history = Public
++ Discord: [dm] from [201]: channel = denied (channel_not_allowed), direct message = Personal as TrustedInternal, history = Personal
++ Discord: [dm] from [unlisted]: channel = denied (channel_not_allowed), direct message = denied (user_not_allowed), history = Personal
++ Discord: [unlisted] from [201]: channel = denied (channel_not_allowed), direct message = Personal as TrustedInternal, history = Team
+- Discord: [unlisted] from [unlisted]: channel = denied (channel_not_allowed), direct message = denied (direct_messages_disabled), history = Public
++ Discord: [unlisted] from [unlisted]: channel = denied (channel_not_allowed), direct message = denied (user_not_allowed), history = Public
+- Discord: enabled = False
++ Discord: enabled = True
+
+### Mattermost
++ Mattermost: [ops] from [ann]: channel = Team as TrustedInternal, direct message = denied (direct_messages_disabled), history = Public
++ Mattermost: [ops] from [unlisted]: channel = denied (user_not_allowed), direct message = denied (direct_messages_disabled), history = Public
++ Mattermost: [town] from [ann]: channel = Public as TrustedInternal, direct message = denied (direct_messages_disabled), history = Public
++ Mattermost: [town] from [unlisted]: channel = denied (user_not_allowed), direct message = denied (direct_messages_disabled), history = Public
++ Mattermost: [unlisted] from [ann]: channel = denied (channel_not_allowed), direct message = denied (direct_messages_disabled), history = Public
+- Mattermost: enabled = False
++ Mattermost: enabled = True
+
+### MCP servers and grants
++ Tools: Personal MCP server [docs] = allowed, tools [unlisted]
+- Tools: Personal approval = null
++ Tools: Personal approval = {"DefaultMode":"Auto","ToolOverrides":{"shell_execute":"Approval"},"McpServerDefaults":{}}
++ Tools: Public MCP server [docs] = denied, tools [unlisted]
++ Tools: Team MCP server [docs] = allowed, tools [search]
++ Tools: Team MCP server [unlisted] = denied, tools [search, unlisted]
+- Tools: Team MCP server [unlisted] = denied, tools [unlisted]
++ Tools: posture = Personal
+- Tools: posture = Public
++ Tools: shell = HostAllowed, denied patterns = []
+- Tools: shell = Off, denied patterns = []
+
+### tool lists and approval
+- Tools: Personal approval = null
++ Tools: Personal approval = {"DefaultMode":"Approval","ToolOverrides":{"file_write":"Deny"},"McpServerDefaults":{}}
+- Tools: Public tools = [attach_file, file_list, file_read, file_search, tool_output_read]
++ Tools: Public tools = [web_search]
+
+### file folders
++ Tools: Team files = read [/srv/shared], write All, attach [{session_dir}]
+- Tools: Team files = read [{session_dir}], write [{session_dir}], attach [{session_dir}]
++ Tools: read by each audience = [/srv/public]
+- Tools: read by each audience = [~/identity, ~/skills, ~/workspaces]
+
+### reachable from the network
+- Daemon: exposure = Local
++ Daemon: exposure = TailscaleServe
+
+### an audience that does not exist
++ Slack: [C01] from [unlisted]: channel = denied (invalid_channel_audience:C01=Everyone), direct message = denied (direct_messages_disabled), history = error (invalid_channel_audience:C01=Everyone)
+- Slack: enabled = False
++ Slack: enabled = True
+
