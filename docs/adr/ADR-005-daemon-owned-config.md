@@ -434,7 +434,7 @@ the stack.
 
 | PR | Goal | Visible result |
 | --- | --- | --- |
-| A | Stop saving defaults and unset fields. `doctor` accepts a file with no `Tools` or `Security` section | A new install and a TUI save write fewer lines, with the same effective settings |
+| A ([#2838](https://github.com/netclaw-dev/netclaw/pull/2838)) | Stop saving defaults and unset fields. `doctor` accepts a file with no `Tools` or `Security` section | A new install and a TUI save write fewer lines, with the same effective settings |
 | B | Cleanup on request: `doctor` reports copied defaults, and `doctor --fix` removes them after a preview, a backup, and a comparison | An operator makes an old file small with one command |
 
 **Part 2: read endpoints.** PR 1. **Part 3: write endpoints.** PRs 2a, 3a, 3b,
