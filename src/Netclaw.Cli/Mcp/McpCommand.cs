@@ -1689,13 +1689,8 @@ internal static class McpCommand
             }
 
             var audienceSection = GetOrCreateSection(profilesSection, audienceName);
-            var grants = audienceSection.TryGetValue("McpServerToolGrants", out var existing)
-                && existing is Dictionary<string, object> dict
-                    ? dict
-                    : [];
-
-            grants[serverName.Value] = discoveredTools;
-            audienceSection["McpServerToolGrants"] = grants;
+            var grants = GetOrCreateSection(audienceSection, "McpServerToolGrants");
+            grants[ExistingKey(grants, serverName.Value)] = discoveredTools;
             updated++;
         }
 
