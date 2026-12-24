@@ -21,10 +21,13 @@ on:
 permissions:
   contents: read
 
-# One run per ref (or per PR). A newer run cancels the older one in the same
-# group, so overlapping dev pushes do not pile jobs onto the runner pool.
+# One run per PR. A newer run of the same PR cancels the older run.
+# A push run has its own group for each commit, so a later merge does not
+# cancel it. A cancelled push run shows a failure mark on a commit that no
+# check rejected, and that commit then has no Post-merge Verify result.
+# The push run is small: the test, mutation, and install jobs do not run.
 concurrency:
-  group: pr_validation-${{ github.event.pull_request.number || github.ref }}
+  group: pr_validation-${{ github.event.pull_request.number || (github.event_name == 'push' && github.sha) || github.ref }}
   cancel-in-progress: true
 
 jobs:

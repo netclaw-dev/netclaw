@@ -54,6 +54,10 @@ public sealed class RestartResumeAccordantTests : ApprovalWaitTestBase
         _output = output;
     }
 
+    // A restart drain stops a live model call only after a grace period. The virtual scheduler lets the harness end that
+    // period without a wait for the wall clock.
+    protected override bool UseTestScheduler => true;
+
     private enum Kind { Operator, Finish, Restart, Resume }
 
     private enum Resumed { Resumed, NoOpWhileRunning, NoOpNothingPending, NoOpWhileIdle }
@@ -284,9 +288,13 @@ public sealed class RestartResumeAccordantTests : ApprovalWaitTestBase
                     {
                         var session = await ResolveSessionAsync(sessionId);
                         Watch(session);
-                        var drained = await SessionManager.Ask<DaemonRestartPrepared>(
+                        var drain = SessionManager.Ask<DaemonRestartPrepared>(
                             new PrepareForDaemonRestart(sessionId, "daemon-stop"),
                             TimeSpan.FromSeconds(8), TestContext.Current.CancellationToken);
+                        // The gate holds the model call of a running turn, so only the grace period ends the drain.
+                        if (model.Phase == "Running")
+                            await AdvanceSchedulerUntilCompletedAsync(drain);
+                        var drained = await drain;
                         Sys.Stop(session);
                         await ExpectTerminatedAsync(session, TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
                         reminder = drained.RestartReminder ?? reminder;
@@ -346,6 +354,19 @@ public sealed class RestartResumeAccordantTests : ApprovalWaitTestBase
         FakeChat.NextResponseGate = gate;
         return Task.FromResult(gate);
     }
+
+    // The session arms the grace timer when it handles the drain request, so one advance can come too early. The
+    // harness advances the virtual time until the drain ends.
+    private async Task AdvanceSchedulerUntilCompletedAsync(Task drain)
+        => await AwaitAssertAsync(
+            () =>
+            {
+                AdvanceScheduler(TimeSpan.FromSeconds(3));
+                Assert.True(drain.IsCompleted, "The restart drain did not end.");
+                return Task.CompletedTask;
+            },
+            TimeSpan.FromSeconds(8),
+            cancellationToken: TestContext.Current.CancellationToken);
 
     private async Task AwaitCallAfterAsync(int callsBefore)
         => await AwaitAssertAsync(
