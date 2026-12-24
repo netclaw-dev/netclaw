@@ -1,12 +1,19 @@
 <Project>
   <!--
-    Capture the UTC build timestamp at evaluation time and embed it as an
-    AssemblyMetadata attribute. The git commit hash is already embedded by
-    Microsoft.SourceLink.GitHub in AssemblyInformationalVersion as
-    "{VersionPrefix}+{full-sha}", so no separate action is needed for it.
+    Embed the UTC build timestamp as an AssemblyMetadata attribute. The git
+    commit hash is already embedded by Microsoft.SourceLink.GitHub in
+    AssemblyInformationalVersion as "{VersionPrefix}+{full-sha}", so no separate
+    action is needed for it.
+
+    Only `dotnet publish` records the time. The CLI sets _IsPublishing for that
+    command, and each shipped binary comes from a publish. A build or a test run
+    gets the constant "local-build". A time value here changes the generated
+    AssemblyInfo of each project on each build, so no project is ever up to
+    date: `dotnet test` after `dotnet build` compiles the solution again.
   -->
   <PropertyGroup>
-    <BuildTimestamp>$([System.DateTime]::UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ"))</BuildTimestamp>
+    <BuildTimestamp Condition="'$(_IsPublishing)' == 'true'">$([System.DateTime]::UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ"))</BuildTimestamp>
+    <BuildTimestamp Condition="'$(_IsPublishing)' != 'true'">local-build</BuildTimestamp>
   </PropertyGroup>
   <ItemGroup>
     <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">

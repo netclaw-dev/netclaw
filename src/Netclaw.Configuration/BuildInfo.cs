@@ -51,8 +51,9 @@ public static class BuildInfo
     public static string CommitHash => ResolveCommitHash(TargetAssembly);
 
     /// <summary>
-    /// UTC build timestamp in ISO-8601 format captured at MSBuild evaluation time,
-    /// or "unknown" if not available.
+    /// UTC time of the publish in ISO-8601 format. A binary that did not come from
+    /// <c>dotnet publish</c> reports "local-build". "unknown" means that the
+    /// attribute is missing.
     /// </summary>
     public static string BuildTimestamp =>
         TargetAssembly.GetCustomAttributes<AssemblyMetadataAttribute>()

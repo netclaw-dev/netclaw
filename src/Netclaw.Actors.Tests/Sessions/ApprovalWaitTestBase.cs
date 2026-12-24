@@ -76,7 +76,9 @@ public abstract class ApprovalWaitTestBase : LlmSessionTestBase
     }
 
     // Parks a tool call on an approval. The session waits for the requester to answer.
-    protected async Task ParkApprovalAsync(SessionId sessionId)
+    protected Task ParkApprovalAsync(SessionId sessionId) => ParkApprovalAsync(sessionId, RequesterSource(Requester));
+
+    protected async Task ParkApprovalAsync(SessionId sessionId, MessageSource source)
     {
         ToolExecutor.GatedTools.Add("shell_execute");
         FakeChat.ToolCallsOnFirstCall =
@@ -87,7 +89,7 @@ public abstract class ApprovalWaitTestBase : LlmSessionTestBase
 
         var first = CreateTestProbe("first-subscriber");
         await JoinAsync(first, sessionId, OutputFilter.Full);
-        await SendAsync(sessionId, "Run git status", RequesterSource(Requester));
+        await SendAsync(sessionId, "Run git status", source);
         await first.ExpectMsgAsync<ToolCallOutput>(
             TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
         await first.ExpectMsgAsync<ToolInteractionRequest>(
@@ -227,6 +229,9 @@ public abstract class ApprovalWaitTestBase : LlmSessionTestBase
     }
 
     protected async Task<long> LatestSnapshotSequenceNrAsync(SessionId sessionId)
+        => (await LatestSnapshotAsync(sessionId))?.Metadata.SequenceNr ?? 0;
+
+    protected async Task<SelectedSnapshot?> LatestSnapshotAsync(SessionId sessionId)
     {
         var probe = CreateTestProbe("snapshot-reader-" + Guid.NewGuid().ToString("N"));
         AkkaPersistence.Instance.Apply(Sys).SnapshotStoreFor(null).Tell(
@@ -234,7 +239,7 @@ public abstract class ApprovalWaitTestBase : LlmSessionTestBase
             probe.Ref);
         var result = await probe.ExpectMsgAsync<LoadSnapshotResult>(
             TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
-        return result.Snapshot?.Metadata.SequenceNr ?? 0;
+        return result.Snapshot;
     }
 
     protected static string? LastUserText(IReadOnlyList<ChatMessage> request)
