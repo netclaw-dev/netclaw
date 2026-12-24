@@ -60,18 +60,18 @@ public static class WebhookRouteEndpointRouteBuilderExtensions
             var routeActor = await actor.GetAsync(ct);
             var response = await routeActor.Ask<RouteResponse>(new GetRoute(routeName), AskTimeout, ct);
 
-            if (!response.Found)
-                return TypedResults.NotFound(new WebhookRouteErrorResponse($"Webhook route '{name}' not found."));
-
-            // The file exists but does not parse. Report it loudly instead of
-            // pretending the route is absent — a corrupt route file fails
-            // delivery closed and the operator needs to see that.
-            if (response.Route is null)
-                return TypedResults.Problem(
-                    detail: $"Webhook route '{response.RouteName.Value}' exists but could not be parsed.",
-                    statusCode: StatusCodes.Status500InternalServerError);
-
-            return TypedResults.Ok(ToDto(response.RouteName.Value, response.Route));
+            return response switch
+            {
+                RouteResponse.Found found => TypedResults.Ok(ToDto(found.RouteName.Value, found.Route)),
+                RouteResponse.NotFound =>
+                    TypedResults.NotFound(new WebhookRouteErrorResponse($"Webhook route '{name}' not found.")),
+                // The file exists but does not parse. Report it loudly instead of
+                // pretending the route is absent — a corrupt route file fails
+                // delivery closed and the operator needs to see that.
+                RouteResponse.Unreadable unreadable => TypedResults.Problem(
+                    detail: $"Webhook route '{unreadable.RouteName.Value}' exists but could not be parsed.",
+                    statusCode: StatusCodes.Status500InternalServerError)
+            };
         })
         .WithName("GetWebhookRoute")
         .WithSummary("Get one webhook route. The response never carries the route secret.");
@@ -99,17 +99,17 @@ public static class WebhookRouteEndpointRouteBuilderExtensions
                 return TypedResults.BadRequest(new WebhookRouteErrorResponse(requestError!));
 
             var routeActor = await actor.GetAsync(ct);
-            var response = await routeActor.Ask<RouteSaved>(command!, AskTimeout, ct);
+            var response = await routeActor.Ask<RouteSaveResponse>(command!, AskTimeout, ct);
 
-            return response.Outcome switch
+            return response switch
             {
-                RouteSaveOutcome.Created or RouteSaveOutcome.Updated =>
-                    TypedResults.Ok(ToDto(response.RouteName.Value, response.Route!)),
-                RouteSaveOutcome.AuthorityRejected => TypedResults.Problem(
-                    detail: response.ErrorMessage,
+                RouteSaveResponse.Stored stored =>
+                    TypedResults.Ok(ToDto(stored.RouteName.Value, stored.Route)),
+                RouteSaveResponse.AuthorityRejected rejected => TypedResults.Problem(
+                    detail: rejected.Reason,
                     statusCode: StatusCodes.Status403Forbidden),
-                _ => TypedResults.BadRequest(
-                    new WebhookRouteErrorResponse(response.ErrorMessage ?? "Webhook route rejected."))
+                RouteSaveResponse.ValidationRejected rejected =>
+                    TypedResults.BadRequest(new WebhookRouteErrorResponse(rejected.Reason))
             };
         })
         .WithName("UpsertWebhookRoute")
