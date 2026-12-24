@@ -66,7 +66,7 @@ Supported Mattermost settings:
 - `CallbackUrl` - URL Mattermost can reach for interactive button callbacks.
   When set, approvals render as interactive buttons; when unset, approvals use
   the text-reply fallback and no inbound HTTP endpoint is exposed.
-- `DefaultChannelId` - an extra allowed channel ID, beside `AllowedChannelIds`. You do not need it for a channel that `AllowedChannelIds` lists. The setup wizard and the channel editor do not write it. The editor moves an existing value to `AllowedChannelIds` when it saves
+- `DefaultChannelId` - an extra allowed channel ID, beside `AllowedChannelIds`. You do not need it for a channel that `AllowedChannelIds` lists. The setup wizard and the channel editor do not write it. When the editor saves an enabled channel, it moves an existing value to `AllowedChannelIds`
 - `AllowDirectMessages` - defaults to `false` (secure by default)
 - `MentionOnly` - when `true` (default), the bot only responds to messages that
   mention it in non-DM channels

@@ -1077,8 +1077,8 @@ add to it. This applies to `AllowedTools`, `ReadFiles`/`WriteFiles`/`AttachFiles
   not write `Tools.AudienceProfiles`. The daemon computes the profiles from the posture. An
   absent profile is normal and gets the posture default. For the Personal posture, that
   default requires approval for `shell_execute` on Personal.
-- A posture change that overwrites profiles, and "Reset overrides", delete the stored profiles in
-  `netclaw config`. They do not write a copy of the defaults.
+- In `netclaw config`, a posture change that overwrites profiles deletes all stored profiles, and
+  "Reset overrides" deletes the profile of the selected audience. Neither writes a copy of the defaults.
 - The `Tools` and `Security` sections are optional. Without `Security`, the daemon uses the Public
   posture with the shell off, and `netclaw doctor` warns about it.
 - `Slack.SocketMode` defaults to `true`. `DefaultChannelId` allows one more channel, beside

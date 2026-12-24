@@ -61,7 +61,7 @@ Supported Slack settings:
 - `SocketMode` - defaults to `true`, the only supported value, so you do not need to set it
 - `BotToken` - Slack bot token for Web API and auth
 - `AppToken` - Slack app-level token for Socket Mode
-- `DefaultChannelId` - an extra allowed channel ID, beside `AllowedChannelIds`. You do not need it for a channel that `AllowedChannelIds` lists. The setup wizard and the channel editor do not write it. The editor moves an existing value to `AllowedChannelIds` when it saves
+- `DefaultChannelId` - an extra allowed channel ID, beside `AllowedChannelIds`. You do not need it for a channel that `AllowedChannelIds` lists. The setup wizard and the channel editor do not write it. When the editor saves an enabled channel, it moves an existing value to `AllowedChannelIds`
 - `DefaultChannelName` - optional channel name resolved at startup
 - `MentionOnly` - if `true`, plain `message` events require bot mention
 - `MentionRequiredInThreadByChannel` - per-channel map (channel ID → bool); when `true` for a channel, thread replies there require a bot mention even in an active thread, and a mention re-reads the messages held since the last reply; unset channels default to `false`

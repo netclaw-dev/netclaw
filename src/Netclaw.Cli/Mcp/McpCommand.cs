@@ -1175,7 +1175,7 @@ internal static class McpCommand
         var current = JsonSerializer.SerializeToElement(entry);
         void Compare(string label, string property)
         {
-            // The stored entry spells absent fields as null.
+            // An entry from an older version can spell an absent field as null.
             if (existing.ValueKind is not JsonValueKind.Object
                 || !existing.TryGetProperty(property, out var before)
                 || before.ValueKind is JsonValueKind.Null)
@@ -1231,9 +1231,12 @@ internal static class McpCommand
         }
 
         // Change only the Enabled key. A rewrite of the whole entry adds a line for each unset
-        // field, and it drops a value whose key has a different letter case.
+        // field, and it drops a value whose key has a different letter case. Write the exact name
+        // "Enabled": `mcp add` and the Browser Automation screen do not see another spelling, and
+        // `mcp add` would then enable a disabled server again.
         var entry = GetOrCreateSection(mcpServers, serverName.Value);
-        entry[ExistingKey(entry, nameof(McpServerEntry.Enabled))] = enabled;
+        entry.Remove(ExistingKey(entry, nameof(McpServerEntry.Enabled)));
+        entry[nameof(McpServerEntry.Enabled)] = enabled;
 
         WriteConfigFile(paths.NetclawConfigPath, config);
         writer.WriteLine($"{(enabled ? "Enabled" : "Disabled")} MCP server '{serverName.Value}'");
