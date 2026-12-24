@@ -10,11 +10,15 @@ using System.Text.Json;
 using System.Threading.Channels;
 using Microsoft.Data.Sqlite;
 using Netclaw.Configuration;
+using Netclaw.Daemon.Tests.Mcp;
 using Netclaw.Tests.Utilities;
 using Xunit;
 
 namespace Netclaw.Daemon.Tests.Services;
 
+// A cold daemon start must not share the runner with the parallel test pool.
+// See McpSmokeChildProcessCollection for the measured failure.
+[Collection(McpSmokeChildProcessCollection.Name)]
 public sealed class ConfigStartupGapProcessTests
 {
     public static TheoryData<string, StartupEdit> GapEdits => new()
@@ -179,9 +183,12 @@ public sealed class ConfigStartupGapProcessTests
     private sealed class OwnedDaemon : IAsyncDisposable
     {
         private readonly Process _process;
-        private readonly Channel<string> _events = Channel.CreateUnbounded<string>();
+        private readonly Channel<(string Signal, string At)> _events = Channel.CreateUnbounded<(string Signal, string At)>();
         private readonly Task _stdout;
         private readonly Task _stderr;
+        private readonly Task _completion;
+        private readonly Stopwatch _clock = Stopwatch.StartNew();
+        private readonly List<string> _timeline = [];
 
         public LifecycleState State { get; private set; } = new(0, 0, 0, 0, "none");
 
@@ -214,20 +221,49 @@ public sealed class ConfigStartupGapProcessTests
             _process = Process.Start(start) ?? throw new InvalidOperationException("The test daemon did not start.");
             _stdout = ReadEventsAsync(_process.StandardOutput);
             _stderr = ReadEventsAsync(_process.StandardError);
+            _completion = CompleteEventsAsync();
         }
 
         public async Task WaitForAsync(Func<LifecycleState, bool> predicate, CancellationToken token)
         {
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-            timeout.CancelAfter(TimeSpan.FromSeconds(20));
             try
             {
                 while (!predicate(State))
-                    Apply(await _events.Reader.ReadAsync(timeout.Token));
+                    Apply(await _events.Reader.ReadAsync(token));
             }
-            catch (OperationCanceledException) when (!token.IsCancellationRequested)
+            catch (ChannelClosedException closed)
             {
-                Assert.Fail($"The daemon did not reach the lifecycle checkpoint. Counts and host: {State}; exited: {_process.HasExited}.");
+                var cause = closed.InnerException is null
+                    ? "The daemon exited"
+                    : $"The output reader failed ({closed.InnerException.Message})";
+                Assert.Fail($"{cause} before the lifecycle checkpoint. {Describe()}");
+            }
+            catch (OperationCanceledException) when (!TestContext.Current.CancellationToken.IsCancellationRequested)
+            {
+                DrainEvents();
+                Assert.Fail($"The daemon did not reach the lifecycle checkpoint. {Describe()}");
+            }
+        }
+
+        private string Describe()
+            => $"Counts and host: {State}; signals: {string.Join(", ", _timeline)}; now: {Elapsed()}; "
+                + $"exit: {(_process.HasExited ? _process.ExitCode.ToString(CultureInfo.InvariantCulture) : "running")}.";
+
+        private string Elapsed() => $"{_clock.Elapsed.TotalSeconds.ToString("F1", CultureInfo.InvariantCulture)}s";
+
+        // The pipes reach end of file when the daemon exits. No signal can follow,
+        // so a wait must fail at once and must not wait for the test deadline.
+        private async Task CompleteEventsAsync()
+        {
+            try
+            {
+                await Task.WhenAll(_stdout, _stderr);
+                await _process.WaitForExitAsync();
+                _events.Writer.TryComplete();
+            }
+            catch (Exception error)
+            {
+                _events.Writer.TryComplete(error);
             }
         }
 
@@ -237,14 +273,17 @@ public sealed class ConfigStartupGapProcessTests
                 Apply(signal);
         }
 
-        private void Apply(string signal)
+        private void Apply((string Signal, string At) entry)
         {
+            var signal = entry.Signal;
+            _timeline.Add($"{signal}@{entry.At}");
             State = signal switch
             {
                 "migration" => State with { Migrations = State.Migrations + 1 },
                 "watcher" => State with { Watchers = State.Watchers + 1 },
                 "started" => State with { Starts = State.Starts + 1 },
                 "rejected" => State with { Rejections = State.Rejections + 1 },
+                "shell" or "migrated" => State,
                 _ => State with { Host = signal }
             };
         }
@@ -257,6 +296,10 @@ public sealed class ConfigStartupGapProcessTests
                 string? signal = null;
                 if (line.Contains("Running SQLite schema migrations at", StringComparison.Ordinal))
                     signal = "migration";
+                else if (line.Contains("Selected native shell", StringComparison.Ordinal))
+                    signal = "shell";
+                else if (line.Contains("SQLite schema migration complete", StringComparison.Ordinal))
+                    signal = "migrated";
                 else if (line.Contains("Config hot-reload watching:", StringComparison.Ordinal))
                     signal = "watcher";
                 else if (line.Contains("Application started.", StringComparison.Ordinal))
@@ -268,7 +311,7 @@ public sealed class ConfigStartupGapProcessTests
                         .SingleOrDefault(host => line.Contains($"http://{host}:", StringComparison.Ordinal));
 
                 if (signal is not null)
-                    await _events.Writer.WriteAsync(signal);
+                    await _events.Writer.WriteAsync((signal, Elapsed()));
             }
         }
 
@@ -280,7 +323,7 @@ public sealed class ConfigStartupGapProcessTests
                     _process.Kill(entireProcessTree: true);
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
                 await _process.WaitForExitAsync(timeout.Token);
-                await Task.WhenAll(_stdout, _stderr).WaitAsync(timeout.Token);
+                await _completion.WaitAsync(timeout.Token);
             }
             finally
             {

@@ -24,3 +24,12 @@ The estimate uses four characters per token and the base64 size of media.
 The comparison puts tool definitions before messages. It uses process-local hashes and stops at the first different item.
 It cannot detect a partial match inside an item. Providers can change the order, template or content.
 Use the inference server to measure actual tokens, cache hits and eviction.
+
+## Built-in indexes and prefix reuse
+
+Netclaw includes the tool, skill and memory indexes in the system prefix on each model call.
+Each provider checks the current audience again. Changes to access or index content can break prefix reuse.
+Other startup layers appear only at startup and after compaction.
+
+Compare the second request with the first. Check provider cache hits, prefill time and total input tokens.
+Repeated indexes consume context space. Providers can charge for those tokens even on a cache hit.
