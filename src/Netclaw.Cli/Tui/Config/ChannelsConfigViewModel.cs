@@ -44,6 +44,10 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
     // The running lookup of each type. A lookup touches the view-model state on the loop only.
     private readonly Dictionary<ChannelType, (CancellationTokenSource Cancellation, Task Completion)> _lookups = [];
 
+    // The results that came during a first setup.
+    private readonly List<Action> _waitingLookups = [];
+    private bool _isOpen = true;
+
     // Stops the lookups when the editor closes, so that none of them changes disposed state.
     private readonly CancellationTokenSource _lifetimeCts = new();
 
@@ -75,11 +79,32 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
             Paths = paths,
             Registry = new ProviderDescriptorRegistry([]),
             RequestRedraw = RequestRedraw,
-            ExistingConfig = ConfigFileHelper.LoadJsonDictOrNull(paths.NetclawConfigPath),
-            SelectedPosture = LoadDeploymentPosture(paths)
+            ExistingConfig = ConfigFileHelper.LoadJsonDictOrNull(paths.NetclawConfigPath)
         };
 
         LoadSavedSetup();
+    }
+
+    // The route keeps one editor for the session. Another page can change the file between two visits.
+    public override void OnDeactivating()
+    {
+        base.OnDeactivating();
+        _isOpen = false;
+    }
+
+    public override void OnActivated()
+    {
+        base.OnActivated();
+        if (_isOpen)
+            return;
+
+        _isOpen = true;
+        Status.Value = new ConfigStatusMessage(string.Empty, ConfigStatusTone.Neutral);
+        ReloadSavedSetup();
+        Step.CursorIndex = 0;
+        Screen.Value = ChannelsConfigScreen.Picker;
+        IsSaved.Value = false;
+        NotifyContentChanged();
     }
 
     public ChannelPickerStepViewModel Step { get; }
@@ -127,6 +152,13 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
         if (Step.IsInSubFlow)
         {
             var activeAdapter = Step.ActiveAdapterType;
+            if (activeAdapter is { } setup && GetChannelIds(setup).Any(ChannelRules.IsDirectMessages))
+            {
+                SetChannelIds(setup, [.. GetChannelIds(setup).Where(static id => !ChannelRules.IsDirectMessages(id))]);
+                RefuseChannelNamedDm();
+                return;
+            }
+
             if (Step.TryAdvance())
             {
                 if (!Step.IsInSubFlow && activeAdapter is { } completedAdapter)
@@ -134,6 +166,7 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
                     OpenChannelPermissionsAfterInitialSetup(completedAdapter);
                     if (AutosaveCompletedAction($"{GetAdapterDisplayName(completedAdapter)} channel setup saved."))
                         StartChannelLookup(completedAdapter, namesMustResolve: false);
+                    ApplyWaitingLookups();
                 }
 
                 NotifyContentChanged();
@@ -156,6 +189,7 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
         if (Step.IsInSubFlow && Step.TryGoBack())
         {
             Status.Value = new ConfigStatusMessage(string.Empty, ConfigStatusTone.Neutral);
+            ApplyWaitingLookups();
             NotifyContentChanged();
             return;
         }
@@ -165,7 +199,7 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
 
     public async Task<bool> SaveAsync(CancellationToken ct = default)
     {
-        if (!CheckCurrentStep())
+        if (!CheckSetup(ChannelsConfigPersistenceMapper.ChannelTypes))
             return false;
 
         Status.Value = new ConfigStatusMessage("Validating channel access...", ConfigStatusTone.Neutral);
@@ -183,13 +217,19 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
             return false;
         }
 
-        WriteAndReload("Channels saved.", dynamicValidation.Unresolved);
+        var types = ChannelsConfigPersistenceMapper.ChannelTypes
+            .Where(type => _knownProviders.Contains(type) || Step.IsAdapterEnabled(type))
+            .ToList();
+        WriteAndReload(types, "Channels saved.", dynamicValidation.Unresolved);
         return true;
     }
 
-    private bool CheckCurrentStep()
+    private bool CheckSetup(IEnumerable<ChannelType> types)
     {
-        var validation = ValidateCurrentStep();
+        var sections = types.Select(static type => $"{ChannelsConfigPersistenceMapper.SectionOf(type)}.").ToList();
+        var validation = new ChannelsEditorValidationResult(
+            [.. _validator.Validate(ChannelsEditorModel.FromStep(Step)).Issues.Where(issue =>
+                issue.FieldId is null || sections.Exists(section => issue.FieldId.StartsWith(section, StringComparison.Ordinal)))]);
         if (!validation.HasErrors)
             return true;
 
@@ -198,9 +238,9 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
         return false;
     }
 
-    private void WriteAndReload(string successMessage, IReadOnlyList<string> unresolved)
+    private void WriteAndReload(IReadOnlyList<ChannelType> types, string successMessage, IReadOnlyList<string> unresolved)
     {
-        WriteChannelConfigToDisk();
+        WriteChannelConfigToDisk(types);
 
         LoadSavedSetup();
         IsSaved.Value = true;
@@ -211,14 +251,8 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
     // Writes the current in-memory Step (tokens + channels + audiences) to disk. The reload
     // that SaveAsync performs afterward is deliberately NOT done here so callers that only
     // touch the persisted shape (e.g. label normalization) keep their live resolution state.
-    private void WriteChannelConfigToDisk()
+    private void WriteChannelConfigToDisk(IReadOnlyList<ChannelType> types)
     {
-        // A lookup can end while the operator is in the setup screens of another type. That setup is not
-        // complete, and the operator can still cancel it.
-        var types = ChannelsConfigPersistenceMapper.ChannelTypes
-            .Where(type => _knownProviders.Contains(type) || Step.IsAdapterEnabled(type))
-            .Where(type => !Step.IsInSubFlow || type != Step.ActiveAdapterType)
-            .ToList();
         var session = new ConfigEditorSession(_paths);
         session.Apply(_mapper.BuildContribution(session.Config, Step, types, _channelRules, _savedSetups, SelectedPosture));
         session.Save();
@@ -245,19 +279,40 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
     private const string SaveFailed = "Channel settings save failed";
 
     // Saves a completed action before the key handler returns, so two edits cannot overlap. It does not wait
-    // for the network: an unresolved name admits nothing, and a lookup resolves it later.
+    // for the network: an unresolved name admits nothing, and a lookup resolves it later. It checks and
+    // writes only the type of the action, so a problem in the setup of another type does not stop it.
     private bool AutosaveCompletedAction(string successMessage)
-        => ConfigAutosave.Run(
+    {
+        var type = _activeAdapterType;
+        var saved = ConfigAutosave.Run(
             () =>
             {
-                if (!CheckCurrentStep())
+                if (!CheckSetup([type]))
                     return false;
 
-                WriteAndReload(successMessage, []);
+                WriteAndReload([type], successMessage, []);
                 return true;
             },
             Status,
             SaveFailed,
+            RequestRedraw);
+
+        // The edit is not in the file, so the screen must not show it as done. A first setup stays, because
+        // the operator can still correct it.
+        if (!saved && _knownProviders.Contains(type))
+            ReloadSavedSetup();
+        return saved;
+    }
+
+    private bool ReloadSavedSetup()
+        => ConfigAutosave.Run(
+            () =>
+            {
+                LoadSavedSetup();
+                return true;
+            },
+            Status,
+            "Could not read the channel settings",
             RequestRedraw);
 
     internal bool TryOpenSelectedAdapterManagement()
@@ -320,7 +375,7 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
     /// <summary>
     /// Finds the IDs and the display names of the channels of one type. It runs off the loop and can take
     /// 30 s, so a save neither waits for it nor stops it: the loop applies the result to the list of that
-    /// time. A new lookup of the same type replaces it.
+    /// time, also when the operator left the page. A new lookup of the same type replaces it.
     /// </summary>
     /// <param name="type">The channel type.</param>
     /// <param name="namesMustResolve">
@@ -351,21 +406,43 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
             return;
 
         // Termina has no SynchronizationContext, so this continuation is not on the loop, and the result
-        // must go there: render and the key handlers use the same state. The check in the callback skips a
-        // result that a reset, a newer lookup, or the end of the editor made obsolete.
-        _ = InvokeAsync(
-            () =>
-            {
-                if (ct.IsCancellationRequested)
-                    return;
+        // must go there: render and the key handlers use the same state.
+        _ = InvokeAsync(() => ApplyLookup(type, pending, ct), ct);
+    }
 
-                if (pending is not null)
-                    ApplyChannelResolution(pending);
-                else
-                    ReconcileResolvedChannels(type, GetChannelIds(type), $"{GetAdapterDisplayName(type)} has no saved credentials to look up a channel name", []);
-                NotifyContentChanged();
-            },
-            ct);
+    private void ApplyLookup(ChannelType type, PendingChannelResolution? pending, CancellationToken ct)
+    {
+        // A reset, a newer lookup, or the end of the editor made this result obsolete.
+        if (ct.IsCancellationRequested)
+            return;
+
+        // A new status or list draws the setup screen again, and that moves its selection to the first
+        // answer. The next Enter would then confirm an answer that the operator did not choose.
+        if (Step.IsInSubFlow)
+        {
+            _waitingLookups.Add(() => ApplyLookup(type, pending, ct));
+            return;
+        }
+
+        if (!_isOpen && !ReloadSavedSetup())
+            return;
+
+        if (pending is not null)
+            ApplyChannelResolution(pending);
+        else
+            ReconcileResolvedChannels(type, GetChannelIds(type), $"{GetAdapterDisplayName(type)} has no saved credentials to look up a channel name", []);
+        NotifyContentChanged();
+    }
+
+    private void ApplyWaitingLookups()
+    {
+        if (Step.IsInSubFlow)
+            return;
+
+        var waiting = _waitingLookups.ToList();
+        _waitingLookups.Clear();
+        foreach (var apply in waiting)
+            apply();
     }
 
     // Reads the channel list on the loop BEFORE the await, runs the probe off-loop, and packages the outcome
@@ -562,11 +639,14 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
         return rows;
     }
 
-    private void SelectChannelRow(string id)
+    // The next key acts on the selected row, so the selection stays on its row when the list changes. When
+    // the row is gone, it moves to "+ Add channel", where no key changes the access of a conversation.
+    private void SelectChannelRow(ChannelPermissionRow selected, string id)
     {
-        var index = GetChannelRows().Select(static row => row.Id).ToList().IndexOf(id);
-        if (index >= 0)
-            _channelRowIndex = index;
+        var rows = GetChannelRows().ToList();
+        var index = rows.FindIndex(row =>
+            row.Id == id && row.IsAddAction == selected.IsAddAction && row.IsDoneAction == selected.IsDoneAction);
+        _channelRowIndex = index >= 0 ? index : rows.FindIndex(static row => row.IsAddAction);
     }
 
     internal void MoveChannelRow(int delta)
@@ -703,11 +783,9 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
             return false;
         }
 
-        // The rules of the direct messages have this key.
         if (references.Any(ChannelRules.IsDirectMessages))
         {
-            Status.Value = new ConfigStatusMessage("Add the channel named 'dm' by its channel ID.", ConfigStatusTone.Error);
-            NotifyContentChanged();
+            RefuseChannelNamedDm();
             return false;
         }
 
@@ -745,9 +823,17 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
             _channelRowIndex = lastRow.index;
 
         NotifyContentChanged();
-        return AutosaveCompletedAction(fresh.Count == 1
+        var added = fresh.Count == 1
             ? $"Added {fresh[0]} at the {DefaultChannelAudience()} default and saved."
-            : $"Added {Pluralize(fresh.Count, "channel", "channels")} and saved.");
+            : $"Added {Pluralize(fresh.Count, "channel", "channels")} and saved.";
+        return AutosaveCompletedAction(CountNamesWithoutId(_activeAdapterType) == 0 ? added : $"{added} Looking up the channel ID...");
+    }
+
+    // The rules of the direct messages have the key "dm".
+    private void RefuseChannelNamedDm()
+    {
+        Status.Value = new ConfigStatusMessage("Add the channel named 'dm' by its channel ID.", ConfigStatusTone.Error);
+        NotifyContentChanged();
     }
 
     internal void FinishChannelPermissions()
@@ -936,9 +1022,6 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
             StartChannelLookup(_activeAdapterType, namesMustResolve: false);
         NotifyContentChanged();
     }
-
-    private ChannelsEditorValidationResult ValidateCurrentStep()
-        => _validator.Validate(ChannelsEditorModel.FromStep(Step));
 
     // Carries the genuinely blocking validation issues (probe failure / !Success)
     // separately from the non-blocking unresolved channel names that we persist and
@@ -1129,9 +1212,15 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
 
         // All references resolved: map any names to their channel ids and persist the ids (the
         // runtime ACL matches ids, not names). Mirrors the Slack validator.
-        SetResolvedChannels(ChannelType.Mattermost, channelIds, result.Resolved.Select(c => (c.ChannelId, c.ChannelName)));
+        SetResolvedChannels(ChannelType.Mattermost, channelIds, NamesOf(result));
         return ChannelAccessOutcome.None;
     }
+
+    // The probe finds a channel by the name in its URL or by the name that Mattermost shows. The first match
+    // wins, so the URL names come first.
+    private static IEnumerable<(string Id, string Name)> NamesOf(MattermostChannelResolutionResult result)
+        => result.Resolved.Select(static c => (c.ChannelId, c.ChannelName))
+            .Concat(result.Resolved.Select(static c => (c.ChannelId, c.DisplayName)));
 
     // Shared name→id remap for Discord/Mattermost: each configured reference is either already a
     // resolved channel id (kept as-is) or a name that resolves to one (replaced by the id and remapped
@@ -1209,7 +1298,7 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
                     return null;
 
                 var result = await _mattermostProbe.ResolveChannelIdsAsync(serverUrl, botToken, channelIds, ct);
-                return (result, result.ErrorMessage, result.Resolved.Select(static c => (c.ChannelId, c.ChannelName)));
+                return (result, result.ErrorMessage, NamesOf(result));
             }
 
             default:
@@ -1275,27 +1364,29 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
         var changed = !current.SequenceEqual(canonical, StringComparer.Ordinal);
         if (changed)
         {
-            // The next key acts on the selected row, so the selection must stay on its channel.
-            var selected = type == _activeAdapterType ? GetChannelRows()[_channelRowIndex].Id : string.Empty;
+            var selected = type == _activeAdapterType ? GetChannelRows()[_channelRowIndex] : null;
             SetChannelIds(type, canonical);
             rules.Rename(remap);
             foreach (var name in dropped)
                 rules.Remove(name);
-            if (selected.Length > 0)
-                SelectChannelRow(remap.GetValueOrDefault(selected, selected));
+            if (selected is not null)
+                SelectChannelRow(selected, remap.GetValueOrDefault(selected.Id, selected.Id));
             UpdateAdapterPickerSummary(type);
 
             var saved = ConfigAutosave.Run(
                 () =>
                 {
-                    WriteChannelConfigToDisk();
+                    WriteChannelConfigToDisk([type]);
                     return true;
                 },
                 Status,
                 SaveFailed,
                 RequestRedraw);
             if (!saved)
+            {
+                ReloadSavedSetup();
                 return;
+            }
 
             IsSaved.Value = true;
         }
@@ -1533,10 +1624,11 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
 
         var channelCount = GetChannelIds(type).Count;
         var userCount = GetAllowedUserIds(type).Count;
+        var namesWithoutId = CountNamesWithoutId(type);
         var parts = new List<string>
         {
             channelCount > 0
-                ? Pluralize(channelCount, "channel", "channels")
+                ? Pluralize(channelCount, "channel", "channels") + (namesWithoutId > 0 ? $" ({namesWithoutId} without an ID)" : string.Empty)
                 : GetAllowDirectMessages(type) ? "DMs only" : "no channels"
         };
 
@@ -1546,19 +1638,29 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
         Step.SetAdapterSummary(type, string.Join(", ", parts));
     }
 
+    // The daemon admits IDs only. It finds the ID of DefaultChannelName by itself.
+    private int CountNamesWithoutId(ChannelType type)
+        => GetChannelIds(type).Count(reference => !IsChannelId(type, reference) && reference != _channelRules[type].DefaultChannelName);
+
     private void LoadSavedSetup()
     {
         var draft = _mapper.Load(_paths);
+        _context.SelectedPosture = LoadDeploymentPosture(_paths);
         _knownProviders.Clear();
         _knownProviders.UnionWith(draft.KnownProviders);
         _channelRules[ChannelType.Slack] = draft.Slack.Rules;
         _channelRules[ChannelType.Discord] = draft.Discord.Rules;
         _channelRules[ChannelType.Mattermost] = draft.Mattermost.Rules;
-        Step.OnEnter(_context, NavigationDirection.Forward);
+        // "Back" keeps the cursor. A second key in the picker must act on the same type as the first one.
+        Step.OnEnter(_context, NavigationDirection.Back);
         _mapper.ApplyToStep(Step, draft);
 
         foreach (var type in ChannelsConfigPersistenceMapper.ChannelTypes)
+        {
             RememberSavedSetup(type);
+            if (_knownProviders.Contains(type))
+                UpdateAdapterPickerSummary(type);
+        }
     }
 
     // The operator confirmed this field. The next save writes it even when the editor sees no change: the
@@ -1956,21 +2058,21 @@ internal sealed class ChannelsConfigPersistenceMapper
         step.LoadAdapterState(
             ChannelType.Slack,
             draft.Slack.Enabled,
-            BuildSummary(draft.Slack),
+            summary: null,
             vm => ApplySlack((SlackStepViewModel)vm, draft.Slack),
             draft.Slack.IsKnown);
 
         step.LoadAdapterState(
             ChannelType.Discord,
             draft.Discord.Enabled,
-            BuildSummary(draft.Discord),
+            summary: null,
             vm => ApplyDiscord((DiscordStepViewModel)vm, draft.Discord),
             draft.Discord.IsKnown);
 
         step.LoadAdapterState(
             ChannelType.Mattermost,
             draft.Mattermost.Enabled,
-            BuildSummary(draft.Mattermost),
+            summary: null,
             vm => ApplyMattermost((MattermostStepViewModel)vm, draft.Mattermost),
             draft.Mattermost.IsKnown);
     }
@@ -2471,29 +2573,6 @@ internal sealed class ChannelsConfigPersistenceMapper
             return false;
 
         return !string.IsNullOrWhiteSpace(ConfigFileHelper.DecryptIfEncrypted(paths, value?.ToString()));
-    }
-
-    private static string? BuildSummary(ChannelProviderDraft draft)
-    {
-        if (!draft.IsKnown)
-            return null;
-
-        if (!draft.Enabled)
-            return "disabled, saved setup";
-
-        var channelCount = draft.ChannelIds.Count;
-        var userCount = draft.AllowedUserIds.Count;
-        var parts = new List<string>
-        {
-            channelCount > 0
-                ? Pluralize(channelCount, "channel", "channels")
-                : draft.AllowDirectMessages ? "DMs only" : "no channels"
-        };
-
-        if (userCount > 0)
-            parts.Add(Pluralize(userCount, "user", "users"));
-
-        return string.Join(", ", parts);
     }
 
     private static void AddKnownProvider(HashSet<ChannelType> knownProviders, ChannelType type, bool isKnown)

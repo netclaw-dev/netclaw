@@ -1305,7 +1305,7 @@ static async Task RunConfigEditorAsync(string[] args)
         t.RegisterRoute<ConfigDashboardPage, ConfigDashboardViewModel>("/config");
         t.RegisterRoute<ProviderManagerPage, ProviderManagerViewModel>("/provider");
         t.RegisterRoute<ModelManagerPage, ModelManagerViewModel>("/model");
-        t.RegisterRoute<ChannelsConfigPage, ChannelsConfigViewModel>("/channels");
+        t.RegisterRoute<ChannelsConfigPage, ChannelsConfigViewModel>("/channels", ChannelsConfigPage.RouteBehavior);
         t.RegisterRoute<InboundWebhooksConfigPage, InboundWebhooksConfigViewModel>("/inbound-webhooks");
         t.RegisterRoute<SkillSourcesConfigPage, SkillSourcesConfigViewModel>("/skill-sources");
         t.RegisterRoute<SearchConfigEditorPage, SearchConfigEditorViewModel>("/search", Termina.Pages.NavigationBehavior.PreserveState);

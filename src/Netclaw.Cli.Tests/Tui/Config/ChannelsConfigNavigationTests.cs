@@ -14,6 +14,7 @@ using Netclaw.Cli.Tui.Config;
 using Netclaw.Cli.Tui.Wizard.Steps;
 using Netclaw.Configuration;
 using Netclaw.Tests.Utilities;
+using R3;
 using Termina;
 using Termina.Hosting;
 using Termina.Input;
@@ -467,6 +468,193 @@ public sealed class ChannelsConfigNavigationTests : IDisposable
         AssertSecret(secrets, "Discord.BotToken", "discord-live");
     }
 
+    [Fact]
+    public async Task Second_Space_in_the_picker_acts_on_the_same_adapter()
+    {
+        var app = CreateHeadlessApp(out var input, out var dashboardVm, out _);
+        OpenChannels(dashboardVm);
+        MoveToAdapter(input, ChannelType.Discord);
+        input.EnqueueKey(ConsoleKey.Spacebar);
+        input.EnqueueKey(ConsoleKey.Spacebar);
+        input.EnqueueKey(ConsoleKey.Q, false, false, true);
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await app.RunAsync(cts.Token);
+
+        var access = DaemonChannelAccess.Load(_paths);
+        Assert.True(access.Slack.Enabled);
+        Assert.True(access.Discord.Enabled);
+    }
+
+    // The operator leaves Channels during a lookup and opens it again. The result must not undo an edit of
+    // the second visit.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Lookup_of_an_earlier_visit_keeps_the_edit_of_this_visit(bool remove)
+    {
+        File.WriteAllText(_paths.NetclawConfigPath,
+            """
+            {
+              "configVersion": 1,
+              "Security": { "DeploymentPosture": "Personal" },
+              "Slack": { "Enabled": true, "AllowDirectMessages": true, "AllowedChannelIds": ["C111"], "ChannelAudiences": { "dm": "personal" } }
+            }
+            """);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var probe = new FakeSlackProbe
+        {
+            ReleaseResolve = release.Task,
+            ResolveByName = new Dictionary<string, string> { ["C111"] = "C111", ["general"] = "C222" }
+        };
+        var app = CreateHeadlessApp(out var input, out var dashboardVm, out var getChannelsVm, out _, slackProbe: probe);
+        OpenChannels(dashboardVm);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var run = app.RunAsync(cts.Token);
+        input.EnqueueKey(ConsoleKey.Enter);          // Slack
+        input.EnqueueKey(ConsoleKey.DownArrow);
+        input.EnqueueKey(ConsoleKey.Enter);          // Add a channel
+        input.EnqueueString("general");
+        input.EnqueueKey(ConsoleKey.Enter);
+        input.EnqueueKey(ConsoleKey.Escape);
+        input.EnqueueKey(ConsoleKey.Escape);
+        input.EnqueueKey(ConsoleKey.Escape);         // Settings Areas
+        await HandledAsync(app, input);
+        Assert.Equal("/config", app.CurrentPath);
+        var lookup = getChannelsVm()!.PendingLookups;
+        Assert.False(lookup.IsCompleted);
+
+        var channels = dashboardVm.Items.Select((item, index) => (item, index)).Single(entry => entry.item.Label == "Channels").index;
+        for (var i = 0; i < channels; i++)
+            input.EnqueueKey(ConsoleKey.DownArrow);
+        input.EnqueueKey(ConsoleKey.Enter);          // Channels, again
+        input.EnqueueKey(ConsoleKey.Enter);          // Slack
+        if (remove)
+        {
+            input.EnqueueKey(ConsoleKey.Enter);      // Manage channels
+            input.EnqueueKey(ConsoleKey.DownArrow);
+            input.EnqueueKey(ConsoleKey.Delete);     // general
+        }
+        else
+        {
+            input.EnqueueKey(ConsoleKey.DownArrow);
+            input.EnqueueKey(ConsoleKey.DownArrow);
+            input.EnqueueKey(ConsoleKey.DownArrow);
+            input.EnqueueKey(ConsoleKey.Enter);      // Direct messages
+            input.EnqueueKey(ConsoleKey.DownArrow);
+            input.EnqueueKey(ConsoleKey.RightArrow); // Team
+            input.EnqueueKey(ConsoleKey.RightArrow); // Public
+            input.EnqueueKey(ConsoleKey.Enter);
+        }
+
+        await HandledAsync(app, input);
+        Assert.Equal("/channels", app.CurrentPath);
+        release.SetResult();
+        await lookup;
+        await getChannelsVm()!.PendingLookups;
+        await HandledAsync(app, input);
+        input.EnqueueKey(ConsoleKey.Q, false, false, true);
+        await run;
+
+        var access = DaemonChannelAccess.Load(_paths);
+        Assert.Equal(!remove, access.Allows(ChannelType.Slack, "C222"));
+        Assert.Equal(
+            remove ? TrustAudience.Personal : TrustAudience.Public,
+            access.AudienceOf(ChannelType.Slack, "D0123", "U-any", isDirectMessage: true));
+    }
+
+    // The result draws the screen again. The highlight must stay on the answer that the operator chose.
+    [Fact]
+    public async Task Lookup_that_ends_during_a_first_setup_keeps_the_highlighted_answer()
+    {
+        File.WriteAllText(_paths.NetclawConfigPath,
+            """
+            { "configVersion": 1, "Slack": { "Enabled": true, "AllowedChannelIds": ["general"] } }
+            """);
+        File.WriteAllText(_paths.SecretsPath,
+            """
+            { "configVersion": 1, "Slack": { "BotToken": "xoxb-existing", "AppToken": "xapp-existing" } }
+            """);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var probe = new FakeSlackProbe
+        {
+            ReleaseResolve = release.Task,
+            ResolveByName = new Dictionary<string, string> { ["general"] = "C222" }
+        };
+        var app = CreateHeadlessApp(out var input, out var dashboardVm, out var getChannelsVm, out _, slackProbe: probe);
+        OpenChannels(dashboardVm);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var run = app.RunAsync(cts.Token);
+        input.EnqueueKey(ConsoleKey.Enter);          // Slack
+        input.EnqueueKey(ConsoleKey.Enter);          // Manage channels starts the lookup
+        input.EnqueueKey(ConsoleKey.Escape);
+        input.EnqueueKey(ConsoleKey.Escape);
+        input.EnqueueKey(ConsoleKey.DownArrow);
+        input.EnqueueKey(ConsoleKey.Enter);          // the first setup of Discord
+        input.EnqueueString("discord-token");
+        input.EnqueueKey(ConsoleKey.Enter);
+        input.EnqueueString("11111111111111111");
+        input.EnqueueKey(ConsoleKey.Enter);          // Allow direct messages?
+        input.EnqueueKey(ConsoleKey.DownArrow);      // No
+        await HandledAsync(app, input);
+
+        release.SetResult();
+        await getChannelsVm()!.PendingLookups;
+        await HandledAsync(app, input);
+        input.EnqueueKey(ConsoleKey.Enter);          // confirms No
+        input.EnqueueKey(ConsoleKey.DownArrow);
+        input.EnqueueKey(ConsoleKey.Enter);          // anyone in the allowed channels
+        await HandledAsync(app, input);
+        input.EnqueueKey(ConsoleKey.Q, false, false, true);
+        await run;
+
+        var access = DaemonChannelAccess.Load(_paths);
+        Assert.True(access.Discord.Enabled);
+        Assert.False(access.Discord.AllowDirectMessages);
+        Assert.Equal(["C222"], access.Slack.AllowedChannelIds);
+    }
+
+    [Fact]
+    public async Task First_setup_refuses_a_channel_named_dm_and_stays_on_the_channels()
+    {
+        WriteEmptyChannelFiles();
+        var app = CreateHeadlessApp(out var input, out var dashboardVm, out var getChannelsVm);
+        OpenChannels(dashboardVm);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var run = app.RunAsync(cts.Token);
+        input.EnqueueKey(ConsoleKey.Enter);
+        input.EnqueueString("xoxb-new");
+        input.EnqueueKey(ConsoleKey.Enter);
+        input.EnqueueString("xapp-new");
+        input.EnqueueKey(ConsoleKey.Enter);
+        input.EnqueueString("C111, dm");
+        input.EnqueueKey(ConsoleKey.Enter);
+        await HandledAsync(app, input);
+
+        var vm = getChannelsVm()!;
+        Assert.True(vm.Step.IsInSubFlow);
+        Assert.Contains("'dm'", vm.Status.Value.Text, StringComparison.Ordinal);
+        Assert.Equal("C111", vm.Step.GetAdapterViewModel<SlackStepViewModel>(ChannelType.Slack).ChannelNamesInput);
+        input.EnqueueKey(ConsoleKey.Q, false, false, true);
+        await run;
+    }
+
+    // Completes after the loop handled and drew each earlier key. The loop ignores a resize to width 0. The
+    // height separates these markers from those of RenderPacedInputSource.
+    private static async Task HandledAsync(TerminaApplication app, VirtualInputSource input)
+    {
+        var count = 0;
+        var handled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var subscription = app.Input.Subscribe(evt =>
+        {
+            if (evt is ResizeEvent { Width: 0, Height: 7 } && ++count == 3)
+                handled.TrySetResult();
+        });
+        for (var i = 0; i < 3; i++)
+            input.EnqueueResize(0, 7);
+        await handled.Task.WaitAsync(TimeSpan.FromSeconds(15), TestContext.Current.CancellationToken);
+    }
+
     private static void OpenChannels(ConfigDashboardViewModel dashboardVm)
     {
         dashboardVm.SelectedIndex.Value = dashboardVm.Items
@@ -706,7 +894,8 @@ public sealed class ChannelsConfigNavigationTests : IDisposable
                         mattermostProbe ?? new FakeMattermostProbe(),
                         tuiNavigation);
                     return capturedChannelsVm;
-                });
+                },
+                ChannelsConfigPage.RouteBehavior);
         });
 
         var sp = services.BuildServiceProvider();

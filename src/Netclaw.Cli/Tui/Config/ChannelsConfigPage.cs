@@ -12,6 +12,7 @@ using R3;
 using Termina.Extensions;
 using Termina.Input;
 using Termina.Layout;
+using Termina.Pages;
 using Termina.Reactive;
 using Termina.Rendering;
 using Termina.Terminal;
@@ -20,6 +21,10 @@ namespace Netclaw.Cli.Tui.Config;
 
 public sealed class ChannelsConfigPage : ReactivePage<ChannelsConfigViewModel>
 {
+    // One editor for the session. With a new editor for each visit, a lookup of the old one would write its
+    // own list and undo an edit of the new one.
+    internal const NavigationBehavior RouteBehavior = NavigationBehavior.PreserveState;
+
     private DynamicLayoutNode? _contentNode;
     private DynamicLayoutNode? _helpTextNode;
     private DynamicLayoutNode? _keyBindingsNode;
@@ -30,9 +35,11 @@ public sealed class ChannelsConfigPage : ReactivePage<ChannelsConfigViewModel>
     private ChannelType? _credentialInputAdapter;
     private readonly CompositeDisposable _stepSubs = [];
 
-    protected override void OnBound()
+    // The route keeps this page. Termina binds it only once and ends its subscriptions when the operator
+    // leaves, so each visit must subscribe again.
+    public override void OnNavigatedTo()
     {
-        base.OnBound();
+        base.OnNavigatedTo();
 
         ViewModel.Input.OfType<IInputEvent, KeyPressed>()
             .Subscribe(HandleKeyPress)
