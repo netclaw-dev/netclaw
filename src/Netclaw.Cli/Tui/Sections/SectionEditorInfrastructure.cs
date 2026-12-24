@@ -148,10 +148,6 @@ public sealed class SectionEditorRegistry : IDisposable
 
     public IReadOnlyList<ISectionEditor> Editors => _editors;
 
-    public ISectionEditor Get(string sectionId)
-        => _editors.FirstOrDefault(e => string.Equals(e.SectionId, sectionId, StringComparison.Ordinal))
-           ?? throw new InvalidOperationException($"Unknown section editor '{sectionId}'.");
-
     public void Dispose()
     {
         foreach (var editor in _editors.OfType<IDisposable>())

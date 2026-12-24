@@ -198,7 +198,6 @@ public sealed class InitExistingInstallViewModel : ReactiveViewModel
     public ReactiveProperty<string> ProgressMessage { get; } = new SynchronizedReactiveProperty<string>("");
     public ReactiveProperty<bool> CanQuitProgress { get; } = new SynchronizedReactiveProperty<bool>(true);
     internal Task? ResetTask { get; private set; }
-    internal bool IsResetCancellationRequested => _resetCts.IsCancellationRequested;
 
     public static readonly IReadOnlyList<MenuItem> MenuItems =
     [
@@ -233,14 +232,6 @@ public sealed class InitExistingInstallViewModel : ReactiveViewModel
                     ? "Permanently deletes config, memory, sessions, and secrets. Cannot be undone."
                     : "Re-runs setup. Memory, sessions, and skills are kept."),
         ];
-    }
-
-    public void MoveSelection(int delta)
-    {
-        var count = CurrentItems.Count;
-        if (count == 0) return;
-        var next = Math.Clamp(SelectedIndex.Value + delta, 0, count - 1);
-        if (next != SelectedIndex.Value) SelectedIndex.Value = next;
     }
 
     public void ActivateSelected()

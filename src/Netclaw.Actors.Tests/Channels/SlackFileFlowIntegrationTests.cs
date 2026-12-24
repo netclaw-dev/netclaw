@@ -1215,11 +1215,6 @@ public sealed class SlackFileFlowIntegrationTests : TestKit, IAsyncDisposable
             get { lock (_lock) return _updatedMessages.ToList(); }
         }
 
-        public IReadOnlyList<(SlackChannelId ChannelId, SlackThreadTs ThreadTs, string FilePath, string? FileName)> UploadedFiles
-        {
-            get { lock (_lock) return _uploadedFiles.ToList(); }
-        }
-
         public Queue<Exception> PostFailures { get; } = new();
         public Queue<Exception> UploadFailures { get; } = new();
         public volatile bool BlockPostsUntilCanceled;

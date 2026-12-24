@@ -842,16 +842,6 @@ public static class ChannelRegistryServiceCollectionExtensions
         return services;
     }
 
-    public static IServiceCollection AddChannelAddressResolver<TResolver>(this IServiceCollection services)
-        where TResolver : class, IChannelAddressResolver
-    {
-        ArgumentNullException.ThrowIfNull(services);
-
-        services.AddSingleton<TResolver>();
-        services.AddSingleton<IChannelAddressResolver>(sp => sp.GetRequiredService<TResolver>());
-        return services;
-    }
-
     public static IServiceCollection AddChannelOutputRenderer<TRenderer>(this IServiceCollection services)
         where TRenderer : class, IChannelOutputRenderer
     {

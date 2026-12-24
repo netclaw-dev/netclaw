@@ -71,10 +71,9 @@ public sealed class SlackAttachmentLineTests
         var inboxDir = Path.Join(sessionDir, SessionDirectoryHelper.InboxSubdirectory);
         Directory.CreateDirectory(inboxDir);
 
-        await InboxWriter.SanitizeReserveAndWriteAsync(
-            inboxDir, "image.png", new byte[] { 1 }, TestContext.Current.CancellationToken);
-        var renamedPath = await InboxWriter.SanitizeReserveAndWriteAsync(
-            inboxDir, "image.png", new byte[] { 2 }, TestContext.Current.CancellationToken);
+        await File.WriteAllBytesAsync(Path.Join(inboxDir, "image.png"), [1], TestContext.Current.CancellationToken);
+        var renamedPath = InboxWriter.ReserveUniquePath(inboxDir, "image.png");
+        await File.WriteAllBytesAsync(renamedPath, [2], TestContext.Current.CancellationToken);
 
         var projection = await AttachmentIngressFormatting.BuildAcceptedProjectionAsync(
             renamedPath,

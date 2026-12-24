@@ -10,7 +10,7 @@ namespace Netclaw.Actors.Protocol;
 /// <summary>
 /// Writes inbound attachment bytes into a session's <c>inbox/</c>
 /// subdirectory with filesystem-level collision suffixing and atomic
-/// file writes. Channel adapters call this from their ingress pipeline
+/// moves. Channel adapters call this from their ingress pipeline
 /// after the attachment has been downloaded, content-scanned, and
 /// audience-gated. Callers are responsible for ensuring the directory
 /// exists (use <see cref="SessionDirectoryHelper.GetOrCreateInboxDirectory"/>).
@@ -41,8 +41,8 @@ public static class InboxWriter
     /// given sanitized filename. If the filename already exists on
     /// disk, tries <c>foo_1.ext</c>, <c>foo_2.ext</c>, … up to
     /// <see cref="MaxCollisionSuffix"/>. Returns the full path of the
-    /// reserved slot. Callers SHALL write to this path atomically via
-    /// <see cref="WriteAtomicAsync"/>. Reservation is a best-effort
+    /// reserved slot. Callers SHALL move a complete file to this path.
+    /// Reservation is a best-effort
     /// check against the filesystem at call time; concurrent writers
     /// in the same session would race, but channel binding actors
     /// process inbound messages serially, so collisions here are
@@ -69,76 +69,6 @@ public static class InboxWriter
         }
 
         throw new CollisionExhaustedException(safeFilename);
-    }
-
-    /// <summary>
-    /// Writes <paramref name="bytes"/> to <paramref name="targetPath"/>
-    /// atomically by first writing to a temp sibling file in the same
-    /// directory and then using <see cref="File.Move(string, string)"/>
-    /// to rename into place. Callers SHALL always pass a path returned
-    /// by <see cref="ReserveUniquePath"/> and ensure the parent directory
-    /// already exists.
-    /// </summary>
-    public static async Task WriteAtomicAsync(
-        string targetPath,
-        ReadOnlyMemory<byte> bytes,
-        CancellationToken ct)
-    {
-        var directory = Path.GetDirectoryName(targetPath)
-            ?? throw new ArgumentException("targetPath must include a directory", nameof(targetPath));
-
-        var tempPath = Path.Combine(directory, $".{Path.GetFileName(targetPath)}.{Guid.NewGuid():N}.tmp");
-        try
-        {
-            await using (var stream = new FileStream(
-                             tempPath,
-                             FileMode.CreateNew,
-                             FileAccess.Write,
-                             FileShare.None))
-            {
-                await stream.WriteAsync(bytes, ct).ConfigureAwait(false);
-                await stream.FlushAsync(ct).ConfigureAwait(false);
-            }
-
-            File.Move(tempPath, targetPath);
-        }
-        catch
-        {
-            TryDeleteTemp(tempPath);
-            throw;
-        }
-    }
-
-    private static void TryDeleteTemp(string tempPath)
-    {
-        try
-        {
-            if (File.Exists(tempPath))
-                File.Delete(tempPath);
-        }
-        catch
-        {
-            // best-effort cleanup; do not mask the original exception
-        }
-    }
-
-    /// <summary>
-    /// Convenience: sanitizes the incoming filename with
-    /// <see cref="FilenameSanitizer.Sanitize"/>, reserves a unique
-    /// slot, writes the bytes atomically, and returns the full path
-    /// that was written. Callers SHALL ensure <paramref name="inboxDir"/>
-    /// already exists.
-    /// </summary>
-    public static async Task<string> SanitizeReserveAndWriteAsync(
-        string inboxDir,
-        string rawFilename,
-        ReadOnlyMemory<byte> bytes,
-        CancellationToken ct)
-    {
-        var safeName = FilenameSanitizer.Sanitize(rawFilename);
-        var targetPath = ReserveUniquePath(inboxDir, safeName);
-        await WriteAtomicAsync(targetPath, bytes, ct).ConfigureAwait(false);
-        return targetPath;
     }
 
     /// <summary>
