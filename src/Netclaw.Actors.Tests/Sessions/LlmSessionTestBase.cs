@@ -94,6 +94,47 @@ public abstract class LlmSessionTestBase : TestKit, IAsyncDisposable
             cancellationToken: TestContext.Current.CancellationToken);
     }
 
+    protected IActorRef SessionManager => ActorRegistry.Get<SessionManagerActorKey>();
+
+    // Ask keeps the join reply away from the test actor, which must see only the Terminated message.
+    protected async Task JoinAsync(Akka.TestKit.TestProbe subscriber, SessionId sessionId, OutputFilter filter)
+    {
+        await SessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
+        {
+            SessionId = sessionId,
+            Filter = filter
+        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+    }
+
+    // A null source is a turn without a recorded channel type.
+    // A fixture overrides this method when its sends need a different deadline or a refusal check.
+    protected virtual Task<CommandAck> SendAsync(SessionId sessionId, string content, MessageSource? source)
+        => SessionManager.Ask<CommandAck>(new SendUserMessage
+        {
+            SessionId = sessionId,
+            Content = content,
+            Source = source
+        }, TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+    /// <summary>
+    /// Stops the session actor and waits for termination. The next JoinSession or SendUserMessage
+    /// re-creates it through the session manager, and it recovers from the journal and snapshot.
+    /// </summary>
+    protected async Task StopSessionAsync(SessionId sessionId)
+    {
+        // The resolve waits for the session child to finish its spawn and its
+        // Akka.Persistence recovery. The budget bounds that multi-hop startup
+        // under a starved CI scheduler. It does not measure correctness. Many
+        // cold-respawn tests call this helper, so a short budget makes the
+        // whole group flake at once.
+        var session = await Sys.ActorSelection($"/user/session-manager/{Uri.EscapeDataString(sessionId.Value)}")
+            .ResolveOne(TimeSpan.FromSeconds(15), TestContext.Current.CancellationToken);
+        Watch(session);
+        Sys.Stop(session);
+        await ExpectTerminatedAsync(session, cancellationToken: TestContext.Current.CancellationToken);
+    }
+
     protected sealed override void ConfigureAkka(AkkaConfigurationBuilder builder, IServiceProvider provider)
     {
         if (UseTestScheduler)

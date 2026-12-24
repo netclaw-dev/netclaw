@@ -409,7 +409,7 @@ public sealed class ChildOwnerActorSpecs(ITestOutputHelper output) : LlmSessionT
             SenderId = new SenderId(sender)
         }, Deadline, Cancellation);
 
-    private Task<CommandAck> SendAsync(SessionId id, string content, MessageSource source) =>
+    protected override Task<CommandAck> SendAsync(SessionId id, string content, MessageSource? source) =>
         ActorRegistry.Get<SessionManagerActorKey>().Ask<CommandAck>(new SendUserMessage
         {
             SessionId = id, Content = content, Source = source

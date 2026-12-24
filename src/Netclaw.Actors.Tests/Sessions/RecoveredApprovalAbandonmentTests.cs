@@ -181,14 +181,6 @@ public sealed class RecoveredApprovalAbandonmentTests : LlmSessionTestBase
         return recovered;
     }
 
-    private Task<CommandAck> SendAsync(SessionId sessionId, string content, MessageSource source)
-        => ActorRegistry.Get<SessionManagerActorKey>().Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = content,
-            Source = source
-        }, TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
-
     private static MessageSource RequesterSource(string senderId) => new()
     {
         ChannelType = ChannelType.Slack,
