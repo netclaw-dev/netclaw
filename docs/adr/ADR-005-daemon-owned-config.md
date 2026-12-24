@@ -221,7 +221,9 @@ derive from the deployment posture.
 
 1. A key that an environment variable owns is refused with HTTP 409 and the
    variable name.
-2. A value equal to the code default removes the key from the file.
+2. A set keeps the value in the file, also when it equals the code default. Only
+   an unset removes the key. So a later default does not replace a value that the
+   operator set. A client sends only the keys that the operator changed.
 3. A write is a set of set and delete operations on keys. The daemon applies
    all of them or none. No write replaces a section.
 4. A list comes from one source. A list from two sources is a config fault
@@ -235,6 +237,27 @@ derive from the deployment posture.
 8. The write never replaces a symlink with a regular file. `ConfigFileHelper`
    does that today when the link target cannot be written
    (`ConfigFileHelper.cs:256-262`). The daemon writer must not.
+9. The daemon keeps the previous bytes of the file until the new host is ready.
+   When the new host does not start, the daemon restores those bytes, starts
+   with them, and reports the fault. An example is a write that passes the
+   validation and then fails in a channel at startup.
+
+### Report of access changes
+
+The daemon computes the effective access at each start and at each reload. The
+access holds the audience of each configured channel and of direct messages, and
+the tools, file roots, shell mode, and MCP grants of each audience. The daemon
+owns this record and keeps it on disk. It compares the new access with the
+record and reports each difference in the log, in `netclaw status`, and in
+`netclaw doctor`. The report does not stop the daemon.
+
+The cause of the change does not matter. The report covers a new default in a
+release, a hand edit, a CLI write, and a write from the agent's shell.
+
+- **Reported.** A release changes the default tools of the Team audience. The
+  first start after the upgrade names each added tool.
+- **Not reported.** The operator changes `Session:TurnLlmTimeoutSeconds`. The
+  effective access is the same.
 
 ### Setup state
 
@@ -393,21 +416,30 @@ changes in the same PR as the write API.
 
 ### First version of the write API
 
-The first version cannot change a setting that controls access. The API shows
-these settings and refuses a write to them:
+The first version has a list of the keys that it can write. It refuses each
+other key, also a key that a later release adds. A key is on the list only when
+it cannot change access. The API shows the refused settings. Examples of refused
+settings are:
 
 - the deployment posture and the shell mode
 - channel access: the allow-lists, the audiences, and the direct message setting
 - the tool profiles and the approval rules
-- the MCP servers
+- the MCP servers and the skill feeds
+- `Workspaces:Directory`, because each audience can read that folder
+- the `Daemon` section and the provider `Endpoint`
 
 The operator changes them in the TUI, with the CLI, or in the file, as today. So
 the first version gives the agent's shell no new path to more access. It also
 needs no approval prompt.
 
+The CLI and TUI writers of these settings stay until open decision 14 closes. PR
+3b and PR 4 move only the settings on the list.
+
 - **Accepted.** The operator sets `Session:TurnLlmTimeoutSeconds` through the API.
 - **Refused.** A request sets `Security:DeploymentPosture`, with a valid proof.
   The daemon writes nothing, and the message names the key.
+- **Refused.** The agent's shell runs `netclaw config set Workspaces:Directory`
+  with a home folder. The key is not on the list, so the daemon writes nothing.
 
 ### The read-only source report
 
@@ -426,28 +458,34 @@ with its file tools today.
 Each PR ships a result that an operator can see. The work has three parts, and
 each part is useful without the next one.
 
-**Part 1: make the file small.** PR A and PR B go to `dev` and are not part of
-the stack.
+**Part 1: make the file small.** PRs A, A2, A3, and B go to `dev` and are not
+part of the stack. PRs A, A2, and A3 merge before PR 1, because they correct
+access defects in the current writers.
 
 | PR | Goal | Visible result |
 | --- | --- | --- |
 | A ([#2838](https://github.com/netclaw-dev/netclaw/pull/2838)) | Stop saving defaults and unset fields. `doctor` accepts a file with no `Tools` or `Security` section | A new install and a TUI save write fewer lines, with the same effective settings |
+| A2 ([#2845](https://github.com/netclaw-dev/netclaw/pull/2845)) | The channel editor writes only what the operator changed | A removed channel stays removed, and a save does not raise an audience |
+| A3 ([#2856](https://github.com/netclaw-dev/netclaw/pull/2856)) | Each command and editor reads setting names without letter case | An edit of a file with `mcpServers` changes that section and does not add a second one |
 | B | Cleanup on request: `doctor` reports copied defaults, and `doctor --fix` removes them after a preview, a backup, and a comparison | An operator makes an old file small with one command |
 
 **Part 2: read endpoints.** PR 1. **Part 3: write endpoints.** PRs 2a, 3a, 3b,
 and 4, in that order.
 
-The other PRs in this table have no date. PR 6a stays a draft.
+The other PRs in this table have no date. PR 6a is paused since 2026-12-24.
+Nothing writes the version 2 shape yet, and the runtime would have to read two
+shapes. Its comparison of access decisions moves to PR A as a test.
 
 | PR | Goal | Visible result |
 | --- | --- | --- |
 | ADR ([#2821](https://github.com/netclaw-dev/netclaw/pull/2821)) | This record | The goals and the sequence are in the repository |
 | 0 | Correct the defects that the audits found in the current write and fix paths | `doctor --fix` keeps a symlinked file and a key in a different letter case |
 | 1 ([#2822](https://github.com/netclaw-dev/netclaw/pull/2822)) | Source report: `GET /api/config`, `GET /api/config/entry?key=`, `netclaw config show`, `netclaw config get` | Each key that a layer holds shows its value and its source |
+| 1b | Report of access changes | A start after an upgrade or an edit names each access change |
 | 2a | One validation pass that runs each binder and collects each failure | A bad `Tools` or `Session` value no longer passes the file watcher |
 | 2b | Setup state in place of exit code 1 | A daemon with a broken model config stays up and names the fault |
 | 3a | Write API that sets or unsets single keys in one all-or-nothing request, with a validate-only option. Secrets are write-only. | A write to a key that an environment variable owns is refused |
-| 3b | The other write commands call the API | No command writes `netclaw.json` directly |
+| 3b | The other write commands call the API for each key on the write list | No command writes a listed key to `netclaw.json` directly |
 | 4 | The `netclaw config` TUI editors call the API | A field that an environment variable owns is locked |
 | 5 | Doctor in the daemon | Doctor gives the same verdict for a file install and an environment install |
 | 6a ([#2823](https://github.com/netclaw-dev/netclaw/pull/2823)) | Version 2 channel shape, the migration library, and upgrade tests | The runtime reads both shapes. A corpus proves that each decision stays the same. |
@@ -562,7 +600,9 @@ version 1.
 
 - An operator can script an install with environment variables alone.
 - A change to a code default reaches each install, because the file no longer
-  holds a copy.
+  holds a copy. This is the one exception to the promise in "User story": the
+  change applies at the first start after the upgrade, and the report of access
+  changes shows it at that start. The release notes name each changed default.
 - The daemon becomes a required part of each config change. `netclaw init`
   starts the daemon before it writes.
 - The write API is a new authority surface. It needs a named authorization
