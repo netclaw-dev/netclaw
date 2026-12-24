@@ -194,6 +194,84 @@ public sealed class DoctorFixServiceTests : IDisposable
         Assert.Contains("stdio", plan.Fixes[0].UpdatedText, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// The runtime reads the version 2 channel keys in any file. Before the v1
+    /// schema listed them, the schema fix removed DirectMessages and the DM
+    /// audience rose from Public to Team. The fix must also not add a version 1
+    /// key to a version 2 section, because the runtime rejects a mixed section.
+    /// </summary>
+    [Fact]
+    public async Task KeepsVersion2ChannelKeysInAVersion1File()
+    {
+        var paths = NewPaths();
+        const string original = """
+            {"configVersion":1,"Slack":{"Enabled":true,"AllowDirectMessages":true,"AllowedUserIds":["U1"],"DirectMessages":{"Audience":"public"}}}
+            """;
+        await File.WriteAllTextAsync(paths.NetclawConfigPath, original, TestContext.Current.CancellationToken);
+
+        var plan = await ConfigOnlyService(paths).BuildPlanAsync(TestContext.Current.CancellationToken);
+
+        var after = JsonNode.Parse(plan.Fixes.FirstOrDefault()?.UpdatedText ?? original)!["Slack"]!.AsObject();
+        Assert.Equal("public", after["DirectMessages"]!["Audience"]!.GetValue<string>());
+        Assert.False(after.ContainsKey("AllowedChannelIds"));
+    }
+
+    [Fact]
+    public async Task SchemaFixKeepsVersion2ChannelKeysWhenRemovingStaleProperty()
+    {
+        var paths = NewPaths();
+        await File.WriteAllTextAsync(paths.NetclawConfigPath,
+            """
+            {
+              "configVersion": 1,
+              "Slack": {
+                "Enabled": true,
+                "Channels": { "C1": { "Audience": "personal", "MentionRequiredInThread": true } },
+                "DirectMessages": { "Audience": "public", "Conversations": { "D1": { "Audience": "team" } } }
+              },
+              "McpServers": {
+                "memorizer": { "Transport": "stdio", "Command": "uvx", "Enabled": true, "CapabilityClass": "MemorySafe" }
+              }
+            }
+            """, TestContext.Current.CancellationToken);
+
+        var plan = await ConfigOnlyService(paths).BuildPlanAsync(TestContext.Current.CancellationToken);
+
+        Assert.True(plan.HasChanges);
+        var after = JsonNode.Parse(plan.Fixes[0].UpdatedText)!;
+        Assert.DoesNotContain("CapabilityClass", plan.Fixes[0].UpdatedText, StringComparison.Ordinal);
+        var slack = after["Slack"]!.AsObject();
+        Assert.Equal("personal", slack["Channels"]!["C1"]!["Audience"]!.GetValue<string>());
+        Assert.True(slack["Channels"]!["C1"]!["MentionRequiredInThread"]!.GetValue<bool>());
+        Assert.Equal("team", slack["DirectMessages"]!["Conversations"]!["D1"]!["Audience"]!.GetValue<string>());
+        Assert.False(slack.ContainsKey("AllowedChannelIds"));
+    }
+
+    /// <summary>
+    /// Configuration keys ignore letter case, so a lower-case channel ACL key
+    /// is live at runtime. The case-sensitive schema check flags it, but the fix
+    /// must keep it: a removed "directMessages" would raise U1's DMs from Public
+    /// to Team, and a removed "channelAudiences" would drop an override.
+    /// </summary>
+    [Theory]
+    [InlineData("""{"configVersion":1,"Slack":{"Enabled":true,"AllowDirectMessages":true,"AllowedUserIds":["U1"],"directMessages":{"Audience":"public"}},"McpServers":{"m":{"Transport":"stdio","Command":"uvx","Enabled":true,"CapabilityClass":"MemorySafe"}}}""", "directMessages")]
+    [InlineData("""{"configVersion":1,"Discord":{"Enabled":true,"AllowedChannelIds":["1"],"channelAudiences":{"dm":"public","1":"personal"}},"McpServers":{"m":{"Transport":"stdio","Command":"uvx","Enabled":true,"CapabilityClass":"MemorySafe"}}}""", "channelAudiences")]
+    public async Task SchemaFixKeepsLowerCaseChannelAclKeys(string config, string key)
+    {
+        var paths = NewPaths();
+        await File.WriteAllTextAsync(paths.NetclawConfigPath, config, TestContext.Current.CancellationToken);
+
+        var plan = await ConfigOnlyService(paths).BuildPlanAsync(TestContext.Current.CancellationToken);
+
+        Assert.True(plan.HasChanges);
+        var updated = plan.Fixes[0].UpdatedText;
+        Assert.DoesNotContain("CapabilityClass", updated, StringComparison.Ordinal);
+        var sectionName = key == "directMessages" ? "Slack" : "Discord";
+        var section = JsonNode.Parse(updated)![sectionName]!.AsObject();
+        Assert.True(section.ContainsKey(key), updated);
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse(config)![sectionName]![key], section[key]));
+    }
+
     [Fact]
     public async Task SchemaFixPreservesNamedModelsWhenRemovingStaleProperty()
     {

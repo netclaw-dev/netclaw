@@ -1,0 +1,8 @@
+{
+  "configVersion": 1,
+  "Discord": {
+    "Enabled": true,
+    "AllowedChannelIds": ["100"],
+    "ChannelAudiences": { "100": "everyone" }
+  }
+}

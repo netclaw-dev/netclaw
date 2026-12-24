@@ -47,4 +47,20 @@ public sealed class DiscordChannelOptions : IRemoteChatChannelOptions
     /// <c>"personal"</c>, <c>"team"</c>, or <c>"public"</c>.
     /// </summary>
     public Dictionary<string, string> ChannelAudiences { get; init; } = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// configVersion 2 shape: the admitted channels, keyed by channel ID.
+    /// <see cref="RemoteChatChannelOptionsBinder"/> copies these entries into
+    /// <see cref="AllowedChannelIds"/>, <see cref="ChannelAudiences"/>, and
+    /// <see cref="MentionRequiredInThreadByChannel"/>. Runtime code reads those
+    /// effective properties, not this one.
+    /// </summary>
+    public Dictionary<string, RemoteChatChannelEntry> Channels { get; init; } = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// configVersion 2 shape: the direct-message audience and per-conversation
+    /// audience overrides. <see cref="RemoteChatChannelOptionsBinder"/> copies
+    /// them into <see cref="ChannelAudiences"/>.
+    /// </summary>
+    public RemoteChatDirectMessagesOptions DirectMessages { get; init; } = new();
 }

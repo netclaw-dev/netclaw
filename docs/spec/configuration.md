@@ -496,7 +496,7 @@ Slack Socket Mode channel configuration.
 | `SocketMode` | bool | `true` | Slack transport mode. MVP supports Socket Mode only. |
 | `BotToken` | string? | `null` | Slack bot token (`xoxb-...`). Store in `secrets.json`. |
 | `AppToken` | string? | `null` | Slack app-level token (`xapp-...`). Required for Socket Mode. Store in `secrets.json`. |
-| `DefaultChannelId` | string? | `null` | Optional fixed channel ID filter. |
+| `DefaultChannelId` | string? | `null` | Optional channel ID. It admits one more channel, in addition to `AllowedChannelIds`. It does not limit the bot to that channel. In a channel that only this key admits, and that has no `ChannelAudiences` entry: when `AllowedUserIds` is empty, every sender gets the `public` audience; when it is not empty, a sender in `AllowedUserIds` gets `team`, the policy denies other senders, and the thread history of other senders gets `public`. |
 | `DefaultChannelName` | string? | `null` | Optional channel name resolved to channel ID at startup. |
 | `MentionOnly` | bool | `true` | If true, plain `message` events are ignored unless the bot is mentioned. |
 | `AllowDirectMessages` | bool | `false` | If true, DM messages do not require mention. |
@@ -504,6 +504,46 @@ Slack Socket Mode channel configuration.
 | `MentionRequiredInThreadByChannel` | object | `{}` | Per-channel map (channel ID → bool). When `true` for a channel, thread replies in that channel require a bot mention even when the thread already has an active session; a later mention re-reads the messages held since the last reply. A channel with no entry defaults to `false` (every reply in an active thread is routed without a mention). |
 | `AllowedChannelIds` | string[] | `[]` | Allow-list of Slack channel IDs. Empty means no channels are allowed. |
 | `AllowedUserIds` | string[] | `[]` | Optional allow-list of Slack user IDs. Empty means all users in allowed channels/DM policy are accepted. |
+
+#### Version 2 channel shape
+
+The `Slack`, `Discord`, and `Mattermost` sections also accept a version 2
+channel shape. The runtime reads either shape.
+`RemoteChatChannelOptionsBinder` (`src/Netclaw.Channels`) converts a
+version 2 section into the version 1 values that the ACL code reads.
+
+```json
+"Slack": {
+  "Enabled": true,
+  "AllowedUserIds": ["U1"],
+  "Channels": {
+    "C1": { "Audience": "personal" },
+    "C2": { "Audience": "team", "MentionRequiredInThread": true }
+  },
+  "DirectMessages": {
+    "Audience": "personal",
+    "Conversations": { "D7": { "Audience": "team" } }
+  }
+}
+```
+
+| Field | Description |
+|-------|-------------|
+| `Channels.<id>.Audience` | Required. `personal`, `team`, or `public`, in lower case. The entry admits the channel. |
+| `Channels.<id>.MentionRequiredInThread` | Optional. Same rule as `MentionRequiredInThreadByChannel`. |
+| `DirectMessages.Audience` | Optional. The audience of every direct message (the version 1 `dm` key). |
+| `DirectMessages.Conversations.<id>.Audience` | Required in an entry. Sets the audience of one conversation. It does not admit a channel. |
+
+Rules:
+
+- A section cannot mix the shapes. The daemon stops at startup when one
+  section has a version 1 channel key (`AllowedChannelIds`,
+  `ChannelAudiences`, `MentionRequiredInThreadByChannel`, `DefaultChannelId`)
+  and a version 2 key (`Channels`, `DirectMessages`) from any layer. A key
+  without a value (`[]`, `{}`, `""`, `null`) does not count.
+- A version 2 section cannot set `DefaultChannelName`.
+- An unknown key in an entry, a missing audience, a channel ID that differs
+  from another only in letter case, a blank ID, and the ID `dm` are errors.
 
 ### Logging
 

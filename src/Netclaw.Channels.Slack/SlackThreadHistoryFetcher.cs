@@ -409,20 +409,35 @@ public sealed class SlackThreadHistoryFetcher : IThreadHistoryFetcher
 
     private HistoricalTrustResult ResolveHistoricalTrust(SlackChannelId channelId, string senderId)
     {
-        var isExplicitChannel = _options.AllowedChannelIds.Contains(channelId.Value, StringComparer.Ordinal);
         var isExplicitUser = _options.AllowedUserIds.Contains(senderId, StringComparer.Ordinal);
-        var isDirectMessage = channelId.Value.StartsWith("D", StringComparison.Ordinal);
-
-        var audienceResult = AudienceResult.Resolve(
-            channelId.Value, isDirectMessage,
-            _options.ChannelAudiences,
-            isExplicitUser: isExplicitUser,
-            isExplicitChannel: isExplicitChannel);
+        var audienceResult = ResolveHistoricalAudience(_options, channelId, senderId);
 
         return new HistoricalTrustResult(
             audienceResult.Audience,
             isExplicitUser ? PrincipalClassification.TrustedInternal : PrincipalClassification.UntrustedExternal,
             audienceResult.Error);
+    }
+
+    /// <summary>
+    /// The audience rule for one historical Slack message. History has no user
+    /// allow-list gate. A channel ID that starts with <c>D</c> is a direct
+    /// message. The config decision equivalence check calls this same method,
+    /// so the check cannot drift from the fetcher.
+    /// </summary>
+    internal static AudienceResult ResolveHistoricalAudience(
+        SlackChannelOptions options,
+        SlackChannelId channelId,
+        string senderId)
+    {
+        var isExplicitChannel = options.AllowedChannelIds.Contains(channelId.Value, StringComparer.Ordinal);
+        var isExplicitUser = options.AllowedUserIds.Contains(senderId, StringComparer.Ordinal);
+        var isDirectMessage = channelId.Value.StartsWith("D", StringComparison.Ordinal);
+
+        return AudienceResult.Resolve(
+            channelId.Value, isDirectMessage,
+            options.ChannelAudiences,
+            isExplicitUser: isExplicitUser,
+            isExplicitChannel: isExplicitChannel);
     }
 
     private readonly record struct HistoricalTrustResult(

@@ -5,7 +5,9 @@
 // -----------------------------------------------------------------------
 using System.Diagnostics;
 using System.Text.Json;
+using Microsoft.Extensions.Configuration;
 using Netclaw.Actors.Channels;
+using Netclaw.Channels;
 using Netclaw.Channels.Slack;
 using Netclaw.Cli.Config;
 using Netclaw.Cli.Discord;
@@ -49,14 +51,21 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
     // FromInput entry points; cancelled and drained in Dispose.
     private readonly CancellationTokenSource _lifetimeCts = new();
 
+    // The layered configuration of the CLI host (netclaw.json, secrets.json,
+    // NETCLAW_* variables). The version 2 shape guard reads it, so a version 2
+    // key from secrets or the environment also makes the editor read-only.
+    private readonly IConfiguration _configuration;
+
     public ChannelsConfigViewModel(
         NetclawPaths paths,
         ISlackProbe slackProbe,
         IDiscordProbe discordProbe,
         IMattermostProbe mattermostProbe,
+        IConfiguration configuration,
         TuiNavigation? navigation = null)
     {
         _paths = paths;
+        _configuration = configuration;
         _slackProbe = slackProbe;
         _discordProbe = discordProbe;
         _mattermostProbe = mattermostProbe;
@@ -86,6 +95,31 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
         _knownProviders = [.. draft.KnownProviders];
         LoadAudienceDrafts(draft);
         _mapper.ApplyToStep(Step, draft);
+
+        if (Version2ShapeMessage() is { } readOnlyMessage)
+            Status.Value = new ConfigStatusMessage(readOnlyMessage, ConfigStatusTone.Warning);
+    }
+
+    /// <summary>
+    /// This editor reads and writes only the version 1 channel keys. A save over
+    /// a section with the version 2 shape (Channels/DirectMessages) would write
+    /// version 1 keys beside it, and the daemon refuses a mixed section. So the
+    /// editor is read-only while any chat channel section uses version 2.
+    /// Returns the message to show, or null when the editor can save.
+    /// </summary>
+    internal string? Version2ShapeMessage()
+    {
+        // The host configuration covers secrets.json and NETCLAW_* variables. A
+        // fresh read of netclaw.json covers an edit made while the editor is
+        // open. Both use the binder rule, which ignores letter case.
+        var current = new ConfigurationBuilder().AddNetclawJsonFile(_paths.NetclawConfigPath).Build();
+        var sections = RemoteChatChannelOptionsBinder.Version2Sections(_configuration)
+            .Union(RemoteChatChannelOptionsBinder.Version2Sections(current), StringComparer.Ordinal)
+            .ToArray();
+        return sections.Length == 0
+            ? null
+            : $"{string.Join(", ", sections)} uses the version 2 channel shape. Edit netclaw.json directly. "
+              + "This editor does not save channel settings while a section uses that shape.";
     }
 
     public ChannelPickerStepViewModel Step { get; }
@@ -178,6 +212,13 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
         // validate, write, or reset adapter state so it cannot race this save.
         await CancelAndAwaitLabelRefreshAsync();
 
+        if (Version2ShapeMessage() is { } readOnlyMessage)
+        {
+            Status.Value = new ConfigStatusMessage(readOnlyMessage, ConfigStatusTone.Error);
+            RequestRedraw();
+            return false;
+        }
+
         var validation = ValidateCurrentStep();
         if (validation.HasErrors)
         {
@@ -212,7 +253,8 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
             unresolved = dynamicValidation.Unresolved;
         }
 
-        WriteChannelConfigToDisk();
+        if (!WriteChannelConfigToDisk())
+            return false;
 
         var savedDraft = _mapper.Load(_paths);
         _knownProviders.Clear();
@@ -231,8 +273,16 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
     // Writes the current in-memory Step (tokens + channels + audiences) to disk. The reload
     // that SaveAsync performs afterward is deliberately NOT done here so callers that only
     // touch the persisted shape (e.g. label normalization) keep their live resolution state.
-    private void WriteChannelConfigToDisk()
+    private bool WriteChannelConfigToDisk()
     {
+        // Every write path (save, autosave, label normalization) stops here
+        // for a version 2 section. Returns false when it wrote nothing.
+        if (Version2ShapeMessage() is { } readOnlyMessage)
+        {
+            Status.Value = new ConfigStatusMessage(readOnlyMessage, ConfigStatusTone.Error);
+            return false;
+        }
+
         var session = new ConfigEditorSession(_paths);
         session.Apply(_mapper.BuildContribution(
             Step,
@@ -241,6 +291,7 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
             _channelMentionRequired,
             _context.SelectedPosture ?? DeploymentPosture.Personal));
         session.Save();
+        return true;
     }
 
     // The probe succeeded but some channel names/ids did not resolve. We saved the
@@ -1289,8 +1340,9 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
             RemapChannelAudiences(type, remap);
             RemapChannelMentionRequired(type, remap);
             UpdateAdapterPickerSummary(type);
-            WriteChannelConfigToDisk();
-            IsSaved.Value = true;
+            // Claim a save only when the write happened.
+            if (WriteChannelConfigToDisk())
+                IsSaved.Value = true;
         }
 
         // Fail loud only when something is actually lost. A drop is the meaningful failure: name the
@@ -1472,6 +1524,13 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
 
         var resetType = _activeAdapterType;
         var resetName = ActiveAdapterName;
+        if (Version2ShapeMessage() is { } readOnlyMessage)
+        {
+            Status.Value = new ConfigStatusMessage(readOnlyMessage, ConfigStatusTone.Error);
+            NotifyContentChanged();
+            return;
+        }
+
         try
         {
             var session = new ConfigEditorSession(_paths);

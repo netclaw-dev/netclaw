@@ -1,0 +1,8 @@
+{
+  "configVersion": 1,
+  "Slack": {
+    "Enabled": true,
+    "DefaultChannelName": "general",
+    "AllowedChannelIds": ["C1"]
+  }
+}

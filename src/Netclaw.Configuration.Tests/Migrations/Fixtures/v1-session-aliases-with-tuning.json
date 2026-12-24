@@ -1,0 +1,13 @@
+{
+  "configVersion": 1,
+  "Session": {
+    "CompactionThreshold": 0.5,
+    "KeepRecentMessages": 9,
+    "TitleGenerationInterval": 4,
+    "Tuning": {
+      "CompactionThreshold": 0.8,
+      "KeepRecentMessages": null,
+      "SnapshotInterval": 30
+    }
+  }
+}

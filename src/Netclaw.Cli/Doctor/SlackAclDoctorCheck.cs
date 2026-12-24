@@ -19,7 +19,10 @@ public sealed class SlackAclDoctorCheck(NetclawPaths paths) : IDoctorCheck
         if (root!["Slack"] is not JsonObject slack || !DoctorJsonConfigReader.ReadBool(slack, "Enabled"))
             return Task.FromResult(DoctorCheckResult.Pass("Slack ACL", "Slack connector disabled or not configured."));
 
-        var hasAllowedChannels = DoctorJsonConfigReader.ReadStringArray(slack, "AllowedChannelIds").Count > 0;
+        // Version 2 admits channels through the Channels dictionary; version 1
+        // through AllowedChannelIds. The runtime reads either shape.
+        var hasAllowedChannels = DoctorJsonConfigReader.ReadStringArray(slack, "AllowedChannelIds").Count > 0
+                                 || slack["Channels"] is JsonObject { Count: > 0 };
         var hasDefaultChannel = !string.IsNullOrWhiteSpace(slack["DefaultChannelId"]?.GetValue<string>())
                                 || !string.IsNullOrWhiteSpace(slack["DefaultChannelName"]?.GetValue<string>());
 
@@ -28,7 +31,7 @@ public sealed class SlackAclDoctorCheck(NetclawPaths paths) : IDoctorCheck
             return Task.FromResult(DoctorCheckResult.Warning(
                 "Slack ACL",
                 "Slack is enabled with no channel allow-list/default channel; channel traffic will be denied.",
-                "Set `Slack:AllowedChannelIds` or `Slack:DefaultChannelId`/`Slack:DefaultChannelName`."));
+                "Set `Slack:AllowedChannelIds` or `Slack:DefaultChannelId`/`Slack:DefaultChannelName`, or add entries to `Slack:Channels`."));
         }
 
         var allowDirectMessages = DoctorJsonConfigReader.ReadBool(slack, "AllowDirectMessages");

@@ -93,7 +93,11 @@ public sealed class DoctorFixService
             appliedFixes.Add("configVersion");
         }
 
-        if (obj["Slack"] is JsonObject slack && DoctorJsonConfigReader.ReadBool(slack, "Enabled"))
+        // A section with the version 2 channel shape (Channels/DirectMessages)
+        // must not get a version 1 key: the runtime rejects a mixed section.
+        if (obj["Slack"] is JsonObject slack
+            && DoctorJsonConfigReader.ReadBool(slack, "Enabled")
+            && !DoctorJsonConfigReader.HasVersion2ChannelShape(slack))
         {
             var hasAllowedChannels = slack["AllowedChannelIds"] is JsonArray { Count: > 0 };
             var hasDefaultChannel = !string.IsNullOrWhiteSpace(slack["DefaultChannelId"]?.GetValue<string>())
