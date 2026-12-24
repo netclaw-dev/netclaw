@@ -146,6 +146,39 @@ public sealed class DiscordConversationActorTests(ITestOutputHelper output) : Te
         Assert.Equal(ApprovalOptionKeys.ApproveOnce, approval.SelectedKey);
     }
 
+    // The requester check lets any sender answer a prompt that automation raised, so
+    // the user allow list is the only gate that stops a stranger in a shared channel.
+    // Both clicks use one thread, so message order proves that the actor dropped the
+    // first click. The test needs no timed wait.
+    [Fact]
+    public async Task Button_interaction_from_user_outside_allow_list_is_dropped()
+    {
+        var sink = CreateTestProbe("interaction-user-denied");
+        var conversation = CreateConversation("ch-1", sink, new DiscordChannelOptions
+        {
+            Enabled = true,
+            AllowedChannelIds = ["ch-1"],
+            AllowedUserIds = ["u-allowed"]
+        });
+
+        conversation.Tell(CreateClick("call-denied", senderId: "u-denied"));
+        conversation.Tell(CreateClick("call-allowed", senderId: "u-allowed"));
+
+        var approval = await sink.ExpectMsgAsync<DiscordApprovalResponse>(
+            cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Equal("call-allowed", approval.CallId.Value);
+        Assert.Equal("u-allowed", approval.SenderId.Value);
+
+        static DiscordGatewayInteraction CreateClick(string callId, string senderId) => new(
+            ChannelId: new DiscordChannelId("ch-1"),
+            ThreadOrMessageId: new DiscordThreadOrMessageId("thread-ch-acl"),
+            CallId: callId,
+            SelectedKey: ApprovalOptionKeys.ApproveOnce,
+            SenderId: new DiscordUserId(senderId),
+            RequesterSenderId: null,
+            ReceivedAt: TimeProvider.System.GetUtcNow());
+    }
+
     // Regression for the #939 code-review finding: for top-level guild prompts
     // (not threads, not DMs) the interaction's ThreadOrMessageId is the MESSAGE
     // ID, not the channel ID. Cold-spawning a session binding by deriving the

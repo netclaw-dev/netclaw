@@ -31,7 +31,9 @@ Configure in `~/.netclaw/config/netclaw.json`:
   has an active session. Unset channels default to `false`.
 - `AllowDirectMessages`: enables DM conversations without mention.
 - `AllowedChannelIds`: required allow-list of channels for non-DM traffic.
-- `AllowedUserIds`: optional allow-list of Slack users.
+- `AllowedUserIds`: optional allow-list of Slack users. It applies to messages and to
+  clicks on approval buttons. Netclaw ignores a click from a user who is not in the list.
+  An empty list lets any user in a shared channel answer a prompt that automation raised.
 
 If `AllowedChannelIds` is omitted, it defaults to `[]` and channel traffic is denied.
 
@@ -40,7 +42,7 @@ If `AllowedChannelIds` is omitted, it defaults to `[]` and channel traffic is de
 Slack policy is enforced by Slack channel actors:
 
 - `SlackGatewayActor`: global event ingress and de-duplication
-- `SlackConversationActor`: room/DM ACL and mention/thread policy
+- `SlackConversationActor`: room/DM ACL, mention/thread policy, and the user check for approval clicks
 - `SlackThreadBindingActor`: thread-to-session binding (`{channelId}/{threadTs}`)
 
 This keeps Slack-specific policy state inside actor boundaries rather than

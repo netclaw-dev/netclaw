@@ -180,6 +180,18 @@ public sealed class SlackConversationActor : ReceiveActor
 
         Receive<SlackApprovalResponse>(message =>
         {
+            // A click does not pass through the inbound message ACL. The requester check
+            // further down lets any sender answer a prompt that automation raised, so
+            // this check is the only one that applies AllowedUserIds to a click.
+            if (!SlackAclPolicy.IsAllowedUser(new SlackUserId(message.SenderId.Value), _dependencies.Options))
+            {
+                _log.Info(
+                    "interaction_denied sender={0} reason=user_not_allowed",
+                    message.SenderId.Value);
+                ChannelTelemetry.For(ChannelType.Slack).RecordEventDropped("interaction_user_not_allowed");
+                return;
+            }
+
             // Lazy-spawn the thread binding when missing. The button click carries everything
             // needed to address the session deterministically (channel + thread => SessionId),
             // so a passivated/cold child must not silently drop the response — the per-thread
