@@ -41,10 +41,6 @@ public sealed class ExposureModeStepViewModel : IWizardStepViewModel, ISectionEd
     private int _highWaterSubStep;
     private readonly TimeProvider _timeProvider;
 
-    // Bootstrap device state — populated during ContributeSecrets for non-Local modes.
-    private string? _bootstrapRawToken;
-    private PairedDevice? _bootstrapDevice;
-
     public ExposureModeStepViewModel()
         : this(TimeProvider.System, includeWebhookToggle: true)
     {
@@ -215,66 +211,17 @@ public sealed class ExposureModeStepViewModel : IWizardStepViewModel, ISectionEd
         _currentSubStep = 0;
     }
 
-    /// <summary>
-    /// Writes the Daemon section (non-local modes) and Webhooks section (when enabled).
-    /// For reverse-proxy mode the section also carries the operator-supplied bind address
-    /// and trusted-proxy list — required by <c>DaemonExposureValidator</c> at startup.
-    /// </summary>
+    // This step saves through BuildContribution, and the config editor pairs the client on save.
+    // No init wizard includes this step, so WizardOrchestrator.WriteConfig never reaches these
+    // members. They throw so that a wizard that adds this step fails loudly: an empty body would
+    // drop the exposure mode from the written config with no error.
     public void ContributeConfig(WizardConfigBuilder builder)
-    {
-        if (IncludeWebhookToggle && SelectedMode != ExposureMode.Local)
-        {
-            builder.Daemon = new DaemonConfigSection
-            {
-                ExposureMode = SelectedMode,
-                Host = IsReverseProxy ? Host : null,
-                TrustedProxies = IsReverseProxy ? TrustedProxies : [],
-            };
-        }
-
-        if (IncludeWebhookToggle && WebhooksEnabled)
-        {
-            builder.Webhooks = new WebhooksConfigSection { Enabled = true };
-        }
-    }
+        => throw new InvalidOperationException(
+            "The exposure step does not write wizard config. Save it through BuildContribution.");
 
     public void ContributeSecrets(WizardSecretsBuilder builder)
-    {
-        _bootstrapRawToken = null;
-        _bootstrapDevice = null;
-
-        if (SelectedMode == ExposureMode.Local)
-            return;
-
-        var bootstrapStateStore = new BootstrapStateStore(builder.Paths);
-        if (bootstrapStateStore.HasCompletedNonLocalBootstrap()
-            || File.Exists(builder.Paths.DevicesPath)
-            || HasExistingLocalDeviceToken(builder.Paths))
-        {
-            return;
-        }
-
-        var tokenBytes = RandomNumberGenerator.GetBytes(32);
-        var rawToken = Base64Url.EncodeToString(tokenBytes);
-
-        var saltBytes = RandomNumberGenerator.GetBytes(16);
-        var saltHex = Convert.ToHexString(saltBytes).ToLowerInvariant();
-        var tokenHash = PairedDevice.ComputeTokenHash(rawToken, saltHex);
-
-        var now = _timeProvider.GetUtcNow();
-        _bootstrapDevice = new PairedDevice
-        {
-            Name = Environment.MachineName,
-            IsBootstrapDevice = true,
-            TokenHash = tokenHash,
-            Salt = saltHex,
-            CreatedAt = now,
-            LastUsedAt = now,
-        };
-        _bootstrapRawToken = rawToken;
-
-        builder.AddValue("DeviceToken", rawToken);
-    }
+        => throw new InvalidOperationException(
+            "The exposure step does not write wizard secrets. Save it through BuildContribution.");
 
     public Task ContributeHealthChecksAsync(HealthCheckRunner runner, CancellationToken ct)
         => Task.CompletedTask;
@@ -313,8 +260,8 @@ public sealed class ExposureModeStepViewModel : IWizardStepViewModel, ISectionEd
     ///
     /// This replaces an earlier hard "fix pairing via `netclaw doctor` before saving" block: that
     /// block locked the configuring client out of <c>netclaw chat</c> on any leftover/partial pairing
-    /// state. Auto-pairing here mirrors the wizard's bootstrap (<see cref="ContributeSecrets"/>) and
-    /// the daemon's <c>BootstrapDeviceSeeder</c>, which only auto-pair on a fully fresh install.
+    /// state. The daemon's <c>BootstrapDeviceSeeder</c> also auto-pairs, but only on a fully fresh
+    /// install.
     /// </summary>
     public void EnsureCurrentClientPaired(NetclawPaths paths)
     {
@@ -450,42 +397,6 @@ public sealed class ExposureModeStepViewModel : IWizardStepViewModel, ISectionEd
         }
 
         return new SectionContribution(actions, StateActions: stateActions);
-    }
-
-    /// <summary>
-    /// Write the bootstrap paired device to <c>devices.json</c> so the daemon can start
-    /// with at least one paired device. No-op for Local mode.
-    /// Called from <see cref="WizardOrchestrator.WriteConfig"/> after secrets are written.
-    /// </summary>
-    public void WriteBootstrapDevice(NetclawPaths paths)
-    {
-        if (_bootstrapDevice is null)
-            return;
-
-        if (File.Exists(paths.DevicesPath))
-            return;
-
-        var json = JsonSerializer.Serialize(new[] { _bootstrapDevice }, DevicesJsonOptions);
-        AtomicFile.WriteAllText(paths.DevicesPath, json, AtomicFile.HardenOwnerOnly);
-    }
-
-    /// <summary>The raw bootstrap token, exposed for testing.</summary>
-    internal string? BootstrapRawToken => _bootstrapRawToken;
-
-    /// <summary>The bootstrap device, exposed for testing.</summary>
-    internal PairedDevice? BootstrapDevice => _bootstrapDevice;
-
-    private static bool HasExistingLocalDeviceToken(NetclawPaths paths)
-    {
-        if (!File.Exists(paths.SecretsPath))
-            return false;
-
-        var secrets = ConfigFileHelper.LoadJsonDict(paths.SecretsPath);
-        if (!secrets.TryGetValue("DeviceToken", out var rawValue))
-            return false;
-
-        var rawToken = rawValue is JsonElement jsonElement ? jsonElement.GetString() : rawValue?.ToString();
-        return !string.IsNullOrWhiteSpace(ConfigFileHelper.DecryptIfEncrypted(paths, rawToken));
     }
 
     private void TryPrefillFromExisting(WizardContext context)

@@ -253,87 +253,6 @@ public sealed class WizardConfigBuilderTests : WizardStepTestBase
     }
 
     [Fact]
-    public void BuildConfigDictionary_OmitsSearch_WhenDuckDuckGo()
-    {
-        var builder = new WizardConfigBuilder(Context.Paths)
-        {
-            Search = new SearchConfigSection { Backend = SearchBackend.DuckDuckGo }
-        };
-
-        var config = builder.BuildConfigDictionary();
-
-        Assert.False(config.ContainsKey("Search"));
-    }
-
-    [Fact]
-    public void BuildConfigDictionary_IncludesSearch_WhenBrave()
-    {
-        var builder = new WizardConfigBuilder(Context.Paths)
-        {
-            Search = new SearchConfigSection { Backend = SearchBackend.Brave }
-        };
-
-        var config = builder.BuildConfigDictionary();
-
-        var search = (Dictionary<string, object>)config["Search"];
-        Assert.Equal("brave", search["Backend"]);
-    }
-
-    [Fact]
-    public void BuildConfigDictionary_IncludesExternalSkills_WhenSet()
-    {
-        var builder = new WizardConfigBuilder(Context.Paths)
-        {
-            ExternalSkillSources =
-            [
-                new ExternalSkillSource
-                {
-                    Name = "claude-code",
-                    WellKnown = "claude-code",
-                    Enabled = true,
-                    AllowSymlinks = true
-                },
-                new ExternalSkillSource
-                {
-                    Name = "custom",
-                    Path = "/opt/team/skills",
-                    Enabled = true,
-                    AllowSymlinks = false
-                }
-            ]
-        };
-
-        var config = builder.BuildConfigDictionary();
-
-        Assert.True(config.ContainsKey("ExternalSkills"));
-        var section = (Dictionary<string, object>)config["ExternalSkills"];
-        var sources = (object[])section["Sources"];
-        Assert.Equal(2, sources.Length);
-
-        var first = (Dictionary<string, object>)sources[0];
-        Assert.Equal("claude-code", first["Name"]);
-        Assert.Equal("claude-code", first["WellKnown"]);
-        Assert.Equal(true, first["Enabled"]);
-        Assert.Equal(true, first["AllowSymlinks"]);
-        Assert.False(first.ContainsKey("Path"));
-
-        var second = (Dictionary<string, object>)sources[1];
-        Assert.Equal("custom", second["Name"]);
-        Assert.Equal("/opt/team/skills", second["Path"]);
-        Assert.False(second.ContainsKey("WellKnown"));
-    }
-
-    [Fact]
-    public void BuildConfigDictionary_OmitsExternalSkills_WhenNull()
-    {
-        var builder = new WizardConfigBuilder(Context.Paths);
-
-        var config = builder.BuildConfigDictionary();
-
-        Assert.False(config.ContainsKey("ExternalSkills"));
-    }
-
-    [Fact]
     public void WriteSecretsFile_ExistingSection_OverwritesContributedSecretsAndPreservesUnrelatedValues()
     {
         // WizardSecretsBuilder.WriteSecretsFile now derives its protector from its paths, so this
@@ -466,39 +385,16 @@ public sealed class WizardConfigBuilderTests : WizardStepTestBase
     }
 
     [Fact]
-    public void BuildConfigDictionary_DaemonWithBetaChannelAndNonLocalMode_WritesBoth()
+    public void BuildConfigDictionary_DaemonWithNullChannel_OmitsDaemonSection()
     {
         var builder = new WizardConfigBuilder(Context.Paths)
         {
-            Daemon = new DaemonConfigSection
-            {
-                ExposureMode = ExposureMode.TailscaleServe,
-                UpdateChannel = UpdateChannel.Beta,
-            }
+            Daemon = new DaemonConfigSection()
         };
 
         var config = builder.BuildConfigDictionary();
 
-        var daemon = (Dictionary<string, object>)config["Daemon"];
-        Assert.Equal("tailscale-serve", daemon["ExposureMode"]);
-        Assert.Equal("beta", daemon["UpdateChannel"]);
-    }
-
-    [Fact]
-    public void BuildConfigDictionary_DaemonWithNullChannel_OmitsUpdateChannel()
-    {
-        var builder = new WizardConfigBuilder(Context.Paths)
-        {
-            Daemon = new DaemonConfigSection
-            {
-                ExposureMode = ExposureMode.TailscaleServe,
-            }
-        };
-
-        var config = builder.BuildConfigDictionary();
-
-        var daemon = (Dictionary<string, object>)config["Daemon"];
-        Assert.False(daemon.ContainsKey("UpdateChannel"));
+        Assert.False(config.ContainsKey("Daemon"));
     }
 
     [Fact]

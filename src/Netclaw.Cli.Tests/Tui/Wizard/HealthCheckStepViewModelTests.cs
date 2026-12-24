@@ -72,10 +72,7 @@ public sealed class HealthCheckStepViewModelTests : IDisposable
             daemonManager,
             daemonApi: null,
             navigationState: new ChatNavigationState());
-        using var exposureStep = new ExposureModeStepViewModel
-        {
-            SelectedMode = ExposureMode.ReverseProxy
-        };
+        using var postureStep = new SecurityPostureStepViewModel();
 
         using var context = new WizardContext
         {
@@ -85,9 +82,9 @@ public sealed class HealthCheckStepViewModelTests : IDisposable
         };
 
         step.OnEnter(context, NavigationDirection.Forward);
-        exposureStep.OnEnter(context, NavigationDirection.Forward);
+        postureStep.OnEnter(context, NavigationDirection.Forward);
 
-        using var orchestrator = new WizardOrchestrator([exposureStep, step], context);
+        using var orchestrator = new WizardOrchestrator([postureStep, step], context);
 
         await step.RunWithOrchestrator(orchestrator);
 
@@ -165,10 +162,7 @@ public sealed class HealthCheckStepViewModelTests : IDisposable
             daemonManager: null,
             daemonApi: null,
             navigationState: new ChatNavigationState());
-        using var exposureStep = new ExposureModeStepViewModel
-        {
-            SelectedMode = ExposureMode.Local
-        };
+        using var postureStep = new SecurityPostureStepViewModel();
 
         using var context = new WizardContext
         {
@@ -178,9 +172,9 @@ public sealed class HealthCheckStepViewModelTests : IDisposable
         };
 
         step.OnEnter(context, NavigationDirection.Forward);
-        exposureStep.OnEnter(context, NavigationDirection.Forward);
+        postureStep.OnEnter(context, NavigationDirection.Forward);
 
-        using var orchestrator = new WizardOrchestrator([exposureStep, step], context);
+        using var orchestrator = new WizardOrchestrator([postureStep, step], context);
 
         // First run — daemon start fails because DaemonManager is null
         await step.RunWithOrchestrator(orchestrator);
@@ -237,7 +231,7 @@ public sealed class HealthCheckStepViewModelTests : IDisposable
             timeProvider: TimeProvider.System);
         string? launchedRoute = null;
         step.Navigate = route => launchedRoute = route;
-        using var exposureStep = new ExposureModeStepViewModel { SelectedMode = ExposureMode.Local };
+        using var postureStep = new SecurityPostureStepViewModel();
         using var context = new WizardContext
         {
             Paths = _paths,
@@ -246,8 +240,8 @@ public sealed class HealthCheckStepViewModelTests : IDisposable
         };
 
         step.OnEnter(context, NavigationDirection.Forward);
-        exposureStep.OnEnter(context, NavigationDirection.Forward);
-        using var orchestrator = new WizardOrchestrator([exposureStep, step], context);
+        postureStep.OnEnter(context, NavigationDirection.Forward);
+        using var orchestrator = new WizardOrchestrator([postureStep, step], context);
 
         await step.RunWithOrchestrator(orchestrator);
 
@@ -301,7 +295,7 @@ public sealed class HealthCheckStepViewModelTests : IDisposable
         };
         var launched = false;
         step.Navigate = _ => launched = true;
-        using var exposureStep = new ExposureModeStepViewModel { SelectedMode = ExposureMode.Local };
+        using var postureStep = new SecurityPostureStepViewModel();
         using var context = new WizardContext
         {
             Paths = _paths,
@@ -310,8 +304,8 @@ public sealed class HealthCheckStepViewModelTests : IDisposable
         };
 
         step.OnEnter(context, NavigationDirection.Forward);
-        exposureStep.OnEnter(context, NavigationDirection.Forward);
-        using var orchestrator = new WizardOrchestrator([exposureStep, step], context);
+        postureStep.OnEnter(context, NavigationDirection.Forward);
+        using var orchestrator = new WizardOrchestrator([postureStep, step], context);
 
         await step.RunWithOrchestrator(orchestrator);
 
@@ -343,7 +337,7 @@ public sealed class HealthCheckStepViewModelTests : IDisposable
                 SystemdUserService.DefaultHomePath, unitPath, runner, enabledOnThisPlatform: true)
         };
         step.Navigate = _ => { };
-        using var exposureStep = new ExposureModeStepViewModel { SelectedMode = ExposureMode.Local };
+        using var postureStep = new SecurityPostureStepViewModel();
         using var context = new WizardContext
         {
             Paths = _paths,
@@ -351,8 +345,8 @@ public sealed class HealthCheckStepViewModelTests : IDisposable
             RequestRedraw = () => { }
         };
         step.OnEnter(context, NavigationDirection.Forward);
-        exposureStep.OnEnter(context, NavigationDirection.Forward);
-        using var orchestrator = new WizardOrchestrator([exposureStep, step], context);
+        postureStep.OnEnter(context, NavigationDirection.Forward);
+        using var orchestrator = new WizardOrchestrator([postureStep, step], context);
 
         await step.RunWithOrchestrator(orchestrator);
 

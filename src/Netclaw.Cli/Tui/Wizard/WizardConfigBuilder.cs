@@ -8,7 +8,6 @@ using System.Text.Json.Nodes;
 using Microsoft.Extensions.Configuration;
 using Netclaw.Cli.Config;
 using Netclaw.Cli.Json;
-using Netclaw.Cli.Mcp;
 using Netclaw.Cli.Secrets;
 using Netclaw.Cli.Tui.Sections;
 using Netclaw.Cli.Tui.Wizard.Steps;
@@ -41,15 +40,10 @@ public sealed class WizardConfigBuilder
     public DiscordConfigSection? Discord { get; set; }
     public MattermostConfigSection? Mattermost { get; set; }
     public SecurityConfigSection Security { get; set; } = new();
-    public SearchConfigSection? Search { get; set; }
     public ToolsConfigSection? Tools { get; set; }
-    public BrowserAutomationConfigSection? BrowserAutomation { get; set; }
     public IdentityConfigSection? Identity { get; set; }
     public WorkspacesConfigSection? Workspaces { get; set; }
-    public List<ExternalSkillSource>? ExternalSkillSources { get; set; }
-    public List<SkillFeedSource>? SkillFeedSources { get; set; }
     public DaemonConfigSection? Daemon { get; set; }
-    public WebhooksConfigSection? Webhooks { get; set; }
     public FeatureSelectionsConfigSection? FeatureSelections { get; set; }
 
     /// <summary>
@@ -241,25 +235,6 @@ public sealed class WizardConfigBuilder
             config["Mattermost"] = mattermostSection;
         }
 
-        // Search section
-        if (Search is not null)
-        {
-            if (Search.Backend == SearchBackend.DuckDuckGo)
-            {
-                config.Remove("Search");
-            }
-            else
-            {
-                var searchSection = ConfigFileHelper.GetOrCreateSection(config, "Search");
-                searchSection["Backend"] = Search.Backend.ToWireValue();
-
-                if (Search.Backend == SearchBackend.SearXng && !string.IsNullOrWhiteSpace(Search.SearXngEndpoint))
-                    searchSection["SearXngEndpoint"] = Search.SearXngEndpoint;
-                else
-                    searchSection.Remove("SearXngEndpoint");
-            }
-        }
-
         // Security section
         config["Security"] = new Dictionary<string, object>
         {
@@ -298,86 +273,13 @@ public sealed class WizardConfigBuilder
             }
         }
 
-        // External skills
-        if (ExternalSkillSources is { Count: > 0 })
-        {
-            var sourcesArray = ExternalSkillSources.Select(s =>
-            {
-                var entry = new Dictionary<string, object>
-                {
-                    ["Name"] = s.Name,
-                    ["Enabled"] = s.Enabled,
-                    ["AllowSymlinks"] = s.AllowSymlinks
-                };
-
-                if (s.WellKnown is not null)
-                    entry["WellKnown"] = s.WellKnown;
-                else if (s.Path is not null)
-                    entry["Path"] = s.Path;
-
-                return (object)entry;
-            }).ToArray();
-
-            config["ExternalSkills"] = new Dictionary<string, object>
-            {
-                ["Sources"] = sourcesArray
-            };
-        }
-
-        // Skill feeds (private skill servers)
-        if (SkillFeedSources is { Count: > 0 })
-        {
-            var feedsArray = SkillFeedSources.Select(f =>
-            {
-                var entry = new Dictionary<string, object>
-                {
-                    ["Name"] = f.Name,
-                    ["Url"] = f.Url,
-                    ["Enabled"] = f.Enabled
-                };
-                return (object)entry;
-            }).ToArray();
-
-            config["SkillFeeds"] = new Dictionary<string, object>
-            {
-                ["Feeds"] = feedsArray
-            };
-        }
-
-        // MCP servers (browser automation)
-        if (BrowserAutomation is { Enabled: true })
-        {
-            var (profileName, entry) = BrowserAutomationMcpProfiles.Create(BrowserAutomation.Backend);
-            config["McpServers"] = new Dictionary<string, object>
-            {
-                [profileName] = new Dictionary<string, object?>
-                {
-                    ["Transport"] = entry.Transport,
-                    ["Command"] = entry.Command,
-                    ["Arguments"] = entry.Arguments,
-                    ["EnvironmentVariables"] = entry.EnvironmentVariables,
-                    ["Enabled"] = entry.Enabled,
-                    ["GrantCategory"] = entry.GrantCategory
-                }
-            };
-        }
-
-        // Daemon section — written when exposure mode is non-default OR update channel is set
+        // Daemon section — written when an update channel is set
         if (Daemon is not null)
         {
             var daemonSection = new Dictionary<string, object>();
 
-            if (Daemon.ExposureMode != ExposureMode.Local)
-                daemonSection["ExposureMode"] = Daemon.ExposureMode.ToWireValue();
-
             if (Daemon.UpdateChannel is not null)
                 daemonSection["UpdateChannel"] = Daemon.UpdateChannel.Value.ToWireValue();
-
-            if (!string.IsNullOrWhiteSpace(Daemon.Host))
-                daemonSection["Host"] = Daemon.Host;
-
-            if (Daemon.TrustedProxies.Count > 0)
-                daemonSection["TrustedProxies"] = Daemon.TrustedProxies;
 
             if (daemonSection.Count > 0)
                 config["Daemon"] = daemonSection;
@@ -395,15 +297,6 @@ public sealed class WizardConfigBuilder
                 config.Remove("Daemon");
             else
                 config["Daemon"] = existingDaemon;
-        }
-
-        // Webhooks section — only written when enabled (disabled = default, omit)
-        if (Webhooks is { Enabled: true })
-        {
-            config["Webhooks"] = new Dictionary<string, object>
-            {
-                ["Enabled"] = true
-            };
         }
 
         // Feature selections — merge Enabled flags into existing or new sections
@@ -472,16 +365,11 @@ public sealed class WizardSecretsBuilder
         _paths = paths;
     }
 
-    internal NetclawPaths Paths => _paths;
-
     /// <summary>Add a section to the secrets file.</summary>
     public void AddSection(string key, Dictionary<string, object> section)
     {
         _secrets[key] = section;
     }
-
-    /// <summary>Add a top-level value to the secrets file (e.g., DeviceToken).</summary>
-    public void AddValue(string key, object value) => _secrets[key] = value;
 
     /// <summary>Write secrets.json if any secrets were contributed.</summary>
     public void WriteSecretsFile()
@@ -598,18 +486,6 @@ public sealed class SecurityConfigSection
 /// </summary>
 public sealed record ToolsConfigSection(ShellExecutionMode ShellMode);
 
-public sealed class SearchConfigSection
-{
-    public required SearchBackend Backend { get; init; }
-    public string? SearXngEndpoint { get; init; }
-}
-
-public sealed class BrowserAutomationConfigSection
-{
-    public bool Enabled { get; init; }
-    public required BrowserAutomationBackend Backend { get; init; }
-}
-
 public sealed class WorkspacesConfigSection
 {
     public required string Directory { get; init; }
@@ -625,33 +501,12 @@ public sealed class IdentityConfigSection
 
 public sealed record DaemonConfigSection
 {
-    public ExposureMode ExposureMode { get; init; } = ExposureMode.Local;
-
     /// <summary>
     /// Release channel for the daemon's self-update mechanism. When null, the Daemon
     /// section omits the key and <see cref="DaemonConfig"/> defaults to
     /// <see cref="UpdateChannel.Stable"/>.
     /// </summary>
     public UpdateChannel? UpdateChannel { get; init; }
-
-    /// <summary>
-    /// Bind address for the daemon. Only emitted when set; the daemon defaults to
-    /// <c>127.0.0.1</c> when absent. Required (non-loopback) for
-    /// <see cref="ExposureMode.ReverseProxy"/>.
-    /// </summary>
-    public string? Host { get; init; }
-
-    /// <summary>
-    /// Trusted reverse-proxy source IPs / CIDR ranges. Only meaningful for
-    /// <see cref="ExposureMode.ReverseProxy"/>, where at least one entry is required
-    /// for the daemon to start. Emitted only when non-empty.
-    /// </summary>
-    public IReadOnlyList<string> TrustedProxies { get; init; } = [];
-}
-
-public sealed class WebhooksConfigSection
-{
-    public bool Enabled { get; init; }
 }
 
 public sealed class FeatureSelectionsConfigSection
