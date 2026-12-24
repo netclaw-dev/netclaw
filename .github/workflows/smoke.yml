@@ -46,20 +46,13 @@ permissions:
 # events. Without this guard, the nightly cron runs in every fork that has
 # Actions enabled, and the fork owner pays for the macOS minutes.
 jobs:
+  # Linux only. The two Linux jobs below are required checks, so they must not
+  # wait for a macOS runner. The macOS job publishes its own binaries.
   publish:
-    name: Publish native binaries (${{ matrix.rid }})
+    name: Publish native binaries (linux-x64)
     if: github.repository == 'netclaw-dev/netclaw'
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     timeout-minutes: 20
-
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-latest
-            rid: linux-x64
-          - os: macos-26
-            rid: osx-arm64
 
     steps:
       - name: Checkout
@@ -75,7 +68,7 @@ jobs:
         run: |
           chmod +x scripts/build/publish-binaries.sh
           scripts/build/publish-binaries.sh \
-            --rid ${{ matrix.rid }} --component all --output-dir ./publish
+            --rid linux-x64 --component all --output-dir ./publish
 
       # The mcp-setup scenario registers this as a stdio MCP server. Published
       # self-contained single-file so the SDK-less smoke job can run it.
@@ -83,20 +76,20 @@ jobs:
         shell: bash
         run: >
           dotnet publish tests/Netclaw.SmokeMcpServer
-          -c Release -r ${{ matrix.rid }} --self-contained /p:PublishSingleFile=true
+          -c Release -r linux-x64 --self-contained /p:PublishSingleFile=true
           -o ./publish/mcp-server
 
       - name: Publish smoke LLM server
         shell: bash
         run: >
           dotnet publish tests/Netclaw.SmokeLlmServer
-          -c Release -r ${{ matrix.rid }} --self-contained /p:PublishSingleFile=true
+          -c Release -r linux-x64 --self-contained /p:PublishSingleFile=true
           -o ./publish/llm-server
 
       - name: Upload binary artifact
         uses: actions/upload-artifact@v7
         with:
-          name: netclaw-native-binaries-${{ matrix.rid }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: netclaw-native-binaries-linux-x64-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             publish/cli/netclaw
             publish/daemon/netclawd
@@ -147,33 +140,29 @@ jobs:
 
   smoke-macos:
     name: Native Smoke (macOS)
-    needs: publish
     if: github.repository == 'netclaw-dev/netclaw'
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 60
 
     steps:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Download binary artifact
-        uses: actions/download-artifact@v8
+      - name: Install .NET SDK
+        uses: actions/setup-dotnet@v6
         with:
-          name: netclaw-native-binaries-osx-arm64-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ./publish
+          global-json-file: ./global.json
 
-      - name: Mark binaries executable
-        run: |
-          chmod +x publish/cli/netclaw publish/daemon/netclawd publish/mcp-server/Netclaw.SmokeMcpServer publish/llm-server/Netclaw.SmokeLlmServer
-          echo "NETCLAW_SMOKE_CLI=$(pwd)/publish/cli/netclaw" >> "$GITHUB_ENV"
-          echo "NETCLAW_SMOKE_DAEMON=$(pwd)/publish/daemon/netclawd" >> "$GITHUB_ENV"
-          echo "NETCLAW_SMOKE_MCP_SERVER=$(pwd)/publish/mcp-server/Netclaw.SmokeMcpServer" >> "$GITHUB_ENV"
-          echo "NETCLAW_SMOKE_LLM_SERVER=$(pwd)/publish/llm-server/Netclaw.SmokeLlmServer" >> "$GITHUB_ENV"
-
+      # No NETCLAW_SMOKE_* path is set, so run-smoke.sh publishes the four
+      # binaries itself, with the same commands as the publish job. One macOS
+      # job in place of two halves the wait for a macOS runner.
+      #
       # Screenshots stay Linux-only (VHS renders identically across OSes); the
       # macOS leg runs the flow tapes + scenarios, which assert on exit codes.
-      - name: Run native smoke (light)
+      - name: Publish binaries and run native smoke (light)
         shell: bash
+        env:
+          SMOKE_RID: osx-arm64
         run: |
           mkdir -p smoke-logs
           set -o pipefail

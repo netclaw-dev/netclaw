@@ -214,9 +214,14 @@ else
   NETCLAW_SMOKE_DAEMON="${publish_out}/daemon/netclawd"
 fi
 
-# Canonicalise to absolute paths.
-NETCLAW_SMOKE_CLI="$(cd "$(dirname "$NETCLAW_SMOKE_CLI")" && pwd)/$(basename "$NETCLAW_SMOKE_CLI")"
-NETCLAW_SMOKE_DAEMON="$(cd "$(dirname "$NETCLAW_SMOKE_DAEMON")" && pwd)/$(basename "$NETCLAW_SMOKE_DAEMON")"
+# Canonicalise to absolute physical paths. `pwd -P` resolves symbolic links in
+# the folder. pid_is_smoke_daemon compares NETCLAW_SMOKE_DAEMON with the
+# executable path that the OS reports for a process, and the OS reports the
+# physical path. On macOS the temp root is /var/folders/..., a link to
+# /private/var/folders/.... Without -P, a daemon published below the temp root
+# looks foreign, and the harness refuses to stop it.
+NETCLAW_SMOKE_CLI="$(cd "$(dirname "$NETCLAW_SMOKE_CLI")" && pwd -P)/$(basename "$NETCLAW_SMOKE_CLI")"
+NETCLAW_SMOKE_DAEMON="$(cd "$(dirname "$NETCLAW_SMOKE_DAEMON")" && pwd -P)/$(basename "$NETCLAW_SMOKE_DAEMON")"
 
 if [[ ! -x "$NETCLAW_SMOKE_CLI" ]]; then
   echo "ERROR: netclaw CLI binary not found / not executable: $NETCLAW_SMOKE_CLI" >&2
