@@ -8,9 +8,11 @@ This record states the goals of the config rework and the purpose of each pull
 request in it. A reviewer or an implementation agent reads this record first.
 Each PR in the stack names the section of this record that it implements.
 
-The maintainer agreed to goals 1 to 3 and to the user story on 2026-12-24. The
-maintainer has not reviewed the other sections. Each rule in them is a proposal,
-and the section "Open decisions" lists the choices that are still open.
+The maintainer agreed to goals 1 to 3 and to the user story on 2026-12-24. On the
+same day the maintainer decided that a migration runs only when the operator
+asks for it. The maintainer has not reviewed the other sections. Each rule in
+them is a proposal, and the section "Open decisions" lists the choices that are
+still open.
 
 ## Decision
 
@@ -32,8 +34,9 @@ that decides what the effective configuration is.
    daemon in a Setup state that serves only the control plane. An invalid
    `Daemon` section is the exception, because it holds the listen address.
    Open decision 2 covers this rule.
-6. **A shape change is a versioned migration.** The daemon makes a backup,
-   proves that each access decision stays the same, and writes the file once.
+6. **A shape change is a versioned migration that the operator starts.** The
+   daemon makes a backup, proves that each access decision stays the same, and
+   writes the file once. An upgrade or a daemon start never migrates the file.
 
 ## Context
 
@@ -190,7 +193,7 @@ Examples:
   to remove it.
 
 The section "Pull request sequence" has no PR for the report and the cleanup
-yet. Open decision 19 names a conflict between this story and PR 6b.
+yet.
 
 ## Design rules
 
@@ -295,13 +298,16 @@ when the operator runs `netclaw doctor --fix`.
 7. A version 2 file that holds a version 1 channel key is a config fault. An
    old CLI can write such a key. The daemon reports the key. It does not repair
    the file silently.
-8. A file that the daemon cannot write stays unchanged. The daemon runs on the
-   migrated result in memory and reports that at each start.
+8. A file that the daemon cannot write stays unchanged. The migration reports
+   the reason, and the daemon keeps the version 1 shape.
+9. The migration runs only from `netclaw doctor --fix`, after the operator
+   approves it.
 
 ### What happens when the migration does not run
 
-The runtime reads both shapes, so a refusal leaves the install on the version 1
-shape, and the install keeps running. The daemon reports the reason.
+The runtime reads both shapes. An operator who never asks for the migration
+stays on the version 1 shape, and the install keeps running. A refusal has the
+same result, and `netclaw doctor --fix` reports the reason.
 
 The migration refuses a platform section in these cases. The runtime still runs
 in each of them:
@@ -412,7 +418,7 @@ Each PR ships a result that an operator can see.
 | 4 | The `netclaw config` TUI editors call the API | A field that an environment variable owns is locked |
 | 5 | Doctor in the daemon | Doctor gives the same verdict for a file install and an environment install |
 | 6a ([#2823](https://github.com/netclaw-dev/netclaw/pull/2823)) | Version 2 channel shape, the migration library, and upgrade tests | The runtime reads both shapes. A corpus proves that each decision stays the same. |
-| 6b | Migration at daemon startup, with a backup | An existing install moves to version 2 with no edit by the operator |
+| 6b | Migration on request through `netclaw doctor --fix`, with a backup | An operator moves an install to version 2 with one command and no hand edit |
 | 7 | Init writes through the API | A guard test fails if code outside the daemon writes `netclaw.json` |
 
 PR 1 needs no open decision. PR 6a builds on the proposals in open decisions 3,
@@ -429,7 +435,8 @@ Neither PR changes the behavior of an existing install.
 - A file with a version above the known version is a config fault. Until PR 2b,
   the daemon stops on it. After PR 2b, the daemon enters Setup and names the
   version.
-- Nothing leaves the file automatically, except through a migration step.
+- Nothing leaves the file automatically. A migration step runs only when the
+  operator asks for it.
 
 ## Open decisions
 
@@ -454,11 +461,11 @@ of the design work.
     permits each tool of the server (`ToolAudienceProfiles.cs:36-42`), and a
     released daemon ignores `configVersion`.
 12. A version 1 channel key in a layer above the file: the migration refuses
-    and names the variable. The operator changes the variable, then the
-    migration runs at the next start. The runtime keeps reading version 1
-    input until a named later release.
-13. A file that the daemon cannot rewrite: run on the migrated result in
-    memory, and report that at each start.
+    and names the variable. The operator changes the variable, and then asks for
+    the migration again. The runtime keeps reading version 1 input. An end of
+    that support needs its own decision, because the migration is optional.
+13. Closed on 2026-12-24. This item asked what the daemon does at startup with a
+    file that it cannot rewrite. The daemon does not migrate at startup.
 14. **How the daemon tells the operator apart from the agent.** The agent's
     shell can run the `netclaw` CLI, which can create a local-control proof.
     Candidates: run the daemon and the agent's shell as different OS users;
@@ -474,11 +481,6 @@ of the design work.
 17. How the hash check of write rule 6 covers a write to `secrets.json`.
 18. How CLI writers and the API writer coexist during PRs 3a to 5. Two writers
     with no shared lock can lose a change.
-19. **Whether the version 2 migration can run without a request.** PR 6b
-    rewrites the file at daemon startup. The user story says that Netclaw never
-    changes the file without a request. Recommendation: the operator starts the
-    migration with `netclaw doctor --fix`. The runtime reads both shapes, so an
-    install that waits keeps its behavior.
 
 ## Alternatives considered
 
@@ -494,6 +496,10 @@ case rare, and a hand edit stays as the recovery path.
 **Move MCP tool grants to a state store.** An absent grant list means that each
 tool passes. A released daemon ignores `configVersion`, so an old daemon on a
 migrated file would open each tool to the Team and Public audiences.
+
+**Migrate the file at daemon startup.** An operator then moves with no command.
+A mistake in the migration would also reach each install at the same time, and
+the file would change without a request.
 
 **Refuse to start when the file cannot be rewritten.** That turns each fleet
 upgrade into an outage, and the next render of a managed file reverts a
