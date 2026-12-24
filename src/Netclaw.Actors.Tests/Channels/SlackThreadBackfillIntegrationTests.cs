@@ -893,9 +893,14 @@ public sealed class SlackThreadBackfillIntegrationTests : TestKit, IAsyncDisposa
                     .OfType<TextContent>().Any(content => content.Text.Contains("after stale sentinel", StringComparison.Ordinal)) == true),
             cancellationToken: TestContext.Current.CancellationToken);
         Assert.Equal(callsBeforeStale + 1, _chatClient.CallCount);
-        Assert.DoesNotContain(_chatClient.ReceivedMessagesByCall, messages =>
-            messages.LastOrDefault(message => message.Role == AiChatRole.User)?.Contents
-                .OfType<TextContent>().Any(content => content.Text.Contains("stale event", StringComparison.Ordinal)) == true);
+        // The stale event and the sentinel can join one batch, and the call count then stays correct. So check every
+        // user message of every call, and not only the last one.
+        Assert.DoesNotContain(
+            _chatClient.ReceivedMessagesByCall
+                .SelectMany(messages => messages)
+                .Where(message => message.Role == AiChatRole.User)
+                .SelectMany(message => message.Contents.OfType<TextContent>()),
+            content => content.Text.Contains("stale event", StringComparison.Ordinal));
     }
 
     [Fact]
