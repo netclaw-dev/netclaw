@@ -448,9 +448,8 @@ public sealed class ChannelsConfigNavigationTests : IDisposable
         // after the last sub-flow, which can race the loop running that final apply. The real loop has stopped
         // here, so settle the canonicalization deterministically on this (loop-equivalent) thread the way the
         // next frame would have — drive the inline resolution path, which probes and applies synchronously.
-        if (channelsVm.PendingLabelRefresh is { } pendingRefresh)
-            await pendingRefresh;
-        await channelsVm.RefreshChannelLabelsAsync(ChannelType.Slack, TestContext.Current.CancellationToken);
+        await channelsVm.PendingLookups;
+        await channelsVm.StartChannelLookup(ChannelType.Slack, namesMustResolve: true);
 
         var config = ConfigFileHelper.LoadJsonDict(_paths.NetclawConfigPath);
         var secrets = ConfigFileHelper.LoadJsonDict(_paths.SecretsPath);

@@ -40,14 +40,11 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
     private int _audienceSelectionIndex;
     private int _directMessagesRowIndex;
     private int _resetConfirmIndex;
-    private CancellationTokenSource? _labelResolutionCts;
-    private Task? _labelRefreshTask;
 
-    // Cancels every input-triggered config write (and its channel-access probe) when the editor is
-    // torn down. Fire-and-forget writes resume on thread-pool continuations (the loop has no
-    // SynchronizationContext), so without a lifetime token a write started just before disposal would
-    // run its probe to completion and then mutate already-disposed reactive state. Threaded into the
-    // FromInput entry points; cancelled and drained in Dispose.
+    // The running lookup of each type. A lookup touches the view-model state on the loop only.
+    private readonly Dictionary<ChannelType, (CancellationTokenSource Cancellation, Task Completion)> _lookups = [];
+
+    // Stops the lookups when the editor closes, so that none of them changes disposed state.
     private readonly CancellationTokenSource _lifetimeCts = new();
 
     public ChannelsConfigViewModel(
@@ -135,7 +132,8 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
                 if (!Step.IsInSubFlow && activeAdapter is { } completedAdapter)
                 {
                     OpenChannelPermissionsAfterInitialSetup(completedAdapter);
-                    AutosaveCompletedAction($"{GetAdapterDisplayName(completedAdapter)} channel setup saved.");
+                    if (AutosaveCompletedAction($"{GetAdapterDisplayName(completedAdapter)} channel setup saved."))
+                        StartChannelLookup(completedAdapter, namesMustResolve: false);
                 }
 
                 NotifyContentChanged();
@@ -166,69 +164,48 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
     }
 
     public async Task<bool> SaveAsync(CancellationToken ct = default)
-        => await SaveAsync("Channels saved.", probeChannelAccess: true, ct);
-
-    private async Task<bool> SaveAsync(string successMessage, bool probeChannelAccess, CancellationToken ct = default)
     {
-        // A background channel-label refresh may be in flight; cancel and await it before we
-        // validate, write, or reset adapter state so it cannot race this save. It starts again below:
-        // without its result, a channel name in the list never becomes an ID.
-        var interruptedLookup = await CancelAndAwaitLabelRefreshAsync();
-        try
-        {
-            return await ValidateAndSaveAsync(successMessage, probeChannelAccess, ct);
-        }
-        finally
-        {
-            RestartLookup(interruptedLookup);
-        }
-    }
+        if (!CheckCurrentStep())
+            return false;
 
-    private async Task<bool> ValidateAndSaveAsync(string successMessage, bool probeChannelAccess, CancellationToken ct)
-    {
-        var validation = ValidateCurrentStep();
-        if (validation.HasErrors)
+        Status.Value = new ConfigStatusMessage("Validating channel access...", ConfigStatusTone.Neutral);
+        RequestRedraw();
+
+        var dynamicValidation = await ValidateChannelAccessAsync(ct);
+        if (dynamicValidation.Result.HasErrors)
         {
-            Status.Value = BuildValidationErrorStatus(validation, "Fix channel validation errors before saving.");
+            // Only a genuine probe failure (bad token / unreachable, surfaced as an
+            // ErrorMessage) blocks here — we could not validate at all, so persisting
+            // nothing is correct. Merely-unresolved channel names are NOT errors: they
+            // persist verbatim and are flagged non-blockingly (see ValidateChannelAccessAsync).
+            Status.Value = BuildValidationErrorStatus(dynamicValidation.Result, "Fix channel validation errors before saving.");
             RequestRedraw();
             return false;
         }
 
-        // Autosave of a completed action persists immediately and does NOT block the UI loop on a
-        // network channel-access probe: the action that triggered it was already validated (add
-        // resolves before adding; toggle/remove/audience do not introduce a channel), unresolved
-        // names stay inert in the ACL, and the background label refresh re-validates asynchronously.
-        // Only an explicit Save runs the probe and may block on a genuine probe failure.
-        IReadOnlyList<string> unresolved = [];
-        if (probeChannelAccess)
-        {
-            Status.Value = new ConfigStatusMessage("Validating channel access...", ConfigStatusTone.Neutral);
-            RequestRedraw();
+        WriteAndReload("Channels saved.", dynamicValidation.Unresolved);
+        return true;
+    }
 
-            var dynamicValidation = await ValidateChannelAccessAsync(ct);
-            if (dynamicValidation.Result.HasErrors)
-            {
-                // Only a genuine probe failure (bad token / unreachable, surfaced as an
-                // ErrorMessage) blocks here — we could not validate at all, so persisting
-                // nothing is correct. Merely-unresolved channel names are NOT errors: they
-                // persist verbatim and are flagged non-blockingly (see ValidateChannelAccessAsync).
-                Status.Value = BuildValidationErrorStatus(dynamicValidation.Result, "Fix channel validation errors before saving.");
-                RequestRedraw();
-                return false;
-            }
+    private bool CheckCurrentStep()
+    {
+        var validation = ValidateCurrentStep();
+        if (!validation.HasErrors)
+            return true;
 
-            unresolved = dynamicValidation.Unresolved;
-        }
+        Status.Value = BuildValidationErrorStatus(validation, "Fix channel validation errors before saving.");
+        RequestRedraw();
+        return false;
+    }
 
+    private void WriteAndReload(string successMessage, IReadOnlyList<string> unresolved)
+    {
         WriteChannelConfigToDisk();
 
-        // A reload closes the setup screens of a first connection and drops what the operator typed.
-        if (!Step.IsInSubFlow)
-            LoadSavedSetup();
+        LoadSavedSetup();
         IsSaved.Value = true;
         Status.Value = BuildSaveStatus(successMessage, unresolved);
         NotifyContentChanged();
-        return true;
     }
 
     // Writes the current in-memory Step (tokens + channels + audiences) to disk. The reload
@@ -236,7 +213,7 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
     // touch the persisted shape (e.g. label normalization) keep their live resolution state.
     private void WriteChannelConfigToDisk()
     {
-        // A write can run while the operator is in the setup screens of another type. That setup is not
+        // A lookup can end while the operator is in the setup screens of another type. That setup is not
         // complete, and the operator can still cancel it.
         var types = ChannelsConfigPersistenceMapper.ChannelTypes
             .Where(type => _knownProviders.Contains(type) || Step.IsAdapterEnabled(type))
@@ -262,80 +239,26 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
                 $"Saved. Could not resolve: {string.Join(", ", unresolved.Select(static name => $"#{name}"))} — flagged below; fix or remove them.",
                 ConfigStatusTone.Warning);
 
-    // Single autosave wrapper for both the explicit save (probe on) and the completed-action autosaves
-    // (probe off, via SaveCompletedAsync). ConfigAutosave.RunAsync catches any failure and surfaces it
-    // as an Error status; this returns whether the save succeeded.
-    private Task<bool> SaveViaAutosaveAsync(string successMessage, bool probeChannelAccess, CancellationToken ct)
-        => ConfigAutosave.RunAsync(
-            token => SaveAsync(successMessage, probeChannelAccess, token),
-            Status,
-            "Channel settings save failed",
-            RequestRedraw,
-            ct);
-
     internal Task<bool> SaveFromInputAsync(CancellationToken ct = default)
-        => SaveViaAutosaveAsync("Channels saved.", probeChannelAccess: true, ct);
+        => ConfigAutosave.RunAsync(SaveAsync, Status, SaveFailed, RequestRedraw, ct);
 
-    // Input-triggered config writes (autosave, add-channel, reset) run async OFF the Termina loop so
-    // they never freeze input/rendering on a probe or disk write. The sync .GetAwaiter().GetResult()
-    // bridges they replaced were implicitly serialized by the single-threaded loop — exactly one ran
-    // start-to-finish before the next input. Preserve that ordering explicitly by chaining each write
-    // behind the previous one, so two rapid mutations can't race the disk write + state reload. In the
-    // common case (no in-flight label refresh) the prior task is already complete, so the chain runs
-    // synchronously inline and adds no overhead. Touched only on the loop thread (and the test thread,
-    // also single-threaded), so the field assignment needs no synchronization. Exposed as
-    // PendingConfigWrite so tests await completion deterministically instead of sleeping.
-    private Task _pendingConfigWrite = Task.CompletedTask;
+    private const string SaveFailed = "Channel settings save failed";
 
-    internal Task PendingConfigWrite => _pendingConfigWrite;
-
-    private Task EnqueueConfigWriteAsync(Func<Task> write)
-    {
-        var prior = _pendingConfigWrite;
-        var next = ChainAsync();
-        _pendingConfigWrite = next;
-        return next;
-
-        async Task ChainAsync()
-        {
-            // The prior write already surfaced its own failure status via ConfigAutosave; swallowing
-            // here only prevents one failed write from cancelling the writes queued behind it.
-            try { await prior; }
-            catch (Exception priorFailure)
+    // Saves a completed action before the key handler returns, so two edits cannot overlap. It does not wait
+    // for the network: an unresolved name admits nothing, and a lookup resolves it later.
+    private bool AutosaveCompletedAction(string successMessage)
+        => ConfigAutosave.Run(
+            () =>
             {
-                // Defensive: every write is exception-safe (autosave via ConfigAutosave, reset/add via
-                // their own catches), so a faulted prior is not expected. Swallow it here only so one
-                // failed write can't cancel the writes queued behind it; the prior already surfaced its
-                // own status. Trace in case this path is ever hit.
-                Debug.WriteLine($"ChannelsConfig: prior config write faulted (already surfaced): {priorFailure.Message}");
-            }
+                if (!CheckCurrentStep())
+                    return false;
 
-            await write();
-        }
-    }
-
-    // Dispatched fire-and-forget from the synchronous Termina key handler. The loop stays responsive
-    // while the add resolves channels against the platform API; the write itself is serialized behind
-    // any prior config write by EnqueueConfigWriteAsync.
-    internal Task AddChannelFromInputAsync()
-    {
-        // The write can start later, when the operator already has another type open.
-        var (type, input) = (_activeAdapterType, AddChannelInput);
-        return EnqueueConfigWriteAsync(() => AddChannelsAsync(type, input, _lifetimeCts.Token));
-    }
-
-    internal Task ResetConfirmationFromInputAsync()
-    {
-        if (_resetConfirmIndex == 0)
-        {
-            Screen.Value = ChannelsConfigScreen.AdapterMenu;
-            NotifyContentChanged();
-            return Task.CompletedTask;
-        }
-
-        var type = _activeAdapterType;
-        return EnqueueConfigWriteAsync(() => ResetAsync(type));
-    }
+                WriteAndReload(successMessage, []);
+                return true;
+            },
+            Status,
+            SaveFailed,
+            RequestRedraw);
 
     internal bool TryOpenSelectedAdapterManagement()
     {
@@ -389,70 +312,65 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
         Status.Value = new ConfigStatusMessage(
             $"Set {GetAdapterDisplayName(type)} channel audiences. Completed actions save automatically.",
             ConfigStatusTone.Neutral);
-        StartChannelLabelResolution(type);
     }
 
-    // The inline, awaited label-resolution path used by ApplyAddChannelAsync (the add flow). It also runs
-    // for a disabled adapter: an added name must become an ID, or the add must fail. It is part of
-    // one linear awaited write that is serialized behind any other config write by EnqueueConfigWriteAsync;
-    // the caller awaits it and then expects the canonical state settled, so the reconcile runs inline here
-    // rather than deferring to a loop-thread drain. (The fire-and-forget BACKGROUND refresh launched by
-    // StartChannelLabelResolution must NOT use this path — its continuation would reconcile off-loop,
-    // concurrently with render and the edit handlers. That path publishes via RefreshChannelLabelsInBackground
-    // and the loop thread drains it.)
-    internal async Task RefreshChannelLabelsAsync(ChannelType type, CancellationToken ct = default)
-    {
-        var pending = await ProbeChannelLabelsAsync(type, ct);
-        if (ct.IsCancellationRequested)
-            return;
+    // The running lookups, so that a test can wait for them.
+    internal Task PendingLookups => Task.WhenAll(_lookups.Values.Select(static lookup => lookup.Completion));
 
-        if (pending is not null)
-            ApplyChannelResolution(pending);
-        else
-            ReconcileResolvedChannels(type, GetChannelIds(type), $"{GetAdapterDisplayName(type)} has no saved credentials to look up a channel name", []);
-        NotifyContentChanged();
+    /// <summary>
+    /// Finds the IDs and the display names of the channels of one type. It runs off the loop and can take
+    /// 30 s, so a save neither waits for it nor stops it: the loop applies the result to the list of that
+    /// time. A new lookup of the same type replaces it.
+    /// </summary>
+    /// <param name="type">The channel type.</param>
+    /// <param name="namesMustResolve">
+    /// True after an add: a name that cannot be looked up, because there are no credentials, is dropped.
+    /// </param>
+    internal Task StartChannelLookup(ChannelType type, bool namesMustResolve)
+    {
+        StopChannelLookup(type);
+        var cancellation = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCts.Token);
+        var completion = LookUpChannelsAsync(type, namesMustResolve, cancellation.Token);
+        _lookups[type] = (cancellation, completion);
+        return completion;
     }
 
-    // The fire-and-forget BACKGROUND refresh (StartChannelLabelResolution). It runs the pure async probe
-    // off-loop, then marshals the reconcile back onto the Termina loop thread via InvokeAsync — it must NOT
-    // reconcile, set LastChannelResolution, write config, or set IsSaved/Status off-loop, because render and
-    // the edit handlers touch that same state on the loop thread (and audiences are security-relevant ACL
-    // trust tiers). Tracked so the save/reset guard can cancel-and-await it.
-    private async Task RefreshChannelLabelsInBackgroundAsync(ChannelType type, CancellationToken ct)
+    private void StopChannelLookup(ChannelType type)
     {
-        if (!Step.IsAdapterEnabled(type))
+        if (!_lookups.Remove(type, out var lookup))
             return;
 
+        lookup.Cancellation.Cancel();
+        lookup.Cancellation.Dispose();
+    }
+
+    private async Task LookUpChannelsAsync(ChannelType type, bool namesMustResolve, CancellationToken ct)
+    {
         var pending = await ProbeChannelLabelsAsync(type, ct);
-        if (pending is null || ct.IsCancellationRequested)
+        if (ct.IsCancellationRequested || (pending is null && !namesMustResolve))
             return;
 
-        // Marshal the reconcile onto the Termina render loop, but DO NOT await it. The tracked task must
-        // complete as soon as the off-loop probe unwinds: CancelAndAwaitLabelRefreshAsync — which a save/reset
-        // awaits at its top — would otherwise block on a loop turn, deferring the save's OWN disk write behind
-        // this apply and dropping it on a fast quit. InvokeAsync queues the apply on the loop thread (Termina
-        // installs no SynchronizationContext, so reconciling in this continuation would race render/input — the
-        // #1426 race); the re-check makes a superseding refresh or a reset that has already cancelled this ct
-        // skip the now-stale apply when the loop reaches it. Fire-and-forget is exception-safe here: the queued
-        // work only completes-or-cancels (ApplyChannelResolution surfaces its own warnings on the loop — see
-        // ReconcileResolvedChannels), so it never faults an unobserved task. In tests the unbound InvokeAsync
-        // runs the apply inline — the post-frame state the loop reaches in production.
+        // Termina has no SynchronizationContext, so this continuation is not on the loop, and the result
+        // must go there: render and the key handlers use the same state. The check in the callback skips a
+        // result that a reset, a newer lookup, or the end of the editor made obsolete.
         _ = InvokeAsync(
             () =>
             {
                 if (ct.IsCancellationRequested)
                     return;
 
-                _unappliedLookup = null;
-                ApplyChannelResolution(pending);
+                if (pending is not null)
+                    ApplyChannelResolution(pending);
+                else
+                    ReconcileResolvedChannels(type, GetChannelIds(type), $"{GetAdapterDisplayName(type)} has no saved credentials to look up a channel name", []);
                 NotifyContentChanged();
             },
             ct);
     }
 
-    // Shared probe step for both label-refresh paths: read the loop-thread channel snapshot synchronously
-    // BEFORE the await, run the probe off-loop, and package the outcome as ONE immutable PendingChannelResolution
-    // (or null when the adapter has no channels / lacks credentials). Sets NO shared state.
+    // Reads the channel list on the loop BEFORE the await, runs the probe off-loop, and packages the outcome
+    // as ONE immutable PendingChannelResolution (or null when the adapter has no channels / lacks
+    // credentials). Sets NO shared state.
     private async Task<PendingChannelResolution?> ProbeChannelLabelsAsync(ChannelType type, CancellationToken ct)
     {
         var channelIds = GetChannelIds(type);
@@ -470,10 +388,9 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
         }
         catch (Exception ex)
         {
-            // A superseded background refresh (a newer resolution started, or the user navigated away)
-            // cancels via ct — not a lookup failure, so abandon it quietly. Any other failure becomes a
+            // A stopped lookup is not a failure, so abandon it quietly. Any other failure becomes a
             // warning the loop thread surfaces (Status fan-out invalidates Termina nodes — never set off-loop).
-            if (ex is OperationCanceledException && ct.IsCancellationRequested)
+            if (ct.IsCancellationRequested)
                 return null;
 
             return new PendingChannelResolution(
@@ -481,9 +398,8 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
         }
     }
 
-    // Applies one resolution outcome to shared view-model state. MUST run on the loop thread (the inline add
-    // path awaits it; the background path marshals it there via InvokeAsync). Sets the adapter's
-    // LastChannelResolution snapshot, then reconciles the stored allow-list to canonical ids.
+    // Applies one resolution outcome to shared view-model state. MUST run on the loop thread. Sets the
+    // adapter's LastChannelResolution snapshot, then reconciles the stored allow-list to canonical ids.
     private void ApplyChannelResolution(PendingChannelResolution pending)
     {
         if (pending.Result is not null)
@@ -552,7 +468,8 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
             case ChannelsManagementAction.ManageChannels:
                 _channelRowIndex = 0;
                 Screen.Value = ChannelsConfigScreen.ChannelPermissions;
-                StartChannelLabelResolution(_activeAdapterType);
+                if (Step.IsAdapterEnabled(_activeAdapterType))
+                    StartChannelLookup(_activeAdapterType, namesMustResolve: false);
                 break;
             case ChannelsManagementAction.AddChannel:
                 BeginAddChannel();
@@ -645,6 +562,13 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
         return rows;
     }
 
+    private void SelectChannelRow(string id)
+    {
+        var index = GetChannelRows().Select(static row => row.Id).ToList().IndexOf(id);
+        if (index >= 0)
+            _channelRowIndex = index;
+    }
+
     internal void MoveChannelRow(int delta)
     {
         _channelRowIndex = Clamp(_channelRowIndex + delta, GetChannelRows().Count);
@@ -715,7 +639,7 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
     // rule on the name has no effect, and the file can already have another one on the ID.
     private bool RefuseRuleWithoutChannelId(ChannelPermissionRow row)
     {
-        if (row.Id != _channelRules[_activeAdapterType].DefaultChannelName)
+        if (row.IsDirectMessage || row.Id != _channelRules[_activeAdapterType].DefaultChannelName)
             return false;
 
         Status.Value = new ConfigStatusMessage(
@@ -764,78 +688,66 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
     /// dropped and flagged. Accepts a comma-separated list via the one shared <c>ChannelCsv</c> parser,
     /// same as onboarding. Audiences are tuned afterward with ←/→ on the channel list.
     /// </summary>
-    private async Task AddChannelsAsync(ChannelType type, string? input, CancellationToken ct)
+    /// <returns>A task that ends with the lookup of the added channels.</returns>
+    internal Task AddChannelFromInputAsync()
+        => AddChannels(ChannelCsv.ParseCsv(AddChannelInput, trimHash: true))
+            ? StartChannelLookup(_activeAdapterType, namesMustResolve: true)
+            : Task.CompletedTask;
+
+    private bool AddChannels(IReadOnlyList<string> references)
     {
-        var references = ChannelCsv.ParseCsv(input, trimHash: true);
         if (references.Count == 0)
         {
             Status.Value = new ConfigStatusMessage("At least one channel is required.", ConfigStatusTone.Error);
             NotifyContentChanged();
-            return;
+            return false;
         }
 
         // The rules of the direct messages have this key.
-        if (references.Contains("dm", StringComparer.OrdinalIgnoreCase))
+        if (references.Any(ChannelRules.IsDirectMessages))
         {
             Status.Value = new ConfigStatusMessage("Add the channel named 'dm' by its channel ID.", ConfigStatusTone.Error);
             NotifyContentChanged();
-            return;
+            return false;
         }
 
-        var existing = GetChannelIds(type);
+        var existing = GetChannelIds(_activeAdapterType);
         var existingSet = new HashSet<string>(existing, StringComparer.Ordinal);
         var fresh = references.Where(reference => existingSet.Add(reference)).ToList();
         if (fresh.Count == 0)
         {
             Status.Value = new ConfigStatusMessage("Those channels are already configured.", ConfigStatusTone.Neutral);
             NotifyContentChanged();
-            return;
+            return false;
         }
 
         // Append the typed references with the default audience and move to the permissions list, exactly
-        // like completing the first-connect sub-flow. Settle ALL on-loop UI state — the screen and the
-        // focus on the newly added row — synchronously, BEFORE the async persist. This runs fire-and-forget
-        // from the key handler, so a subsequent keypress must navigate from a deterministic position; the
-        // async tail below only updates status + labels (via RequestRedraw), never navigation or focus. The
-        // row index is computed from the in-memory append, which the save's reload preserves.
-        SetChannelIds(type, [.. existing, .. fresh]);
+        // like completing the first-connect sub-flow. The lookup that follows resolves display names to ids,
+        // keeps id-shaped references the bot can't enumerate, and drops the unmappable ones.
+        SetChannelIds(_activeAdapterType, [.. existing, .. fresh]);
         foreach (var reference in fresh)
         {
             var defaultAudience = DefaultChannelAudience();
-            SetChannelAudience(type, reference, defaultAudience);
+            SetChannelAudience(_activeAdapterType, reference, defaultAudience);
             // Broad audiences (Team/Public) default to requiring an explicit mention in a thread;
             // Personal channels do not. Seeded here so a channel added at a broad tier starts guarded.
             SetChannelMentionRequired(
-                type,
+                _activeAdapterType,
                 reference,
                 defaultAudience is TrustAudience.Team or TrustAudience.Public);
         }
 
-        // A write that waited for an earlier one can start after the operator opened another type.
-        if (type == _activeAdapterType)
-        {
-            Screen.Value = ChannelsConfigScreen.ChannelPermissions;
-            var lastRow = GetChannelRows()
-                .Select((row, index) => (row, index))
-                .LastOrDefault(entry => !entry.row.IsDirectMessage && !entry.row.IsAction);
-            if (lastRow.row is not null)
-                _channelRowIndex = lastRow.index;
-        }
+        Screen.Value = ChannelsConfigScreen.ChannelPermissions;
+        var lastRow = GetChannelRows()
+            .Select((row, index) => (row, index))
+            .LastOrDefault(entry => !entry.row.IsDirectMessage && !entry.row.IsAction);
+        if (lastRow.row is not null)
+            _channelRowIndex = lastRow.index;
 
         NotifyContentChanged();
-
-        // Persist the appended list, then canonicalize through the shared reconcile — the front door. It
-        // resolves display names to ids, keeps id-shaped references the bot can't enumerate, drops the
-        // unmappable ones, and sets the final status. There is no bespoke single-channel resolver.
-        // Already inside an enqueued config write (AddChannelFromInputAsync), so persist via the
-        // awaitable autosave directly rather than re-enqueueing — re-enqueue would deadlock the add
-        // behind itself. The bool gates the follow-up label refresh, which replaces a running lookup.
-        var interruptedLookup = await CancelAndAwaitLabelRefreshAsync();
-        if (await SaveCompletedAsync(fresh.Count == 1
-                ? $"Added {fresh[0]} at the {DefaultChannelAudience()} default and saved."
-                : $"Added {Pluralize(fresh.Count, "channel", "channels")} and saved.", ct))
-            await RefreshChannelLabelsAsync(type, ct);
-        RestartLookup(interruptedLookup == type ? null : interruptedLookup);
+        return AutosaveCompletedAction(fresh.Count == 1
+            ? $"Added {fresh[0]} at the {DefaultChannelAudience()} default and saved."
+            : $"Added {Pluralize(fresh.Count, "channel", "channels")} and saved.");
     }
 
     internal void FinishChannelPermissions()
@@ -1020,7 +932,8 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
         }
 
         Screen.Value = ChannelsConfigScreen.AdapterMenu;
-        AutosaveCompletedAction("Credential changes saved.");
+        if (AutosaveCompletedAction("Credential changes saved."))
+            StartChannelLookup(_activeAdapterType, namesMustResolve: false);
         NotifyContentChanged();
     }
 
@@ -1333,6 +1246,7 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
 
         // The operator can remove or add a channel during the lookup, so the result applies to the list of now.
         var current = GetChannelIds(type);
+        var rules = _channelRules[type];
         var remap = new Dictionary<string, string>(StringComparer.Ordinal);
         var canonical = new List<string>(current.Count);
         var dropped = new List<string>();
@@ -1342,7 +1256,7 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
                 canonical.Add(reference);                 // added after the lookup started — its own lookup follows
             else if (byId.Contains(reference))
                 canonical.Add(reference);                 // probe confirmed it as a channel id — keep
-            else if (byName.TryGetValue(reference, out var id))
+            else if (byName.TryGetValue(reference, out var id) && !rules.IsNameStoredAsDefaultId(reference))
             {
                 canonical.Add(id);                        // display name → its channel id
                 remap[reference] = id;
@@ -1350,7 +1264,7 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
             else if (IsChannelId(type, reference))
                 canonical.Add(reference);                 // id-shaped but the bot can't enumerate it now —
                                                           // keep: a real id is the stable key, never dropped
-            else if (errorMessage is not null && reference == _channelRules[type].DefaultChannelName)
+            else if (errorMessage is not null && reference == rules.DefaultChannelName)
                 canonical.Add(reference);                 // the lookup failed, and the daemon does its own
                                                           // lookup of this stored name — keep its access
             else
@@ -1361,12 +1275,28 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
         var changed = !current.SequenceEqual(canonical, StringComparer.Ordinal);
         if (changed)
         {
+            // The next key acts on the selected row, so the selection must stay on its channel.
+            var selected = type == _activeAdapterType ? GetChannelRows()[_channelRowIndex].Id : string.Empty;
             SetChannelIds(type, canonical);
-            _channelRules[type].Rename(remap);
+            rules.Rename(remap);
             foreach (var name in dropped)
-                _channelRules[type].Remove(name);
+                rules.Remove(name);
+            if (selected.Length > 0)
+                SelectChannelRow(remap.GetValueOrDefault(selected, selected));
             UpdateAdapterPickerSummary(type);
-            WriteChannelConfigToDisk();
+
+            var saved = ConfigAutosave.Run(
+                () =>
+                {
+                    WriteChannelConfigToDisk();
+                    return true;
+                },
+                Status,
+                SaveFailed,
+                RequestRedraw);
+            if (!saved)
+                return;
+
             IsSaved.Value = true;
         }
 
@@ -1492,22 +1422,19 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
         NotifyContentChanged();
     }
 
-    private async Task ResetAsync(ChannelType resetType)
+    internal void ApplyResetConfirmation()
     {
-        // Cancel and await any in-flight Slack label refresh before persisting the reset and
-        // rebuilding view-model state. A live background normalizer would otherwise write a stale
-        // snapshot over the reset's config file, or clobber the just-reloaded view-model state — the
-        // same race SaveAsync guards at its top. This path bypasses SaveAsync, so it needs the same
-        // guard. Awaited (not blocked via .GetResult()) so it never freezes the Termina loop and
-        // never deadlocks under a host that installs a SynchronizationContext (e.g. the xunit v3 test
-        // runner). Dispatched fire-and-forget via ResetConfirmationFromInputAsync.
-        // Cancelling the refresh also neuters its marshaled apply: the background path queues the reconcile on
-        // the loop via InvokeAsync(..., ct), and that queued work re-checks ct and skips once cancellation
-        // trips. So even though the apply is fire-and-forget (not awaited), no stale reconcile can re-add the
-        // deleted channels on a later frame after this reset deletes the section.
-        var interruptedLookup = await CancelAndAwaitLabelRefreshAsync();
+        if (_resetConfirmIndex == 0)
+        {
+            Screen.Value = ChannelsConfigScreen.AdapterMenu;
+            NotifyContentChanged();
+            return;
+        }
 
-        var resetName = GetAdapterDisplayName(resetType);
+        // The result of a running lookup belongs to the connection that this reset deletes.
+        var resetType = _activeAdapterType;
+        var resetName = ActiveAdapterName;
+        StopChannelLookup(resetType);
         try
         {
             var session = new ConfigEditorSession(_paths);
@@ -1515,8 +1442,8 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
             session.Save();
 
             LoadSavedSetup();
-            if (_activeAdapterType == resetType)
-                Screen.Value = ChannelsConfigScreen.Picker;
+            _activeAdapterType = resetType;
+            Screen.Value = ChannelsConfigScreen.Picker;
             Status.Value = new ConfigStatusMessage($"{resetName} reset saved.", ConfigStatusTone.Success);
             IsSaved.Value = true;
         }
@@ -1524,23 +1451,17 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
         {
             // A disk-full / permission-denied write, or a malformed existing netclaw.json (the reload
             // deserializes it), must surface to the operator — not escape into the Termina event loop.
-            // Stay on the confirmation screen so the reset can be retried. Mirrors the autosave paths,
-            // which catch the same way inside ConfigAutosave.RunAsync; this reset path bypasses
-            // SaveAsync, so it carries its own equivalent guard.
+            // Stay on the confirmation screen so the reset can be retried.
             Status.Value = new ConfigStatusMessage($"Could not save reset: {ex.Message}", ConfigStatusTone.Error);
         }
         catch (Exception ex)
         {
             // Fail LOUD on any other error (e.g. a type-malformed but JSON-valid config surfacing as
-            // InvalidOperationException from the reload's deserialization). This runs as a fire-and-forget
-            // chained write whose ChainAsync swallows a faulted prior task, so an unsurfaced throw here
-            // would vanish with no operator feedback — exactly the silent fallback to avoid. Surface it
-            // and stay on the confirmation screen for retry; catching here also keeps the chained task
-            // from faulting, so subsequent writes are unaffected.
+            // InvalidOperationException from the reload's deserialization), and stay on the confirmation
+            // screen for retry.
             Status.Value = new ConfigStatusMessage($"Could not reset {resetName}: {ex.Message}", ConfigStatusTone.Error);
         }
 
-        RestartLookup(interruptedLookup == resetType ? null : interruptedLookup);
         NotifyContentChanged();
     }
 
@@ -1552,27 +1473,10 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
 
     public override void Dispose()
     {
-        // Cancel any in-flight config write / label refresh, then DRAIN them before disposing the
-        // reactive state they publish to. A fire-and-forget write resumes on a thread-pool continuation
-        // (the loop has no SynchronizationContext), so without this a write could mutate a disposed
-        // ReactiveProperty / Step after teardown. Cancellation makes the in-flight probe abort promptly;
-        // the bounded Wait is a last-resort backstop so Dispose can never block the loop indefinitely on
-        // a wedged probe (it returns false on timeout rather than throwing or hanging).
+        // A lookup that ends after this point sees the cancelled token and does not touch the disposed state.
         _lifetimeCts.Cancel();
-        _labelResolutionCts?.Cancel();
-        try
-        {
-            Task.WhenAll(_pendingConfigWrite, _labelRefreshTask ?? Task.CompletedTask)
-                .Wait(TimeSpan.FromSeconds(5));
-        }
-        catch (Exception drainFailure)
-        {
-            // A faulted/cancelled in-flight write has already surfaced its own status (autosave/reset
-            // both catch and report); trace at debug level and let teardown complete regardless.
-            Debug.WriteLine($"ChannelsConfig: in-flight write drain on dispose faulted: {drainFailure.Message}");
-        }
-
-        _labelResolutionCts?.Dispose();
+        foreach (var type in _lookups.Keys.ToList())
+            StopChannelLookup(type);
         _lifetimeCts.Dispose();
         IsSaved.Dispose();
         Screen.Dispose();
@@ -1612,18 +1516,6 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
 
         AutosaveCompletedAction($"{ActiveAdapterName} {(enabled ? "enabled" : "disabled")} and saved.");
     }
-
-    // Fire-and-forget autosave from a synchronous Termina key handler: the calling handler already
-    // mutated VM state on the loop thread; this enqueues only the persist (disk write + reload) so it
-    // is serialized behind any in-flight write and never blocks the loop. Autosave skips the blocking
-    // channel-access probe (the background label refresh re-validates instead).
-    private void AutosaveCompletedAction(string successMessage)
-        => _ = EnqueueConfigWriteAsync(() => SaveCompletedAsync(successMessage, _lifetimeCts.Token));
-
-    // Awaitable autosave for callers already running inside an enqueued write (ApplyAddChannelAsync),
-    // where re-enqueueing would deadlock the op behind itself. Returns whether the save succeeded.
-    private Task<bool> SaveCompletedAsync(string successMessage, CancellationToken ct = default)
-        => SaveViaAutosaveAsync(successMessage, probeChannelAccess: false, ct);
 
     private int GetAdapterIndex(ChannelType type)
         => Step.Adapters
@@ -1963,58 +1855,6 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
         RequestRedraw();
     }
 
-    private void StartChannelLabelResolution(ChannelType type)
-    {
-        if (type is not (ChannelType.Slack or ChannelType.Discord or ChannelType.Mattermost))
-            return;
-
-        _labelResolutionCts?.Cancel();
-        _labelResolutionCts?.Dispose();
-        _labelResolutionCts = new CancellationTokenSource();
-        _unappliedLookup = type;
-        // Fire-and-forget: probe off-loop, then marshal the reconcile onto the loop via InvokeAsync. This
-        // path must NOT reconcile in its continuation (that is the render/edit race this fix closes).
-        _labelRefreshTask = RefreshChannelLabelsInBackgroundAsync(type, _labelResolutionCts.Token);
-    }
-
-    private void RestartLookup(ChannelType? interruptedLookup)
-    {
-        if (interruptedLookup is { } type && !_lifetimeCts.IsCancellationRequested)
-            StartChannelLabelResolution(type);
-    }
-
-    // The type whose background lookup has started and has not changed the view-model state yet.
-    private ChannelType? _unappliedLookup;
-
-    // Exposes the in-flight background label refresh for tests asserting save/dispose serialization.
-    internal Task? PendingLabelRefresh => _labelRefreshTask;
-
-    // Stop the in-flight background label refresh (if any) and wait for it to unwind before the
-    // caller validates, persists, or resets channel state. Without this, a probe that resumes after
-    // a save could clobber the just-reloaded view-model state or write a stale snapshot over the
-    // save — the two HIGH races in the deep review (background normalizer vs SaveAsync).
-    // Returns the type of a lookup that this call stopped before its result was applied.
-    private async Task<ChannelType?> CancelAndAwaitLabelRefreshAsync()
-    {
-        _labelResolutionCts?.Cancel();
-        var inFlight = _labelRefreshTask;
-        if (inFlight is null)
-            return null;
-
-        // The tracked task completes as soon as the off-loop PROBE unwinds — the apply is marshaled onto the
-        // loop fire-and-forget, not awaited here, precisely so this wait can't block on a loop turn and defer
-        // the caller's own disk write. ProbeChannelLabelsAsync catches its own exceptions (returning a
-        // Failed/null result), so awaiting completes without throwing. Cancelling above guarantees any apply the
-        // refresh already queued re-checks ct and skips, so once this returns no resumed probe or stale apply
-        // can clobber the just-reloaded state or write off-loop.
-        await inFlight;
-
-        _labelRefreshTask = null;
-        var interrupted = _unappliedLookup;
-        _unappliedLookup = null;
-        return interrupted;
-    }
-
     // Fail CLOSED to Public on a corrupt posture via the shared reader rather than throwing into this
     // view-model's constructor. The Security editor (the posture's owner) surfaces the corruption;
     // Channels only consumes posture for channel/DM audience ACL defaults, where Public is the safe
@@ -2151,10 +1991,14 @@ internal sealed class ChannelsConfigPersistenceMapper
                 .Where(field => savedSetups[type].GetValueOrDefault(field.Path) != Describe(field))
                 .ToList();
 
+            var typeSecrets = new List<SectionSecretAction>();
+            AddSecrets(typeSecrets, type, step);
+            secrets.AddRange(typeSecrets);
+
             // Socket Mode is the default and the only transport. An explicit false stops the channel, so
             // an edit of an enabled Slack setup removes it. An existing true stays as it is.
             if (type == ChannelType.Slack
-                && changed.Count > 0
+                && (changed.Count > 0 || typeSecrets.Exists(static secret => secret.Action == SectionSecretActionKind.Set))
                 && step.IsAdapterEnabled(type)
                 && ConfigFileHelper.TryGetPathValue(config, ConfigFileHelper.ResolveExistingKeyPath(config, "Slack.SocketMode"), out var socketMode)
                 && socketMode is not true)
@@ -2163,7 +2007,6 @@ internal sealed class ChannelsConfigPersistenceMapper
             }
 
             fields.AddRange(changed);
-            AddSecrets(secrets, type, step);
         }
 
         return new SectionContribution(fields, secrets);
@@ -2510,15 +2353,16 @@ internal sealed class ChannelsConfigPersistenceMapper
         string sectionName,
         bool allowDirectMessages)
     {
-        var allowed = GetStringArray(config, $"{sectionName}.AllowedChannelIds");
+        // The rules of the direct messages have the key "dm", and no channel has this ID.
+        var allowed = GetStringArray(config, $"{sectionName}.AllowedChannelIds").Where(static id => !ChannelRules.IsDirectMessages(id)).ToList();
         var defaultId = GetString(config, $"{sectionName}.DefaultChannelId");
         var defaultName = string.IsNullOrWhiteSpace(defaultId) && sectionName == "Slack" ? GetString(config, "Slack.DefaultChannelName") : null;
 
         // The daemon compares the exact text, so a value such as "#general" admits no channel. It looks for
-        // DefaultChannelName in the channel names only, so an ID there admits no channel either.
+        // DefaultChannelName in the channel names only, so the ID of a listed channel admits nothing more.
         var defaultChannel = string.IsNullOrWhiteSpace(defaultId) ? defaultName : defaultId;
         if (!ChannelCsv.ParseCsv(defaultChannel, trimHash: true).SequenceEqual([defaultChannel], StringComparer.Ordinal)
-            || (defaultName is not null && ChannelsConfigViewModel.IsSlackChannelId(defaultName)))
+            || (defaultName is not null && ChannelsConfigViewModel.IsSlackChannelId(defaultName) && allowed.Contains(defaultName, StringComparer.Ordinal)))
         {
             defaultChannel = defaultName = null;
         }
@@ -2529,7 +2373,7 @@ internal sealed class ChannelsConfigPersistenceMapper
         {
             DefaultChannel = defaultChannel,
             DefaultChannelName = defaultName,
-            DefaultChannelIsExtra = !allowed.Contains(defaultChannel, StringComparer.Ordinal),
+            DefaultChannelIsExtra = defaultName is not null || !allowed.Contains(defaultChannel, StringComparer.Ordinal),
             MentionRequired = GetChannelMentionRequired(config, $"{sectionName}.MentionRequiredInThreadByChannel")
         };
 
@@ -2704,14 +2548,29 @@ internal sealed class ChannelRules
     /// <summary>The stored <c>DefaultChannelName</c>, when the daemon uses it.</summary>
     public string? DefaultChannelName { get; init; }
 
-    /// <summary>False when <c>AllowedChannelIds</c> also has the default channel.</summary>
+    /// <summary>
+    /// False when <c>AllowedChannelIds</c> also has the ID of the default channel. A name in that list admits
+    /// nothing.
+    /// </summary>
     public bool DefaultChannelIsExtra { get; init; }
 
     public bool IsDefaultOnly(string channelId) => DefaultChannelIsExtra && channelId == DefaultChannel;
 
+    /// <summary>
+    /// True when <c>DefaultChannelId</c> has a channel name. The daemon admits no channel for it, so the
+    /// editor must not replace it with the ID.
+    /// </summary>
+    public bool IsNameStoredAsDefaultId(string name) => DefaultChannelName is null && IsDefaultOnly(name);
+
+    /// <summary>True for the key that has the rules of the direct messages.</summary>
+    public static bool IsDirectMessages(string key) => key.Equals("dm", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>Forgets the rules of a channel that is no longer in the list.</summary>
     public void Remove(string channelId)
     {
+        if (IsDirectMessages(channelId))
+            return;
+
         Audiences.Remove(channelId);
         MentionRequired.Remove(channelId);
     }
@@ -2725,8 +2584,9 @@ internal sealed class ChannelRules
         foreach (var (name, id) in idsByName)
         {
             var isListed = Audiences.ContainsKey(id);
-            var hasAudience = Audiences.Remove(name, out var audience);
-            MentionRequired.Remove(name, out var mentionRequired);
+            var isKnown = Audiences.TryGetValue(name, out var audience);
+            var hasMentionRule = MentionRequired.TryGetValue(name, out var mentionRequired);
+            Remove(name);
 
             // AllowedChannelIds already has a listed ID, so the default channel admits nothing more.
             var isDefault = name == DefaultChannel;
@@ -2735,18 +2595,19 @@ internal sealed class ChannelRules
             if (isListed)
                 continue;
 
-            // The daemon already applies the stored rules of the ID to its default channel. An added channel
-            // gets the rules that the editor showed, and not those of an earlier channel with this ID.
-            var hasStored = UnlistedAudiences.Remove(id, out var stored);
+            // The daemon already applies the stored rules of the ID to its default channel, and it has no
+            // rule by name. For another channel, the rules that the editor showed for the name win.
+            var stored = UnlistedAudiences.Remove(id, out var storedAudience) ? storedAudience : (TrustAudience?)null;
             if (isDefault)
             {
-                Audiences[id] = hasStored ? stored : null;
+                Audiences[id] = stored;
                 continue;
             }
 
-            if (hasAudience)
-                Audiences[id] = audience;
-            MentionRequired[id] = mentionRequired;
+            if (isKnown || stored is not null)
+                Audiences[id] = audience ?? stored;
+            if (hasMentionRule)
+                MentionRequired[id] = mentionRequired;
         }
     }
 }

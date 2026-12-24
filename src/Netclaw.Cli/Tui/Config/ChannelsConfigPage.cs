@@ -528,8 +528,7 @@ public sealed class ChannelsConfigPage : ReactivePage<ChannelsConfigViewModel>
         if (keyInfo.Key == ConsoleKey.Enter)
         {
             StageSingleInput();
-            // Fire-and-forget: the add resolves channels against the platform API, so it runs async
-            // off the loop (ViewModel serializes the write). Blocking here would freeze the TUI.
+            // Fire-and-forget: the add is saved here, and the lookup of the names then runs off the loop.
             _ = ViewModel.AddChannelFromInputAsync();
             return;
         }
@@ -612,9 +611,7 @@ public sealed class ChannelsConfigPage : ReactivePage<ChannelsConfigViewModel>
                 ViewModel.MoveResetConfirmation(1);
                 break;
             case ConsoleKey.Enter:
-                // Fire-and-forget: the reset cancels-and-awaits any in-flight label refresh before
-                // writing, so it runs async off the loop (ViewModel serializes the write).
-                _ = ViewModel.ResetConfirmationFromInputAsync();
+                ViewModel.ApplyResetConfirmation();
                 break;
         }
     }
