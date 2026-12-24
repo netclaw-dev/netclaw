@@ -23,18 +23,11 @@ code reads the files from the output directory, so the test code did not change:
 | `ApprovalEvidence/approval-matrix.json` | Sanitized approval cases observed in Netclaw 0.26.0-beta.3. | `ShellApprovalEvidenceContractTests` |
 | `ApprovalEvidence/netclaw-policy-fixtures.json` | Shell policy fixtures: the command, its facts, the expected trace, and the expected final result for each case. | `ShellApprovalEvidenceContractTests`, `ShellPolicyEvidenceFixtureTests` |
 | `ApprovalEvidence/fresh-session-policy-fixtures.json` | Shell policy fixtures for fresh sessions. | `ShellApprovalEvidenceContractTests`, `ShellPolicyEvidenceFixtureTests` |
-| `ApprovalEvidence/post-1890-approval-harvest.json` | Sanitized live approval harvest after #1890. | `ShellApprovalEvidenceContractTests` |
 | `ApprovalEvidence/post-1925-binary-swap-approval-harvest.json` | Sanitized live approval harvest after the #1925 binary swap. | `ShellApprovalEvidenceContractTests` |
 | `ApprovalEvidence/post-1925-extended-approval-harvest.json` | Extended live approval harvest after #1925. | `ShellApprovalEvidenceContractTests` |
 | `ApprovalEvidence/post-1952-live-approval-harvest.json` | Sanitized live approval harvest after #1952. | `ShellApprovalEvidenceContractTests` |
 | `ApprovalEvidence/post-265d606f-fresh-session-approval-harvest.json` | Fresh-session approval harvest at `265d606f`. | `ShellApprovalEvidenceContractTests` |
 | `ApprovalEvidence/post-334cb4c-live-batching-harvest.json` | Live batch harvest at `334cb4c`. | `ShellApprovalEvidenceContractTests` |
-| `ApprovalEvidence/pre-guidance-fresh-session-eval-baseline.json` | Fresh-session eval baseline before the guidance change. | `ShellApprovalEvidenceContractTests` |
-| `ApprovalEvidence/post-guidance-fresh-session-eval-results.json` | Fresh-session eval results after the guidance change. | `ShellApprovalEvidenceContractTests` |
-| `ApprovalEvidence/post-9d02d19-binary-swap-eval-results.json` | Eval results after the `9d02d19` binary swap. | `ShellApprovalEvidenceContractTests` |
-| `ApprovalEvidence/post-7efa7fd-followup-live-eval-results.json` | Follow-up live eval results at `7efa7fd`. | `ShellApprovalEvidenceContractTests` |
-| `ApprovalEvidence/post-terminal-denial-guidance-eval-results.json` | Eval results after the terminal-denial guidance. | `ShellApprovalEvidenceContractTests` |
-| `ApprovalEvidence/post-independent-operation-guidance-eval-results.json` | Eval results after the independent-operation guidance. | `ShellApprovalEvidenceContractTests` |
 | `ToolFrictionEvidence/tool-friction-fixtures.json` | Sanitized tool-friction cases. | `ToolFrictionEvidenceContractTests`, `ToolFrictionReplayTests` |
 | `ToolFootprintEvidence/tool-schema-footprint-baseline.json` | Tool schema size baseline for main and sub-agent sessions. | `SubAgentSpawnIntegrationTests` |
 
