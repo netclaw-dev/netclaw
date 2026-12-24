@@ -120,14 +120,6 @@ public abstract class ReminderDeliveryTestBase : LlmSessionTestBase
         => await Sys.ActorSelection($"/user/session-manager/{Uri.EscapeDataString(sessionId.Value)}")
             .ResolveOne(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
 
-    protected async Task StopSessionAsync(SessionId sessionId)
-    {
-        var session = await ResolveSessionAsync(sessionId);
-        Watch(session);
-        Sys.Stop(session);
-        await ExpectTerminatedAsync(session, cancellationToken: TestContext.Current.CancellationToken);
-    }
-
     protected void SendDeliveryFailed(
         SessionId sessionId, TurnNumber turn, DeliveryFailureKind kind, ChannelType channel = ChannelType.Mattermost)
         => ActorRegistry.Get<SessionManagerActorKey>().Tell(new DeliveryFailed

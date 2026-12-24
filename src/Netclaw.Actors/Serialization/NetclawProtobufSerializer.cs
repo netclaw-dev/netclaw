@@ -56,6 +56,7 @@ public sealed class NetclawProtobufSerializer : SerializerWithStringManifest
     private const string PendingApprovalPromptTrackedManifest = "papt-v1";
     private const string PendingApprovalPromptClearedManifest = "papc-v1";
 
+    // The session events are not in this table. SessionEventManifest covers their closed family.
     private static readonly FrozenDictionary<Type, string> TypeToManifest = new Dictionary<Type, string>
     {
         [typeof(SessionId)] = SessionIdManifest,
@@ -63,34 +64,14 @@ public sealed class NetclawProtobufSerializer : SerializerWithStringManifest
         [typeof(SerializableChatMessage)] = SerializableChatMessageManifest,
         [typeof(SerializableMediaReference)] = SerializableMediaReferenceManifest,
         [typeof(SerializableToolCall)] = SerializableToolCallManifest,
-        [typeof(TurnRecorded)] = TurnRecordedManifest,
-        [typeof(InputAdmitted)] = InputAdmittedManifest,
-        [typeof(InputClosed)] = InputClosedManifest,
-        [typeof(SessionTitleSet)] = SessionTitleSetManifest,
-        [typeof(ContinuationAuthorized)] = ContinuationAuthorizedManifest,
-        [typeof(SessionCompacted)] = SessionCompactedManifest,
         [typeof(SessionSnapshot)] = SessionSnapshotManifest,
-        [typeof(ChildRunAccepted)] = ChildRunAcceptedManifest,
-        [typeof(ChildRunEvent.Checkpointed)] = ChildRunEventManifest,
-        [typeof(ChildRunEvent.CancellationRequested)] = ChildRunEventManifest,
-        [typeof(ChildRunEvent.TerminalRecorded)] = ChildRunEventManifest,
-        [typeof(ChildRunEvent.ResultPrepared)] = ChildRunEventManifest,
-        [typeof(ChildRunEvent.Parked)] = ChildRunEventManifest,
-        [typeof(ChildRunEvent.Resumed)] = ChildRunEventManifest,
         [typeof(WorkingContext)] = WorkingContextManifest,
         [typeof(ReminderId)] = ReminderIdManifest,
         [typeof(ReminderDelivery)] = ReminderDeliveryManifest,
         [typeof(ReminderSchedule)] = ReminderScheduleManifest,
         [typeof(ReminderPayload)] = ReminderPayloadManifest,
-        [typeof(AdoptedContextRecorded)] = AdoptedContextRecordedManifest,
         [typeof(Channels.CursorAdvanced)] = CursorAdvancedManifest,
         [typeof(MemoriesDistilledV2)] = MemoriesDistilledV2Manifest,
-        [typeof(ToolBatchStarted)] = ToolBatchStartedManifest,
-        [typeof(ToolCallRecorded)] = ToolCallRecordedManifest,
-        [typeof(ToolApprovalRequested)] = ToolApprovalRequestedManifest,
-        [typeof(ToolApprovalResolved)] = ToolApprovalResolvedManifest,
-        [typeof(ToolBatchAbandoned)] = ToolBatchAbandonedManifest,
-        [typeof(SessionBackgroundJobsReaped)] = SessionBackgroundJobsReapedManifest,
         [typeof(Channels.PendingApprovalPromptTracked)] = PendingApprovalPromptTrackedManifest,
         [typeof(Channels.PendingApprovalPromptCleared)] = PendingApprovalPromptClearedManifest,
     }.ToFrozenDictionary();
@@ -103,12 +84,39 @@ public sealed class NetclawProtobufSerializer : SerializerWithStringManifest
 
     public override string Manifest(object o)
     {
+        if (o is SessionEvent evt)
+            return SessionEventManifest(evt);
+
         var type = o.GetType();
         if (TypeToManifest.TryGetValue(type, out var manifest))
             return manifest;
 
-        throw new ArgumentException($"No manifest registered for type {type.FullName}. Add it to NetclawProtobufSerializer.");
+        throw NoManifest(type);
     }
+
+    private static string SessionEventManifest(SessionEvent evt) => evt switch
+    {
+        TurnRecorded => TurnRecordedManifest,
+        InputAdmitted => InputAdmittedManifest,
+        InputClosed => InputClosedManifest,
+        ToolBatchStarted => ToolBatchStartedManifest,
+        ToolCallRecorded => ToolCallRecordedManifest,
+        ToolApprovalRequested => ToolApprovalRequestedManifest,
+        ToolApprovalResolved => ToolApprovalResolvedManifest,
+        ToolBatchAbandoned => ToolBatchAbandonedManifest,
+        SessionBackgroundJobsReaped => SessionBackgroundJobsReapedManifest,
+        AdoptedContextRecorded => AdoptedContextRecordedManifest,
+        ContinuationAuthorized => ContinuationAuthorizedManifest,
+        SessionTitleSet => SessionTitleSetManifest,
+        SessionCompacted => SessionCompactedManifest,
+        ChildRunAccepted => ChildRunAcceptedManifest,
+        ChildRunEvent => ChildRunEventManifest,
+        // Only the reader creates this event, from deployed rows. No writer persists it.
+        LegacyCoordinationEvent => throw NoManifest(evt.GetType())
+    };
+
+    private static ArgumentException NoManifest(Type type)
+        => new($"No manifest registered for type {type.FullName}. Add it to NetclawProtobufSerializer.");
 
     public override byte[] ToBinary(object obj)
     {

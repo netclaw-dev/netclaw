@@ -32,7 +32,6 @@ public sealed class NetclawPaths
     // ── Legacy paths (kept for migration detection) ──
     public string SoulDirectory => Path.Combine(BasePath, "soul");
     public string PersonalityPath => Path.Combine(SoulDirectory, "PERSONALITY.md");
-    public string InstructionsPath => Path.Combine(SoulDirectory, "INSTRUCTIONS.md");
     public string UserPreferencesPath => Path.Combine(SoulDirectory, "USER.md");
 
     // ── Skills directory (procedural context) ──
@@ -54,7 +53,6 @@ public sealed class NetclawPaths
 
     // ── Binary directory (install location for self-contained binaries) ──
     public string BinDirectory => Path.Combine(BasePath, "bin");
-    public string BinarySyncStatePath => Path.Combine(BinDirectory, ".sync-state.json");
 
     // ── Agent definitions directory ──
     public string AgentsDirectory => Path.Combine(BasePath, "agents");
