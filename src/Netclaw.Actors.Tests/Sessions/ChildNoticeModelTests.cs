@@ -55,8 +55,12 @@ public partial class NoticeModelState
 /// </list>
 /// The restart operation is the daemon restart drain with its restart reminder. A crash with an interrupted turn is a
 /// separate failure mode of the journal and has its own example specs.
+/// <para>
+/// The tests are in several classes. xunit runs the tests of one class one after another, and it runs different classes
+/// in parallel. This base holds the model, the adapter, and the oracle.
+/// </para>
 /// </summary>
-public sealed class ChildNoticeModelTests(ITestOutputHelper output) : ChildNoticeTestBase(output)
+public abstract class ChildNoticeModelTestBase(ITestOutputHelper output) : ChildNoticeTestBase(output)
 {
     // CsCheck replays this first case, then explores new random sequences. Failures report their own replay seed.
     private const string InitialSampleSeed = "0N0XIzNsQ0O2";
@@ -64,26 +68,26 @@ public sealed class ChildNoticeModelTests(ITestOutputHelper output) : ChildNotic
     private const int MaxChildren = 3;
 
     // Every wait here ends on an in-process effect. A failed case reports as soon as the wait ends, and a later case
-    // in the same process (the shrink run of CsCheck) waits less after a first failure.
+    // of the same test (the shrink run of CsCheck) waits less after a first failure.
     private static readonly TimeSpan EffectWait = TimeSpan.FromSeconds(6);
     private static readonly TimeSpan ShortEffectWait = TimeSpan.FromSeconds(1);
-    private static volatile bool _failureSeen;
+    private volatile bool _failureSeen;
 
     protected override bool UseTestScheduler => true;
 
-    private enum Rule { OneNoticePerRun, AdmissionOrder, NoMixedRequesters, NoAbandonment, NoLostResult }
+    private protected enum Rule { OneNoticePerRun, AdmissionOrder, NoMixedRequesters, NoAbandonment, NoLostResult }
 
-    private enum Kind { Spawn, EndChild, UserInput, TurnStart, TurnEnd, ApprovalOpen, ApprovalClose, Passivate, Restart }
+    private protected enum Kind { Spawn, EndChild, UserInput, TurnStart, TurnEnd, ApprovalOpen, ApprovalClose, Passivate, Restart }
 
-    private enum Ending { Success, Failure, Lost }
+    private protected enum Ending { Success, Failure, Lost }
 
-    private enum Explored
+    private protected enum Explored
     {
         TwoRequestersWithChildren, EndWhileTurnOpen, MixedRequesterWaiting, FailureEnd, LostEnd,
         RestartWithLiveChild, RestartWithOpenApproval, EndWhileApprovalOpen, PassivateIdle
     }
 
-    private sealed record Op(Kind Kind, string Requester, int Pick, Ending Ending)
+    private protected sealed record Op(Kind Kind, string Requester, int Pick, Ending Ending)
     {
         public override string ToString() => Kind switch
         {
@@ -93,124 +97,17 @@ public sealed class ChildNoticeModelTests(ITestOutputHelper output) : ChildNotic
         };
     }
 
-    private sealed record Admission(int Index, string Label, string Requester, bool IsNotice, bool Real);
-    private sealed record Consumption(int Index, IReadOnlyList<string> Labels, IReadOnlyList<string> Requesters);
-    private sealed record RunFacts(string Label, string Owner, IReadOnlyList<Admission> Notices, int NoticeConsumptions, bool Delivered);
-    private sealed record Facts(
+    private protected sealed record Admission(int Index, string Label, string Requester, bool IsNotice, bool Real);
+    private protected sealed record Consumption(int Index, IReadOnlyList<string> Labels, IReadOnlyList<string> Requesters);
+    private protected sealed record RunFacts(string Label, string Owner, IReadOnlyList<Admission> Notices, int NoticeConsumptions, bool Delivered);
+    private protected sealed record Facts(
         IReadOnlyList<Admission> Admissions,
         IReadOnlyList<Consumption> Consumptions,
         IReadOnlyList<string> AbandonedBy,
         IReadOnlyList<RunFacts> Runs,
         IReadOnlyList<string> RefusedAnswers);
 
-
-    [Fact]
-    public void Generated_terminal_runs_each_yield_exactly_one_notice()
-        => RunProperty(Rule.OneNoticePerRun);
-
-    [Fact]
-    public void Generated_inputs_and_notices_keep_admission_order()
-        => RunProperty(Rule.AdmissionOrder);
-
-    [Fact]
-    public void Generated_turns_never_mix_requesters()
-        => RunProperty(Rule.NoMixedRequesters);
-
-    [Fact]
-    public void Generated_notices_never_abandon_an_open_approval()
-        => RunProperty(Rule.NoAbandonment);
-
-    [Fact]
-    public void Generated_results_survive_restart_and_passivation()
-        => RunProperty(Rule.NoLostResult);
-
-    /// <summary>
-    /// Negative control for the oracle. The checks of the model must accept a journal that follows every rule, and each
-    /// planted defect must trip the rule that names it. The facts here are hand-written. No production code runs.
-    /// </summary>
-    [Fact]
-    public void The_oracle_accepts_an_ideal_journal_and_rejects_each_planted_defect()
-    {
-        // Arrange: Alice's child c0 and Bob's child c1 ended. Each has one notice that ran once, in admission order.
-        var model = new NoticeModelState
-        {
-            Runs = ["c0", "c1"],
-            Owner = new Dictionary<string, string> { ["c0"] = Alice, ["c1"] = Bob },
-            Ended = ["c0", "c1"],
-            UserInputs = ["spawn:child-a:c0", "spawn:child-a:c1", "msg-2"],
-            SessionAlive = true
-        };
-        var admissions = new[]
-        {
-            new Admission(0, "spawn:child-a:c0", Alice, false, true), new Admission(1, "spawn:child-a:c1", Bob, false, true),
-            new Admission(2, "msg-2", Alice, false, true), new Admission(3, "notice:c0", Alice, true, true),
-            new Admission(4, "notice:c1", Bob, true, true)
-        };
-        var consumptions = new[]
-        {
-            new Consumption(0, ["spawn:child-a:c0"], [Alice]), new Consumption(1, ["spawn:child-a:c1"], [Bob]),
-            new Consumption(2, ["msg-2", "notice:c0"], [Alice, Alice]), new Consumption(3, ["notice:c1"], [Bob])
-        };
-        var ideal = new Facts(admissions, consumptions, ["user"],
-            [
-                new RunFacts("c0", Alice, [admissions[3]], 1, true), new RunFacts("c1", Bob, [admissions[4]], 1, true)
-            ], []);
-
-        // Assert: the ideal journal passes every rule.
-        foreach (var rule in Enum.GetValues<Rule>())
-            Assert.True(Check(rule, model, ideal, settle: true) is { IsValid: true }, $"{rule} rejected the ideal journal.");
-
-        // Assert: each planted defect trips its rule.
-        var twoNotices = ideal with
-        {
-            Runs = [ideal.Runs[0] with { Notices = [admissions[3], admissions[3] with { Index = 9 }] }, ideal.Runs[1]]
-        };
-        Assert.False(Check(Rule.OneNoticePerRun, model, twoNotices, settle: true).IsValid, "A second notice must trip the rule.");
-        var noNotice = ideal with { Runs = [ideal.Runs[0] with { Notices = [] }, ideal.Runs[1]] };
-        Assert.False(Check(Rule.OneNoticePerRun, model, noNotice, settle: true).IsValid, "A missing notice must trip the rule.");
-        var wrongOwner = ideal with { Runs = [ideal.Runs[0] with { Notices = [admissions[3] with { Requester = Bob }] }, ideal.Runs[1]] };
-        Assert.False(Check(Rule.OneNoticePerRun, model, wrongOwner, settle: true).IsValid, "A notice for the wrong requester must trip the rule.");
-        var reordered = ideal with { Consumptions = [consumptions[0], consumptions[3], consumptions[1], consumptions[2]] };
-        Assert.False(Check(Rule.AdmissionOrder, model, reordered, settle: true).IsValid, "A consumption out of admission order must trip the rule.");
-        var mixed = ideal with { Consumptions = [consumptions[0], consumptions[1], new Consumption(2, ["msg-2", "notice:c1"], [Alice, Bob]), consumptions[3]] };
-        Assert.False(Check(Rule.NoMixedRequesters, model, mixed, settle: true).IsValid, "A turn with two requesters must trip the rule.");
-        var refused = ideal with { RefusedAnswers = ["probe-p1-b by bob: approval_wrong_requester"] };
-        Assert.False(Check(Rule.NoMixedRequesters, model, refused, settle: true).IsValid, "A refused answer must trip the rule.");
-        var abandoned = ideal with { AbandonedBy = ["notice"] };
-        Assert.False(Check(Rule.NoAbandonment, model, abandoned, settle: true).IsValid, "An abandonment by a notice must trip the rule.");
-        var lost = ideal with { Runs = [ideal.Runs[0] with { NoticeConsumptions = 0 }, ideal.Runs[1]] };
-        Assert.False(Check(Rule.NoLostResult, model, lost, settle: true).IsValid, "A notice that never ran must trip the rule.");
-        var twice = ideal with { Runs = [ideal.Runs[0] with { NoticeConsumptions = 2 }, ideal.Runs[1]] };
-        Assert.False(Check(Rule.NoLostResult, model, twice, settle: false).IsValid, "A notice that ran twice must trip the rule.");
-    }
-
-    /// <summary>
-    /// The shortest sequence that failed in the review loop: a child of Bob fails, and then the idle session passivates.
-    /// The notice turn of the failed child makes two model calls. The session is idle only after the second call, so the
-    /// passivation must wait for the end of the turn. The sequence runs under every rule.
-    /// </summary>
-    [Fact]
-    public async Task A_failed_child_then_a_passivation_keeps_every_rule()
-    {
-        // Arrange
-        ScriptParent();
-        var journal = await JournalAsync();
-        Op[] sequence =
-        [
-            new Op(Kind.Spawn, Bob, 0, Ending.Success),
-            new Op(Kind.EndChild, string.Empty, 0, Ending.Failure),
-            new Op(Kind.Passivate, string.Empty, 0, Ending.Success)
-        ];
-
-        // Act and assert: each rule runs the sequence in its own session.
-        foreach (var rule in Enum.GetValues<Rule>())
-        {
-            var scenario = new Scenario(this, rule, CreateSpec(rule), journal, new SessionId($"notice/model-shrunk-{rule}"), sequence, Cancellation);
-            await scenario.RunAsync();
-        }
-    }
-
-    private void RunProperty(Rule rule)
+    private protected void RunProperty(Rule rule)
     {
         // Arrange
         ScriptParent();
@@ -307,7 +204,7 @@ public sealed class ChildNoticeModelTests(ITestOutputHelper output) : ChildNotic
     }
 
     // The model predicts from labels and requester names. The checks read only facts that the adapter took from the journal.
-    private static AccordantSpec CreateSpec(Rule rule)
+    private protected static AccordantSpec CreateSpec(Rule rule)
     {
         var spec = new AccordantSpec();
         foreach (var name in Enum.GetNames<Kind>())
@@ -414,7 +311,7 @@ public sealed class ChildNoticeModelTests(ITestOutputHelper output) : ChildNotic
         _ => $"msg-{index}"
     };
 
-    private static ValidationResult Check(Rule rule, NoticeModelState state, Facts facts, bool settle)
+    private protected static ValidationResult Check(Rule rule, NoticeModelState state, Facts facts, bool settle)
     {
         var noticeRuns = facts.Runs.Where(run => run.Notices.Count > 0).ToArray();
         switch (rule)
@@ -525,9 +422,9 @@ public sealed class ChildNoticeModelTests(ITestOutputHelper output) : ChildNotic
     }
 
     // The adapter makes the same calls as a client and a daemon. Only the Accordant model predicts the facts.
-    private sealed class Scenario
+    private protected sealed class Scenario
     {
-        private readonly ChildNoticeModelTests _test;
+        private readonly ChildNoticeModelTestBase _test;
         private readonly Rule _rule;
         private readonly AccordantSpec _spec;
         private readonly AcceptanceFault _journal;
@@ -546,7 +443,7 @@ public sealed class ChildNoticeModelTests(ITestOutputHelper output) : ChildNotic
         private string _lastInputRequester = string.Empty;
         private readonly List<string> _refusedAnswers = [];
 
-        public Scenario(ChildNoticeModelTests test, Rule rule, AccordantSpec spec, AcceptanceFault journal, SessionId sessionId, Op[] sequence, CancellationToken token)
+        public Scenario(ChildNoticeModelTestBase test, Rule rule, AccordantSpec spec, AcceptanceFault journal, SessionId sessionId, Op[] sequence, CancellationToken token)
         {
             _test = test;
             _rule = rule;
@@ -559,7 +456,7 @@ public sealed class ChildNoticeModelTests(ITestOutputHelper output) : ChildNotic
 
         private NoticeModelState Model => (NoticeModelState)_profile.SingleState();
 
-        private TimeSpan Wait => _failureSeen ? ShortEffectWait : EffectWait;
+        private TimeSpan Wait => _test._failureSeen ? ShortEffectWait : EffectWait;
 
         public async Task<IReadOnlySet<Explored>> RunAsync()
         {
@@ -979,4 +876,122 @@ public sealed class ChildNoticeModelTests(ITestOutputHelper output) : ChildNotic
                    || label.StartsWith("spawn:", StringComparison.Ordinal);
         }
     }
+}
+
+/// <summary>The requester property of the model, the control of the oracle, and the shortest failed sequence.</summary>
+public sealed class ChildNoticeModelTests(ITestOutputHelper output) : ChildNoticeModelTestBase(output)
+{
+    [Fact]
+    public void Generated_turns_never_mix_requesters()
+        => RunProperty(Rule.NoMixedRequesters);
+
+    /// <summary>
+    /// Negative control for the oracle. The checks of the model must accept a journal that follows every rule, and each
+    /// planted defect must trip the rule that names it. The facts here are hand-written. No production code runs.
+    /// </summary>
+    [Fact]
+    public void The_oracle_accepts_an_ideal_journal_and_rejects_each_planted_defect()
+    {
+        // Arrange: Alice's child c0 and Bob's child c1 ended. Each has one notice that ran once, in admission order.
+        var model = new NoticeModelState
+        {
+            Runs = ["c0", "c1"],
+            Owner = new Dictionary<string, string> { ["c0"] = Alice, ["c1"] = Bob },
+            Ended = ["c0", "c1"],
+            UserInputs = ["spawn:child-a:c0", "spawn:child-a:c1", "msg-2"],
+            SessionAlive = true
+        };
+        var admissions = new[]
+        {
+            new Admission(0, "spawn:child-a:c0", Alice, false, true), new Admission(1, "spawn:child-a:c1", Bob, false, true),
+            new Admission(2, "msg-2", Alice, false, true), new Admission(3, "notice:c0", Alice, true, true),
+            new Admission(4, "notice:c1", Bob, true, true)
+        };
+        var consumptions = new[]
+        {
+            new Consumption(0, ["spawn:child-a:c0"], [Alice]), new Consumption(1, ["spawn:child-a:c1"], [Bob]),
+            new Consumption(2, ["msg-2", "notice:c0"], [Alice, Alice]), new Consumption(3, ["notice:c1"], [Bob])
+        };
+        var ideal = new Facts(admissions, consumptions, ["user"],
+            [
+                new RunFacts("c0", Alice, [admissions[3]], 1, true), new RunFacts("c1", Bob, [admissions[4]], 1, true)
+            ], []);
+
+        // Assert: the ideal journal passes every rule.
+        foreach (var rule in Enum.GetValues<Rule>())
+            Assert.True(Check(rule, model, ideal, settle: true) is { IsValid: true }, $"{rule} rejected the ideal journal.");
+
+        // Assert: each planted defect trips its rule.
+        var twoNotices = ideal with
+        {
+            Runs = [ideal.Runs[0] with { Notices = [admissions[3], admissions[3] with { Index = 9 }] }, ideal.Runs[1]]
+        };
+        Assert.False(Check(Rule.OneNoticePerRun, model, twoNotices, settle: true).IsValid, "A second notice must trip the rule.");
+        var noNotice = ideal with { Runs = [ideal.Runs[0] with { Notices = [] }, ideal.Runs[1]] };
+        Assert.False(Check(Rule.OneNoticePerRun, model, noNotice, settle: true).IsValid, "A missing notice must trip the rule.");
+        var wrongOwner = ideal with { Runs = [ideal.Runs[0] with { Notices = [admissions[3] with { Requester = Bob }] }, ideal.Runs[1]] };
+        Assert.False(Check(Rule.OneNoticePerRun, model, wrongOwner, settle: true).IsValid, "A notice for the wrong requester must trip the rule.");
+        var reordered = ideal with { Consumptions = [consumptions[0], consumptions[3], consumptions[1], consumptions[2]] };
+        Assert.False(Check(Rule.AdmissionOrder, model, reordered, settle: true).IsValid, "A consumption out of admission order must trip the rule.");
+        var mixed = ideal with { Consumptions = [consumptions[0], consumptions[1], new Consumption(2, ["msg-2", "notice:c1"], [Alice, Bob]), consumptions[3]] };
+        Assert.False(Check(Rule.NoMixedRequesters, model, mixed, settle: true).IsValid, "A turn with two requesters must trip the rule.");
+        var refused = ideal with { RefusedAnswers = ["probe-p1-b by bob: approval_wrong_requester"] };
+        Assert.False(Check(Rule.NoMixedRequesters, model, refused, settle: true).IsValid, "A refused answer must trip the rule.");
+        var abandoned = ideal with { AbandonedBy = ["notice"] };
+        Assert.False(Check(Rule.NoAbandonment, model, abandoned, settle: true).IsValid, "An abandonment by a notice must trip the rule.");
+        var lost = ideal with { Runs = [ideal.Runs[0] with { NoticeConsumptions = 0 }, ideal.Runs[1]] };
+        Assert.False(Check(Rule.NoLostResult, model, lost, settle: true).IsValid, "A notice that never ran must trip the rule.");
+        var twice = ideal with { Runs = [ideal.Runs[0] with { NoticeConsumptions = 2 }, ideal.Runs[1]] };
+        Assert.False(Check(Rule.NoLostResult, model, twice, settle: false).IsValid, "A notice that ran twice must trip the rule.");
+    }
+
+    /// <summary>
+    /// The shortest sequence that failed in the review loop: a child of Bob fails, and then the idle session passivates.
+    /// The notice turn of the failed child makes two model calls. The session is idle only after the second call, so the
+    /// passivation must wait for the end of the turn. The sequence runs under every rule.
+    /// </summary>
+    [Fact]
+    public async Task A_failed_child_then_a_passivation_keeps_every_rule()
+    {
+        // Arrange
+        ScriptParent();
+        var journal = await JournalAsync();
+        Op[] sequence =
+        [
+            new Op(Kind.Spawn, Bob, 0, Ending.Success),
+            new Op(Kind.EndChild, string.Empty, 0, Ending.Failure),
+            new Op(Kind.Passivate, string.Empty, 0, Ending.Success)
+        ];
+
+        // Act and assert: each rule runs the sequence in its own session.
+        foreach (var rule in Enum.GetValues<Rule>())
+        {
+            var scenario = new Scenario(this, rule, CreateSpec(rule), journal, new SessionId($"notice/model-shrunk-{rule}"), sequence, Cancellation);
+            await scenario.RunAsync();
+        }
+    }
+}
+
+/// <summary>The delivery properties of the model: one notice per run, and no lost result.</summary>
+public sealed class ChildNoticeDeliveryModelTests(ITestOutputHelper output) : ChildNoticeModelTestBase(output)
+{
+    [Fact]
+    public void Generated_terminal_runs_each_yield_exactly_one_notice()
+        => RunProperty(Rule.OneNoticePerRun);
+
+    [Fact]
+    public void Generated_results_survive_restart_and_passivation()
+        => RunProperty(Rule.NoLostResult);
+}
+
+/// <summary>The input properties of the model: admission order, and no abandoned approval.</summary>
+public sealed class ChildNoticeInputModelTests(ITestOutputHelper output) : ChildNoticeModelTestBase(output)
+{
+    [Fact]
+    public void Generated_inputs_and_notices_keep_admission_order()
+        => RunProperty(Rule.AdmissionOrder);
+
+    [Fact]
+    public void Generated_notices_never_abandon_an_open_approval()
+        => RunProperty(Rule.NoAbandonment);
 }
