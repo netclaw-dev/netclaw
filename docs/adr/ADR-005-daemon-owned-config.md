@@ -10,9 +10,10 @@ Each PR in the stack names the section of this record that it implements.
 
 The maintainer agreed to goals 1 to 3 and to the user story on 2026-12-24. On the
 same day the maintainer decided that a migration runs only when the operator
-asks for it. The maintainer has not reviewed the other sections. Each rule in
-them is a proposal, and the section "Open decisions" lists the choices that are
-still open.
+asks for it, and accepted the plan that sets the order in "Pull request
+sequence" and the limits in "First version of the write API". The maintainer has
+not reviewed the other sections. Each rule in them is a proposal, and the
+section "Open decisions" lists the choices that are still open.
 
 ## Decision
 
@@ -192,8 +193,7 @@ Examples:
   default is `All`. The value is an operator choice, so the cleanup never offers
   to remove it.
 
-The section "Pull request sequence" has no PR for the report and the cleanup
-yet.
+PR B in the section "Pull request sequence" builds the report and the cleanup.
 
 ## Design rules
 
@@ -389,22 +389,58 @@ Examples under these rules:
 - **Not refused yet.** The agent's shell runs
   `netclaw config set Security:DeploymentPosture Personal`. The CLI creates a
   valid proof, and the daemon accepts the write. Only the shell approval
-  policy stops it. Open decision 14 must close this case before PR 3a merges.
+  policy stops it. For this reason the first version refuses this key.
 
-Each change to posture, shell mode, a channel allow-list, an audience, or a
-tool profile gets one audit record. `docs/architecture/tool-authorization.md`
+Each write gets one audit record. `docs/architecture/tool-authorization.md`
 changes in the same PR as the write API.
+
+### First version of the write API
+
+The first version cannot change a setting that controls access. The API shows
+these settings and refuses a write to them:
+
+- the deployment posture and the shell mode
+- channel access: the allow-lists, the audiences, and the direct message setting
+- the tool profiles and the approval rules
+- the MCP servers
+
+The operator changes them in the TUI, with the CLI, or in the file, as today. So
+the first version gives the agent's shell no new path to more access. It also
+needs no approval prompt.
+
+- **Accepted.** The operator sets `Session:TurnLlmTimeoutSeconds` through the API.
+- **Refused.** A request sets `Security:DeploymentPosture`, with a valid proof.
+  The daemon writes nothing, and the message names the key.
 
 ### The read-only source report
 
-The source report holds no secret value. It holds channel IDs, user IDs,
-endpoints, and the names of environment variables. In `Local` mode the agent's
-shell can read it. The agent can read `netclaw.json` with its file tools
-today, so the report gives no new information.
+The report must show a value only when the daemon knows that the value is safe.
+It hides each other value and still names the key and its source. PR 1 does not
+obey this rule yet: a provider `Endpoint` can hold a credential in its user part,
+its path, or its query, and the report shows it. PR 1 must correct that before
+it merges.
+
+In a remote exposure mode, only the bootstrap device can read the report. In
+`Local` mode the agent's shell can read it. The agent can read `netclaw.json`
+with its file tools today.
 
 ## Pull request sequence
 
-Each PR ships a result that an operator can see.
+Each PR ships a result that an operator can see. The work has three parts, and
+each part is useful without the next one.
+
+**Part 1: make the file small.** PR A and PR B go to `dev` and are not part of
+the stack.
+
+| PR | Goal | Visible result |
+| --- | --- | --- |
+| A | Stop saving defaults and unset fields. `doctor` accepts a file with no `Tools` or `Security` section | A new install and a TUI save write fewer lines, with the same effective settings |
+| B | Cleanup on request: `doctor` reports copied defaults, and `doctor --fix` removes them after a preview, a backup, and a comparison | An operator makes an old file small with one command |
+
+**Part 2: read endpoints.** PR 1. **Part 3: write endpoints.** PRs 2a, 3a, 3b,
+and 4, in that order.
+
+The other PRs in this table have no date. PR 6a stays a draft.
 
 | PR | Goal | Visible result |
 | --- | --- | --- |
@@ -413,13 +449,20 @@ Each PR ships a result that an operator can see.
 | 1 ([#2822](https://github.com/netclaw-dev/netclaw/pull/2822)) | Source report: `GET /api/config`, `GET /api/config/entry?key=`, `netclaw config show`, `netclaw config get` | Each key that a layer holds shows its value and its source |
 | 2a | One validation pass that runs each binder and collects each failure | A bad `Tools` or `Session` value no longer passes the file watcher |
 | 2b | Setup state in place of exit code 1 | A daemon with a broken model config stays up and names the fault |
-| 3a | Write API with `config set`, `config unset`, and `secrets set` | A write to a key that an environment variable owns is refused |
+| 3a | Write API that sets or unsets single keys in one all-or-nothing request, with a validate-only option. Secrets are write-only. | A write to a key that an environment variable owns is refused |
 | 3b | The other write commands call the API | No command writes `netclaw.json` directly |
 | 4 | The `netclaw config` TUI editors call the API | A field that an environment variable owns is locked |
 | 5 | Doctor in the daemon | Doctor gives the same verdict for a file install and an environment install |
 | 6a ([#2823](https://github.com/netclaw-dev/netclaw/pull/2823)) | Version 2 channel shape, the migration library, and upgrade tests | The runtime reads both shapes. A corpus proves that each decision stays the same. |
 | 6b | Migration on request through `netclaw doctor --fix`, with a backup | An operator moves an install to version 2 with one command and no hand edit |
 | 7 | Init writes through the API | A guard test fails if code outside the daemon writes `netclaw.json` |
+
+The Telegram channel ([#1905](https://github.com/netclaw-dev/netclaw/pull/1905))
+comes after PR A, and then Microsoft Teams
+([#2184](https://github.com/netclaw-dev/netclaw/pull/2184)) comes in smaller PRs.
+PR A is first so that a new channel does not copy the habit of saving defaults.
+Parts 1 to 3 continue at the same time. The TUI channel editor keeps its current
+writer, because the first write API cannot change channel access.
 
 PR 1 needs no open decision. PR 6a builds on the proposals in open decisions 3,
 4, 10, 11, and 12, and the maintainer must confirm them before it merges.
@@ -451,7 +494,8 @@ of the design work.
 6. `config show` flags unused model definitions: yes, as information only.
 7. Model roles: Main and Compaction are built in. The sub-agent default stays
    Compaction.
-8. New channels wait for PRs 1 to 4 for their config surface: yes.
+8. Closed on 2026-12-24. This item asked whether new channels wait for PRs 1 to
+   4. They wait for PR A only.
 9. A config write in `Local` mode needs the local-control proof: yes. This
    closes the `curl` path only. See item 14.
 10. `DefaultChannelId`: remove the key and keep its effect. The migration needs
@@ -471,16 +515,18 @@ of the design work.
     Candidates: run the daemon and the agent's shell as different OS users;
     accept writes only on a peer-credential socket and refuse the process tree
     of a session; or require an interactive confirmation for an authority
-    change. A deny list of command text alone is not enough. This item blocks
-    PR 3a.
-15. Whether a paired device that is not the bootstrap device can write in a
-    remote exposure mode, and how an operator revokes a write token.
+    change. A deny list of command text alone is not enough. The first write API
+    refuses each access setting, so this item does not block PR 3a. It blocks a
+    later version that can change them.
+15. How an operator revokes the token of the bootstrap device after a theft. One
+    part closed on 2026-12-24: in a remote exposure mode, only the bootstrap
+    device can read or write the config.
 16. Write rule 4 can stop an install that sets one list from two sources
     today. Recommendation: report it as a doctor warning for one release, then
     make it a fault.
 17. How the hash check of write rule 6 covers a write to `secrets.json`.
-18. How CLI writers and the API writer coexist during PRs 3a to 5. Two writers
-    with no shared lock can lose a change.
+18. Closed on 2026-12-24. The CLI writers and the API writer share one file lock
+    until the last CLI writer moves to the API.
 
 ## Alternatives considered
 
@@ -523,8 +569,8 @@ version 1.
 - The daemon becomes a required part of each config change. `netclaw init`
   starts the daemon before it writes.
 - The write API is a new authority surface. It needs a named authorization
-  policy, a new local-control operation, an audit record, and an answer to
-  open decision 14.
+  policy, a new local-control operation, and an audit record. A later version
+  that changes an access setting also needs an answer to open decision 14.
 - The runtime reads two channel shapes for a time. That costs one binder and
   its tests.
 - Until PR 4, the TUI channel editor cannot edit a version 2 section. It shows
