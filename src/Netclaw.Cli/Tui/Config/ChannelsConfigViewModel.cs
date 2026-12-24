@@ -82,7 +82,7 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
             ExistingConfig = ConfigFileHelper.LoadJsonDictOrNull(paths.NetclawConfigPath)
         };
 
-        LoadSavedSetup();
+        LoadSavedSetup(ChannelsConfigPersistenceMapper.ChannelTypes);
     }
 
     // The route keeps one editor for the session. Another page can change the file between two visits.
@@ -100,7 +100,7 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
 
         _isOpen = true;
         Status.Value = new ConfigStatusMessage(string.Empty, ConfigStatusTone.Neutral);
-        ReloadSavedSetup();
+        ReloadSavedSetup(ChannelsConfigPersistenceMapper.ChannelTypes);
         Step.CursorIndex = 0;
         Screen.Value = ChannelsConfigScreen.Picker;
         IsSaved.Value = false;
@@ -164,9 +164,13 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
                 if (!Step.IsInSubFlow && activeAdapter is { } completedAdapter)
                 {
                     OpenChannelPermissionsAfterInitialSetup(completedAdapter);
-                    if (AutosaveCompletedAction($"{GetAdapterDisplayName(completedAdapter)} channel setup saved."))
-                        StartChannelLookup(completedAdapter, namesMustResolve: false);
+                    var saved = AutosaveCompletedAction($"{GetAdapterDisplayName(completedAdapter)} channel setup saved.");
+                    var failure = Status.Value;
                     ApplyWaitingLookups();
+                    if (saved)
+                        StartChannelLookup(completedAdapter, namesMustResolve: false);
+                    else
+                        Status.Value = failure;
                 }
 
                 NotifyContentChanged();
@@ -242,7 +246,7 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
     {
         WriteChannelConfigToDisk(types);
 
-        LoadSavedSetup();
+        LoadSavedSetup(types);
         IsSaved.Value = true;
         Status.Value = BuildSaveStatus(successMessage, unresolved);
         NotifyContentChanged();
@@ -300,15 +304,15 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
         // The edit is not in the file, so the screen must not show it as done. A first setup stays, because
         // the operator can still correct it.
         if (!saved && _knownProviders.Contains(type))
-            ReloadSavedSetup();
+            ReloadSavedSetup([type]);
         return saved;
     }
 
-    private bool ReloadSavedSetup()
+    private bool ReloadSavedSetup(IReadOnlyList<ChannelType> types)
         => ConfigAutosave.Run(
             () =>
             {
-                LoadSavedSetup();
+                LoadSavedSetup(types);
                 return true;
             },
             Status,
@@ -424,7 +428,7 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
             return;
         }
 
-        if (!_isOpen && !ReloadSavedSetup())
+        if (!_isOpen && !ReloadSavedSetup([type]))
             return;
 
         if (pending is not null)
@@ -1384,7 +1388,7 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
                 RequestRedraw);
             if (!saved)
             {
-                ReloadSavedSetup();
+                ReloadSavedSetup([type]);
                 return;
             }
 
@@ -1532,7 +1536,7 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
             session.Apply(_mapper.BuildResetContribution(resetType));
             session.Save();
 
-            LoadSavedSetup();
+            LoadSavedSetup([resetType]);
             _activeAdapterType = resetType;
             Screen.Value = ChannelsConfigScreen.Picker;
             Status.Value = new ConfigStatusMessage($"{resetName} reset saved.", ConfigStatusTone.Success);
@@ -1642,25 +1646,35 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
     private int CountNamesWithoutId(ChannelType type)
         => GetChannelIds(type).Count(reference => !IsChannelId(type, reference) && reference != _channelRules[type].DefaultChannelName);
 
-    private void LoadSavedSetup()
+    // Reads only the given types again. Another type can have a first setup that the operator still corrects.
+    private void LoadSavedSetup(IReadOnlyList<ChannelType> types)
     {
         var draft = _mapper.Load(_paths);
+        var selected = _channelRules.ContainsKey(_activeAdapterType) ? GetChannelRows()[_channelRowIndex] : null;
         _context.SelectedPosture = LoadDeploymentPosture(_paths);
-        _knownProviders.Clear();
-        _knownProviders.UnionWith(draft.KnownProviders);
-        _channelRules[ChannelType.Slack] = draft.Slack.Rules;
-        _channelRules[ChannelType.Discord] = draft.Discord.Rules;
-        _channelRules[ChannelType.Mattermost] = draft.Mattermost.Rules;
         // "Back" keeps the cursor. A second key in the picker must act on the same type as the first one.
         Step.OnEnter(_context, NavigationDirection.Back);
-        _mapper.ApplyToStep(Step, draft);
+        _mapper.ApplyToStep(Step, draft, types);
 
-        foreach (var type in ChannelsConfigPersistenceMapper.ChannelTypes)
+        foreach (var type in types)
         {
+            var provider = draft.For(type);
+            _channelRules[type] = provider.Rules;
             RememberSavedSetup(type);
-            if (_knownProviders.Contains(type))
+            if (provider.IsKnown)
+            {
+                _knownProviders.Add(type);
                 UpdateAdapterPickerSummary(type);
+            }
+            else
+            {
+                _knownProviders.Remove(type);
+            }
         }
+
+        // The list can have another order after the read.
+        if (selected is not null)
+            SelectChannelRow(selected, selected.Id);
     }
 
     // The operator confirmed this field. The next save writes it even when the editor sees no change: the
@@ -2032,7 +2046,7 @@ internal sealed class ChannelsConfigPersistenceMapper
             [ChannelType.Mattermost] = new ChannelPersistenceSpec("Mattermost", ["Mattermost.BotToken"])
         };
 
-    internal static IEnumerable<ChannelType> ChannelTypes => ChannelSpecs.Keys;
+    internal static IReadOnlyList<ChannelType> ChannelTypes { get; } = [.. ChannelSpecs.Keys];
 
     internal static string SectionOf(ChannelType type) => ChannelSpecs[type].ConfigSection;
 
@@ -2040,41 +2054,39 @@ internal sealed class ChannelsConfigPersistenceMapper
     {
         var config = ConfigFileHelper.LoadJsonDict(paths.NetclawConfigPath);
         var secrets = ConfigFileHelper.LoadJsonDict(paths.SecretsPath);
-        var draft = new ChannelsConfigDraft
+        return new ChannelsConfigDraft
         {
             Slack = LoadSlack(paths, config, secrets),
             Discord = LoadDiscord(paths, config, secrets),
             Mattermost = LoadMattermost(paths, config, secrets)
         };
-
-        AddKnownProvider(draft.KnownProviders, ChannelType.Slack, draft.Slack.IsKnown);
-        AddKnownProvider(draft.KnownProviders, ChannelType.Discord, draft.Discord.IsKnown);
-        AddKnownProvider(draft.KnownProviders, ChannelType.Mattermost, draft.Mattermost.IsKnown);
-        return draft;
     }
 
-    internal void ApplyToStep(ChannelPickerStepViewModel step, ChannelsConfigDraft draft)
+    internal void ApplyToStep(ChannelPickerStepViewModel step, ChannelsConfigDraft draft, IReadOnlyList<ChannelType> types)
     {
-        step.LoadAdapterState(
-            ChannelType.Slack,
-            draft.Slack.Enabled,
-            summary: null,
-            vm => ApplySlack((SlackStepViewModel)vm, draft.Slack),
-            draft.Slack.IsKnown);
+        foreach (var type in types)
+        {
+            var provider = draft.For(type);
+            step.LoadAdapterState(type, provider.Enabled, summary: null, vm => Apply(vm, provider), provider.IsKnown);
+        }
+    }
 
-        step.LoadAdapterState(
-            ChannelType.Discord,
-            draft.Discord.Enabled,
-            summary: null,
-            vm => ApplyDiscord((DiscordStepViewModel)vm, draft.Discord),
-            draft.Discord.IsKnown);
-
-        step.LoadAdapterState(
-            ChannelType.Mattermost,
-            draft.Mattermost.Enabled,
-            summary: null,
-            vm => ApplyMattermost((MattermostStepViewModel)vm, draft.Mattermost),
-            draft.Mattermost.IsKnown);
+    private static void Apply(IWizardStepViewModel vm, ChannelProviderDraft draft)
+    {
+        switch (vm, draft)
+        {
+            case (SlackStepViewModel slack, SlackChannelDraft slackDraft):
+                ApplySlack(slack, slackDraft);
+                break;
+            case (DiscordStepViewModel discord, DiscordChannelDraft discordDraft):
+                ApplyDiscord(discord, discordDraft);
+                break;
+            case (MattermostStepViewModel mattermost, MattermostChannelDraft mattermostDraft):
+                ApplyMattermost(mattermost, mattermostDraft);
+                break;
+            default:
+                throw new InvalidOperationException($"No channel setup screen accepts {draft.GetType().Name}.");
+        }
     }
 
     internal SectionContribution BuildContribution(
@@ -2294,6 +2306,9 @@ internal sealed class ChannelsConfigPersistenceMapper
         vm.SlackEnabled = draft.Enabled;
         vm.BotToken = null;
         vm.AppToken = null;
+        // The setup screen fills its fields from these. Old text would become a part of the next token.
+        vm.BotTokenDraft = null;
+        vm.AppTokenDraft = null;
         vm.HasPersistedBotToken = draft.HasPersistedBotToken;
         vm.HasPersistedAppToken = draft.HasPersistedAppToken;
         vm.ChannelNamesInput = ChannelCsv.JoinOrNull(draft.ChannelIds);
@@ -2306,6 +2321,7 @@ internal sealed class ChannelsConfigPersistenceMapper
     {
         vm.DiscordEnabled = draft.Enabled;
         vm.BotToken = null;
+        vm.BotTokenDraft = null;
         vm.HasPersistedBotToken = draft.HasPersistedBotToken;
         vm.ChannelIdsInput = ChannelCsv.JoinOrNull(draft.ChannelIds);
         vm.AllowDirectMessages = draft.AllowDirectMessages;
@@ -2318,6 +2334,9 @@ internal sealed class ChannelsConfigPersistenceMapper
         vm.MattermostEnabled = draft.Enabled;
         vm.ServerUrl = draft.ServerUrl;
         vm.BotToken = null;
+        vm.ServerUrlDraft = null;
+        vm.BotTokenDraft = null;
+        vm.CallbackUrlDraft = null;
         vm.HasPersistedBotToken = draft.HasPersistedBotToken;
         vm.ChannelIdsInput = ChannelCsv.JoinOrNull(draft.ChannelIds);
         vm.AllowDirectMessages = draft.AllowDirectMessages;
@@ -2575,12 +2594,6 @@ internal sealed class ChannelsConfigPersistenceMapper
         return !string.IsNullOrWhiteSpace(ConfigFileHelper.DecryptIfEncrypted(paths, value?.ToString()));
     }
 
-    private static void AddKnownProvider(HashSet<ChannelType> knownProviders, ChannelType type, bool isKnown)
-    {
-        if (isKnown)
-            knownProviders.Add(type);
-    }
-
     private static string? Normalize(string? value)
         => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
@@ -2593,7 +2606,14 @@ internal sealed class ChannelsConfigDraft
     public required SlackChannelDraft Slack { get; init; }
     public required DiscordChannelDraft Discord { get; init; }
     public required MattermostChannelDraft Mattermost { get; init; }
-    public HashSet<ChannelType> KnownProviders { get; } = [];
+
+    public ChannelProviderDraft For(ChannelType type) => type switch
+    {
+        ChannelType.Slack => Slack,
+        ChannelType.Discord => Discord,
+        ChannelType.Mattermost => Mattermost,
+        _ => throw new ArgumentOutOfRangeException(nameof(type), type, "The channel editor does not support this type.")
+    };
 }
 
 internal abstract class ChannelProviderDraft

@@ -639,6 +639,55 @@ public sealed class ChannelsConfigNavigationTests : IDisposable
         await run;
     }
 
+    // The setup screen keeps the typed text for a return to an earlier step. A reset must delete it.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Setup_after_a_reset_saves_only_the_new_token(bool leaveThePage)
+    {
+        WriteEmptyChannelFiles();
+        var app = CreateHeadlessApp(out var input, out var dashboardVm, out var getChannelsVm);
+        OpenChannels(dashboardVm);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var run = app.RunAsync(cts.Token);
+        MoveToAdapter(input, ChannelType.Discord);
+        input.EnqueueKey(ConsoleKey.Enter);
+        TypeFirstTimeSetup(input, ChannelType.Discord);
+        input.EnqueueKey(ConsoleKey.Escape);
+        input.EnqueueKey(ConsoleKey.Escape);
+        await HandledAsync(app, input);
+        if (leaveThePage)
+        {
+            var channels = dashboardVm.Items.Select((item, index) => (item, index)).Single(entry => entry.item.Label == "Channels").index;
+            input.EnqueueKey(ConsoleKey.Escape);
+            for (var i = 0; i < channels; i++)
+                input.EnqueueKey(ConsoleKey.DownArrow);
+            input.EnqueueKey(ConsoleKey.Enter);
+            MoveToAdapter(input, ChannelType.Discord);
+        }
+
+        input.EnqueueKey(ConsoleKey.Enter);
+        var vm = getChannelsVm()!;
+        await HandledAsync(app, input);
+        Assert.Equal(ChannelsConfigScreen.AdapterMenu, vm.Screen.Value);
+        var reset = vm.GetManagementMenuItems().Select(static item => item.Action).ToList().IndexOf(ChannelsManagementAction.ResetConnection);
+        for (var i = 0; i < reset; i++)
+            input.EnqueueKey(ConsoleKey.DownArrow);
+        input.EnqueueKey(ConsoleKey.Enter);
+        input.EnqueueKey(ConsoleKey.DownArrow);
+        input.EnqueueKey(ConsoleKey.Enter);
+        await HandledAsync(app, input);
+        Assert.Equal("Discord reset saved.", vm.Status.Value.Text);
+
+        input.EnqueueKey(ConsoleKey.Enter);
+        input.EnqueueString("second-token");
+        input.EnqueueKey(ConsoleKey.Enter);
+        await HandledAsync(app, input);
+        Assert.Equal("second-token", vm.Step.GetAdapterViewModel<DiscordStepViewModel>(ChannelType.Discord).BotToken);
+        input.EnqueueKey(ConsoleKey.Q, false, false, true);
+        await run;
+    }
+
     // Completes after the loop handled and drew each earlier key. The loop ignores a resize to width 0. The
     // height separates these markers from those of RenderPacedInputSource.
     private static async Task HandledAsync(TerminaApplication app, VirtualInputSource input)
