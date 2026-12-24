@@ -279,6 +279,4 @@ public abstract class ChildConsentTestBase : ChildNoticeTestBase
 
     /// <summary>A reminder fire in this session. It mirrors the Mode B source that the reminder system builds.</summary>
     protected static MessageSource Fire(string reminderId, long fireMs) => Reminder(FireKey(reminderId, fireMs));
-
-    protected static ReminderId ReminderIdOf(string reminderId) => new(reminderId);
 }

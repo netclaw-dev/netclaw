@@ -377,9 +377,6 @@ public sealed class TurnCheckInSessionTests(ITestOutputHelper output) : LlmSessi
 
         public Func<int, Task> OnExecute { get; set; } = static _ => Task.CompletedTask;
 
-        public Task AuthorizeAsync(FunctionCallContent call, ToolExecutionContext context, CancellationToken ct = default)
-            => Task.CompletedTask;
-
         public async Task<string> ExecuteAsync(FunctionCallContent call, ToolExecutionContext context, CancellationToken ct = default)
         {
             await OnExecute(Interlocked.Increment(ref _count));

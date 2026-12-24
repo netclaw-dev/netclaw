@@ -29,17 +29,6 @@ internal static class ToolOutcomeResults
             result,
             new ToolInvocationReceipt.Succeeded([], canonicalProjectDirectory));
 
-    public static string SuccessProjectChange(
-        this ToolInvocationContext context,
-        string result,
-        string canonicalChangedPath,
-        string canonicalProjectDirectory)
-        => Complete(
-            context,
-            result,
-            new ToolInvocationReceipt.Succeeded(
-                [new ToolFileActivity(canonicalChangedPath, ToolFileActivityKind.Changed)], canonicalProjectDirectory));
-
     public static string InvalidInput(this ToolInvocationContext context, string result)
         => Complete(context, result, new ToolInvocationReceipt.OtherOutcome(ToolInvocationOutcomeCategory.InvalidInput));
 

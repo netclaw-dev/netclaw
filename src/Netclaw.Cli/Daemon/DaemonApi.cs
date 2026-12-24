@@ -412,14 +412,6 @@ public sealed class DaemonApi
         return await client.PostAsync($"{_endpoint}/api/mcp/oauth/start/{Uri.EscapeDataString(name)}", null, cts.Token);
     }
 
-    public async Task<JsonElement> GetMcpOAuthStatusAsync(string name, CancellationToken ct = default)
-    {
-        using var cts = CreateTimeoutCts(DefaultTimeout, ct);
-        var client = CreateHttpClient();
-        return await client.GetFromJsonAsync<JsonElement>(
-            $"{_endpoint}/api/mcp/oauth/status/{Uri.EscapeDataString(name)}", cts.Token);
-    }
-
     public async Task<JsonElement> GetMcpOAuthStatusByStateAsync(string state, CancellationToken ct = default)
     {
         using var cts = CreateTimeoutCts(DefaultTimeout, ct);

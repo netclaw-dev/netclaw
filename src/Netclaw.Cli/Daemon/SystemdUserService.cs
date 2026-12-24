@@ -250,9 +250,6 @@ internal sealed class SystemdUserService(
 
     internal static string DefaultHomePath => HomeIdentity.DefaultHome;
 
-    private static bool IsDefaultHome(string homePath) =>
-        HomeIdentity.Same(homePath, DefaultHomePath);
-
     public async Task<DaemonResult> StopAsync()
     {
         var result = await _commandRunner.RunAsync("systemctl", $"--user stop {ServiceName}");

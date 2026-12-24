@@ -29,15 +29,6 @@ internal static class TestDiscordGatewayDeps
             OutputModalities = ModelModality.Text
         };
 
-    public static ModelCapabilities DefaultTextOnlyModel
-        => new()
-        {
-            ModelId = "test-text-only-model",
-            ContextWindowTokens = 128_000,
-            InputModalities = ModelModality.Text,
-            OutputModalities = ModelModality.Text
-        };
-
     /// <summary>
     /// Creates a unique temp directory (with a full <see cref="NetclawPaths"/>
     /// tree) for a Discord test. The returned value owns the directory and

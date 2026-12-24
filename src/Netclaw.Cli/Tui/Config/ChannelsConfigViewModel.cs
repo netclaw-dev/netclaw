@@ -90,7 +90,6 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
 
     public ChannelPickerStepViewModel Step { get; }
     public ChannelPickerStepView StepView { get; } = new();
-    public WizardContext Context => _context;
     public ReactiveProperty<bool> IsSaved { get; } = new(false);
     internal ReactiveProperty<ChannelsConfigScreen> Screen { get; } = new(ChannelsConfigScreen.Picker);
     internal ReactiveProperty<ConfigStatusMessage> Status { get; }
@@ -1006,7 +1005,6 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
     {
         internal static ChannelAccessOutcome None { get; } = new(null, []);
         internal static ChannelAccessOutcome Blocked(ChannelsEditorValidationIssue issue) => new(issue, []);
-        internal static ChannelAccessOutcome Flagged(IReadOnlyList<string> unresolved) => new(null, unresolved);
     }
 
     private async Task<ChannelAccessOutcome> ValidateSlackChannelsAsync(CancellationToken ct)
@@ -2624,7 +2622,6 @@ internal sealed class ChannelsConfigPersistenceMapper
         if (isKnown)
             knownProviders.Add(type);
     }
-
 
     private static string? Normalize(string? value)
         => string.IsNullOrWhiteSpace(value) ? null : value.Trim();

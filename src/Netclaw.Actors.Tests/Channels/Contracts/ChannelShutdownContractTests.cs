@@ -41,9 +41,4 @@ public abstract class ChannelShutdownContractTests
     /// the transport disconnect and nothing else.
     /// </summary>
     protected abstract IChannel CreateStoppableChannel();
-
-    /// <summary>
-    /// A fake transport whose disconnect fails like a dead lifecycle actor.
-    /// </summary>
-    protected abstract class FailingDisconnectGatewayClient;
 }

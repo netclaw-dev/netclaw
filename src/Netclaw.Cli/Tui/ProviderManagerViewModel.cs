@@ -91,7 +91,6 @@ public sealed class ProviderDisplayItem
 /// </summary>
 public sealed class ProviderManagerViewModel : ReactiveViewModel
 {
-
     private readonly NetclawPaths _paths;
     private readonly ProviderDescriptorRegistry _registry;
     private readonly IProviderProbe _probe;
@@ -1294,11 +1293,6 @@ public sealed class ProviderManagerViewModel : ReactiveViewModel
         }
     }
 
-    public void RequestQuit()
-    {
-        Shutdown();
-    }
-
     // ── Probe ──
 
     /// <summary>
@@ -1476,7 +1470,6 @@ public sealed class ProviderManagerViewModel : ReactiveViewModel
         return entry;
     }
 
-
     // ── Config writing ──
 
     private void WriteProviderConfig()
@@ -1550,7 +1543,6 @@ public sealed class ProviderManagerViewModel : ReactiveViewModel
         StateVersion.Value++;
         RequestRedraw();
     }
-
 
     private void HandleGlobalKey(KeyPressed key)
     {

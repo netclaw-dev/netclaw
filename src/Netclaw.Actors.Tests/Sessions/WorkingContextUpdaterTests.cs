@@ -39,44 +39,11 @@ public class WorkingContextUpdaterTests
             ["call-3"] = Success(first, ToolFileActivityKind.Read)
         };
 
-        var updated = WorkingContextUpdater.UpdateFromToolReceipts(
+        var updated = results.Aggregate(
             WorkingContext.Empty,
-            results,
-            receipts);
+            (context, result) => WorkingContextUpdater.AcceptToolResult(context, result, receipts[result.ToolCallId!.Value.Value]));
 
         Assert.Equal([first, second], updated.RecentFiles);
-    }
-
-    [Theory]
-    [MemberData(nameof(NonSuccessCategories))]
-    public void Failed_or_corrective_receipts_cannot_add_recent_files(string categoryName)
-    {
-        var category = Enum.Parse<ToolInvocationOutcomeCategory>(categoryName);
-        var result = Result("call-1", "file_read", "successful-looking presentation");
-        ToolInvocationReceipt receipt = category == ToolInvocationOutcomeCategory.RecoverableCorrection
-            ? new ToolInvocationReceipt.Correction(ToolRemediationCode.SetWorkingDirectory)
-            : new ToolInvocationReceipt.OtherOutcome(category);
-
-        var updated = WorkingContextUpdater.UpdateFromToolReceipts(
-            WorkingContext.Empty,
-            [result],
-            new Dictionary<string, ToolInvocationReceipt>(StringComparer.Ordinal)
-            {
-                ["call-1"] = receipt
-            });
-
-        Assert.Empty(updated.RecentFiles);
-    }
-
-    [Fact]
-    public void Missing_receipt_cannot_claim_activity_from_arguments_or_result()
-    {
-        var updated = WorkingContextUpdater.UpdateFromToolReceipts(
-            WorkingContext.Empty,
-            [Result("call-1", "mcp_file_tool", "Successfully wrote /outside/file.txt")],
-            new Dictionary<string, ToolInvocationReceipt>(StringComparer.Ordinal));
-
-        Assert.Empty(updated.RecentFiles);
     }
 
     [Fact]

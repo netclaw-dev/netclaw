@@ -91,19 +91,6 @@ public class SkillRegistryTests
         Assert.Contains("memory: Memory guidance", index);
     }
 
-    [Fact]
-    public void Clear_resets_index()
-    {
-        var registry = new SkillRegistry();
-        registry.Register(MakeEntry("my-skill", "A user skill"));
-
-        Assert.NotEqual(string.Empty, registry.GenerateIndex());
-
-        registry.Clear();
-
-        Assert.Equal(string.Empty, registry.GenerateIndex());
-    }
-
     // --- Slash-command dispatch tests ---
 
     [Fact]
@@ -188,19 +175,6 @@ public class SkillRegistryTests
 
         Assert.Single(commands);
         Assert.Equal("/ops", commands[0].Command);
-    }
-
-    [Fact]
-    public void Clear_resets_slash_commands()
-    {
-        var registry = new SkillRegistry();
-        registry.Register(MakeEntry("ops", "Operations"));
-
-        Assert.True(registry.TryResolveSlashCommand("/ops", out _, out _));
-
-        registry.Clear();
-
-        Assert.False(registry.TryResolveSlashCommand("/ops", out _, out _));
     }
 
     [Fact]

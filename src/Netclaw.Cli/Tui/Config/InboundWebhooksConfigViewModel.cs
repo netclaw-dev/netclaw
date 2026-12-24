@@ -12,7 +12,6 @@ namespace Netclaw.Cli.Tui.Config;
 
 internal sealed record InboundWebhookRouteSummary(int Total, int Enabled, int Disabled, int Invalid)
 {
-    public int Valid => Total - Invalid;
 }
 
 internal sealed class InboundWebhooksConfigViewModel : ReactiveViewModel
