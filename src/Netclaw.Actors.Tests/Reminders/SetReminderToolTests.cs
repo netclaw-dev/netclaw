@@ -7,6 +7,7 @@ using Akka.Actor;
 using Akka.Hosting;
 using Akka.Hosting.TestKit;
 using Akka.Persistence.Hosting;
+using Akka.TestKit;
 using Microsoft.Extensions.Time.Testing;
 using Netclaw.Actors.Hosting;
 using Netclaw.Actors.Channels;
@@ -36,44 +37,58 @@ public class SetReminderToolTests : TestKit
             .WithSerializationVerification();
     }
 
+    /// <summary>
+    /// Runs the tool, asserts the save command that reaches the manager probe, and replies with a successful save.
+    /// </summary>
+    private async Task<string> ExecuteSavingAsync(
+        SetReminderTool tool,
+        TestProbe probe,
+        Dictionary<string, object?> arguments,
+        ToolExecutionContext context,
+        DateTimeOffset nextFire,
+        Action<SaveReminderCommand> assertCommand)
+    {
+        // The call returns its task at the ask to the manager, so the test needs no second thread.
+        var execution = tool.ExecuteAsync(arguments, context, TestContext.Current.CancellationToken);
+
+        var command = await probe.ExpectMsgAsync<SaveReminderCommand>(
+            TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
+        assertCommand(command);
+
+        probe.Reply(new ReminderSavedResponse(
+            command.Definition.Id,
+            command.Definition.Title,
+            Success: true,
+            NextFire: nextFire));
+
+        return await execution;
+    }
+
     [Fact]
     public async Task Schedule_oneshot_relative_time_30m()
     {
         var probe = CreateTestProbe();
         var tool = new SetReminderTool(probe, _timeProvider, new SchedulingConfig());
 
-        var execution = Task.Run(async () =>
-        {
-            var result = await tool.ExecuteAsync(new Dictionary<string, object?>
-            {
-                ["Id"] = "test-reminder",
-                ["Name"] = "test-reminder",
-                ["Prompt"] = "Check the server",
-                ["ScheduleType"] = "once",
-                ["Schedule"] = "30m",
-                ["DeliveryKind"] = "none"
-            }, TestToolExecutionContext.CreateUnbound());
-            return result;
-        });
-
-        var cmd = await probe.ExpectMsgAsync<SaveReminderCommand>(TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
-        Assert.Equal("test-reminder", cmd.Definition.Id.Value);
-        Assert.Equal("Check the server", cmd.Definition.Instructions);
-        Assert.Equal(ReminderScheduleType.OneShot, cmd.Definition.Schedule.Type);
-        Assert.Equal(ReminderWriteMode.Upsert, cmd.WriteMode);
-
         var expectedFire = _timeProvider.GetUtcNow().AddMinutes(30);
-        Assert.NotNull(cmd.Definition.Schedule.FireAt);
-        Assert.Equal(expectedFire, cmd.Definition.Schedule.FireAt.Value, TimeSpan.FromSeconds(1));
+        await ExecuteSavingAsync(tool, probe, new Dictionary<string, object?>
+        {
+            ["Id"] = "test-reminder",
+            ["Name"] = "test-reminder",
+            ["Prompt"] = "Check the server",
+            ["ScheduleType"] = "once",
+            ["Schedule"] = "30m",
+            ["DeliveryKind"] = "none"
+        }, TestToolExecutionContext.CreateUnbound(), expectedFire, cmd =>
+        {
+            Assert.Equal("test-reminder", cmd.Definition.Id.Value);
+            Assert.Equal("Check the server", cmd.Definition.Instructions);
+            Assert.Equal(ReminderScheduleType.OneShot, cmd.Definition.Schedule.Type);
+            Assert.Equal(ReminderWriteMode.Upsert, cmd.WriteMode);
 
-        // Reply
-        probe.Reply(new ReminderSavedResponse(
-            cmd.Definition.Id,
-            cmd.Definition.Title,
-            Success: true,
-            NextFire: expectedFire));
-
-        await execution;
+            Assert.NotNull(cmd.Definition.Schedule.FireAt);
+            Assert.Equal(expectedFire, cmd.Definition.Schedule.FireAt.Value, TimeSpan.FromSeconds(1));
+        });
     }
 
     [Fact]
@@ -82,33 +97,21 @@ public class SetReminderToolTests : TestKit
         var probe = CreateTestProbe();
         var tool = new SetReminderTool(probe, _timeProvider, new SchedulingConfig());
 
-        var execution = Task.Run(async () =>
+        await ExecuteSavingAsync(tool, probe, new Dictionary<string, object?>
         {
-            var result = await tool.ExecuteAsync(new Dictionary<string, object?>
-            {
-                ["Id"] = "interval-check",
-                ["Name"] = "interval-check",
-                ["Prompt"] = "Run diagnostics",
-                ["ScheduleType"] = "interval",
-                ["Schedule"] = "2h",
-                ["DeliveryKind"] = "none"
-            }, TestToolExecutionContext.CreateUnbound());
-            return result;
+            ["Id"] = "interval-check",
+            ["Name"] = "interval-check",
+            ["Prompt"] = "Run diagnostics",
+            ["ScheduleType"] = "interval",
+            ["Schedule"] = "2h",
+            ["DeliveryKind"] = "none"
+        }, TestToolExecutionContext.CreateUnbound(), _timeProvider.GetUtcNow().AddHours(2), cmd =>
+        {
+            Assert.Equal("interval-check", cmd.Definition.Id.Value);
+            Assert.Equal(ReminderScheduleType.Interval, cmd.Definition.Schedule.Type);
+            Assert.Equal(TimeSpan.FromHours(2), cmd.Definition.Schedule.Interval);
+            Assert.Equal(ReminderWriteMode.Upsert, cmd.WriteMode);
         });
-
-        var cmd = await probe.ExpectMsgAsync<SaveReminderCommand>(TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
-        Assert.Equal("interval-check", cmd.Definition.Id.Value);
-        Assert.Equal(ReminderScheduleType.Interval, cmd.Definition.Schedule.Type);
-        Assert.Equal(TimeSpan.FromHours(2), cmd.Definition.Schedule.Interval);
-        Assert.Equal(ReminderWriteMode.Upsert, cmd.WriteMode);
-
-        probe.Reply(new ReminderSavedResponse(
-            cmd.Definition.Id,
-            cmd.Definition.Title,
-            Success: true,
-            NextFire: _timeProvider.GetUtcNow().AddHours(2)));
-
-        await execution;
     }
 
     [Fact]
@@ -117,33 +120,21 @@ public class SetReminderToolTests : TestKit
         var probe = CreateTestProbe();
         var tool = new SetReminderTool(probe, _timeProvider, new SchedulingConfig());
 
-        var execution = Task.Run(async () =>
+        await ExecuteSavingAsync(tool, probe, new Dictionary<string, object?>
         {
-            var result = await tool.ExecuteAsync(new Dictionary<string, object?>
-            {
-                ["Id"] = "cron-check",
-                ["Name"] = "cron-check",
-                ["Prompt"] = "Periodic scan",
-                ["ScheduleType"] = "cron",
-                ["Schedule"] = "0 */6 * * *",
-                ["DeliveryKind"] = "none"
-            }, TestToolExecutionContext.CreateUnbound());
-            return result;
+            ["Id"] = "cron-check",
+            ["Name"] = "cron-check",
+            ["Prompt"] = "Periodic scan",
+            ["ScheduleType"] = "cron",
+            ["Schedule"] = "0 */6 * * *",
+            ["DeliveryKind"] = "none"
+        }, TestToolExecutionContext.CreateUnbound(), new DateTimeOffset(2026, 3, 5, 18, 0, 0, TimeSpan.Zero), cmd =>
+        {
+            Assert.Equal("cron-check", cmd.Definition.Id.Value);
+            Assert.Equal(ReminderScheduleType.Cron, cmd.Definition.Schedule.Type);
+            Assert.Equal("0 */6 * * *", cmd.Definition.Schedule.CronExpression);
+            Assert.Equal(ReminderWriteMode.Upsert, cmd.WriteMode);
         });
-
-        var cmd = await probe.ExpectMsgAsync<SaveReminderCommand>(TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
-        Assert.Equal("cron-check", cmd.Definition.Id.Value);
-        Assert.Equal(ReminderScheduleType.Cron, cmd.Definition.Schedule.Type);
-        Assert.Equal("0 */6 * * *", cmd.Definition.Schedule.CronExpression);
-        Assert.Equal(ReminderWriteMode.Upsert, cmd.WriteMode);
-
-        probe.Reply(new ReminderSavedResponse(
-            cmd.Definition.Id,
-            cmd.Definition.Title,
-            Success: true,
-            NextFire: new DateTimeOffset(2026, 3, 5, 18, 0, 0, TimeSpan.Zero)));
-
-        await execution;
     }
 
     [Fact]
@@ -152,32 +143,20 @@ public class SetReminderToolTests : TestKit
         var probe = CreateTestProbe();
         var tool = new SetReminderTool(probe, _timeProvider, new SchedulingConfig());
 
-        var execution = Task.Run(async () =>
+        await ExecuteSavingAsync(tool, probe, new Dictionary<string, object?>
         {
-            var result = await tool.ExecuteAsync(new Dictionary<string, object?>
-            {
-                ["Id"] = "cron-tz-check",
-                ["Name"] = "cron-tz-check",
-                ["Prompt"] = "Daily local-time check",
-                ["ScheduleType"] = "cron",
-                ["Schedule"] = "CRON_TZ=Europe/Brussels 0 9 * * *",
-                ["DeliveryKind"] = "none"
-            }, TestToolExecutionContext.CreateUnbound());
-            return result;
+            ["Id"] = "cron-tz-check",
+            ["Name"] = "cron-tz-check",
+            ["Prompt"] = "Daily local-time check",
+            ["ScheduleType"] = "cron",
+            ["Schedule"] = "CRON_TZ=Europe/Brussels 0 9 * * *",
+            ["DeliveryKind"] = "none"
+        }, TestToolExecutionContext.CreateUnbound(), new DateTimeOffset(2026, 8, 7, 7, 0, 0, TimeSpan.Zero), cmd =>
+        {
+            Assert.Equal(ReminderScheduleType.Cron, cmd.Definition.Schedule.Type);
+            // The full prefixed expression is stored as-is so re-scheduling keeps the zone
+            Assert.Equal("CRON_TZ=Europe/Brussels 0 9 * * *", cmd.Definition.Schedule.CronExpression);
         });
-
-        var cmd = await probe.ExpectMsgAsync<SaveReminderCommand>(TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
-        Assert.Equal(ReminderScheduleType.Cron, cmd.Definition.Schedule.Type);
-        // The full prefixed expression is stored as-is so re-scheduling keeps the zone
-        Assert.Equal("CRON_TZ=Europe/Brussels 0 9 * * *", cmd.Definition.Schedule.CronExpression);
-
-        probe.Reply(new ReminderSavedResponse(
-            cmd.Definition.Id,
-            cmd.Definition.Title,
-            Success: true,
-            NextFire: new DateTimeOffset(2026, 8, 7, 7, 0, 0, TimeSpan.Zero)));
-
-        await execution;
     }
 
     [Fact]
@@ -223,44 +202,26 @@ public class SetReminderToolTests : TestKit
         await probe.ExpectNoMsgAsync(TimeSpan.FromMilliseconds(100), TestContext.Current.CancellationToken);
     }
 
-    [Fact]
-    public async Task Rejects_unknown_schedule_type()
+    [Theory]
+    [InlineData("bad-type", "weekly", "1h", "Unknown schedule type", TestDisplayName = "Rejects_unknown_schedule_type")]
+    [InlineData("too-fast", "interval", "10s", "Minimum interval", TestDisplayName = "Rejects_interval_under_60_seconds")]
+    public async Task Rejects_bad_schedule(string id, string scheduleType, string schedule, string expectedError)
     {
         var probe = CreateTestProbe();
         var tool = new SetReminderTool(probe, _timeProvider, new SchedulingConfig());
 
         var result = await tool.ExecuteAsync(new Dictionary<string, object?>
         {
-            ["Id"] = "bad-type",
-            ["Name"] = "bad-type",
+            ["Id"] = id,
+            ["Name"] = id,
             ["Prompt"] = "Test",
-            ["ScheduleType"] = "weekly",
-            ["Schedule"] = "1h",
+            ["ScheduleType"] = scheduleType,
+            ["Schedule"] = schedule,
             ["DeliveryKind"] = "none"
         }, TestToolExecutionContext.CreateUnbound(), TestContext.Current.CancellationToken);
 
         Assert.Contains("Error:", result);
-        Assert.Contains("Unknown schedule type", result);
-    }
-
-    [Fact]
-    public async Task Rejects_interval_under_60_seconds()
-    {
-        var probe = CreateTestProbe();
-        var tool = new SetReminderTool(probe, _timeProvider, new SchedulingConfig());
-
-        var result = await tool.ExecuteAsync(new Dictionary<string, object?>
-        {
-            ["Id"] = "too-fast",
-            ["Name"] = "too-fast",
-            ["Prompt"] = "Test",
-            ["ScheduleType"] = "interval",
-            ["Schedule"] = "10s",
-            ["DeliveryKind"] = "none"
-        }, TestToolExecutionContext.CreateUnbound(), TestContext.Current.CancellationToken);
-
-        Assert.Contains("Error:", result);
-        Assert.Contains("Minimum interval", result);
+        Assert.Contains(expectedError, result);
     }
 
     [Fact]
@@ -275,38 +236,26 @@ public class SetReminderToolTests : TestKit
             ChannelType = "slack"
         });
 
-        var execution = Task.Run(async () =>
+        await ExecuteSavingAsync(tool, probe, new Dictionary<string, object?>
         {
-            var result = await tool.ExecuteAsync(new Dictionary<string, object?>
-            {
-                ["Id"] = "self-target",
-                ["Name"] = "self-target",
-                ["Prompt"] = "Check weather",
-                ["ScheduleType"] = "once",
-                ["Schedule"] = "5m",
-                ["DeliveryKind"] = "current_session"
-            }, context);
-            return result;
+            ["Id"] = "self-target",
+            ["Name"] = "self-target",
+            ["Prompt"] = "Check weather",
+            ["ScheduleType"] = "once",
+            ["Schedule"] = "5m",
+            ["DeliveryKind"] = "current_session"
+        }, context, _timeProvider.GetUtcNow().AddMinutes(5), cmd =>
+        {
+            Assert.Equal("self-target", cmd.Definition.Id.Value);
+            // CurrentSession delivery: SessionId + OriginChannelType populated in Delivery struct.
+            Assert.Equal(DeliveryKind.CurrentSession, cmd.Definition.Delivery.Kind);
+            Assert.Equal("C0123ABC/1234567890.123456", cmd.Definition.Delivery.SessionId);
+            Assert.Equal(ChannelType.Slack, cmd.Definition.Delivery.OriginChannelType);
+            Assert.Null(cmd.Definition.Delivery.Address);
+            Assert.Equal(TrustAudience.Team, cmd.Authorization?.SourceAudience);
+            Assert.Equal(TrustBoundary.TrustedInstance, cmd.Definition.Boundary);
+            Assert.Equal(ReminderWriteMode.Upsert, cmd.WriteMode);
         });
-
-        var cmd = await probe.ExpectMsgAsync<SaveReminderCommand>(TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
-        Assert.Equal("self-target", cmd.Definition.Id.Value);
-        // CurrentSession delivery: SessionId + OriginChannelType populated in Delivery struct.
-        Assert.Equal(DeliveryKind.CurrentSession, cmd.Definition.Delivery.Kind);
-        Assert.Equal("C0123ABC/1234567890.123456", cmd.Definition.Delivery.SessionId);
-        Assert.Equal(ChannelType.Slack, cmd.Definition.Delivery.OriginChannelType);
-        Assert.Null(cmd.Definition.Delivery.Address);
-        Assert.Equal(TrustAudience.Team, cmd.Authorization?.SourceAudience);
-        Assert.Equal(TrustBoundary.TrustedInstance, cmd.Definition.Boundary);
-        Assert.Equal(ReminderWriteMode.Upsert, cmd.WriteMode);
-
-        probe.Reply(new ReminderSavedResponse(
-            cmd.Definition.Id,
-            cmd.Definition.Title,
-            Success: true,
-            NextFire: _timeProvider.GetUtcNow().AddMinutes(5)));
-
-        await execution;
     }
 
     [Theory]
@@ -325,36 +274,26 @@ public class SetReminderToolTests : TestKit
             ChannelType = channelType
         });
 
-        var execution = Task.Run(async () =>
+        var result = await ExecuteSavingAsync(tool, probe, new Dictionary<string, object?>
         {
-            var result = await tool.ExecuteAsync(new Dictionary<string, object?>
-            {
-                ["Id"] = "remote-self-target",
-                ["Name"] = "remote-self-target",
-                ["Prompt"] = "Check weather",
-                ["ScheduleType"] = "once",
-                ["Schedule"] = "5m",
-                ["DeliveryKind"] = "current_session"
-            }, context);
-            return result;
+            ["Id"] = "remote-self-target",
+            ["Name"] = "remote-self-target",
+            ["Prompt"] = "Check weather",
+            ["ScheduleType"] = "once",
+            ["Schedule"] = "5m",
+            ["DeliveryKind"] = "current_session"
+        }, context, _timeProvider.GetUtcNow().AddMinutes(5), cmd =>
+        {
+            Assert.Equal(DeliveryKind.CurrentSession, cmd.Definition.Delivery.Kind);
+            Assert.Equal(sessionId, cmd.Definition.Delivery.SessionId);
+            Assert.Equal(expectedChannelType, cmd.Definition.Delivery.OriginChannelType);
+            Assert.Null(cmd.Definition.Delivery.Transport);
+            Assert.Null(cmd.Definition.Delivery.Address);
+            Assert.Equal(TrustAudience.Team, cmd.Authorization?.SourceAudience);
+            Assert.Equal(TrustBoundary.TrustedInstance, cmd.Definition.Boundary);
         });
 
-        var cmd = await probe.ExpectMsgAsync<SaveReminderCommand>(TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
-        Assert.Equal(DeliveryKind.CurrentSession, cmd.Definition.Delivery.Kind);
-        Assert.Equal(sessionId, cmd.Definition.Delivery.SessionId);
-        Assert.Equal(expectedChannelType, cmd.Definition.Delivery.OriginChannelType);
-        Assert.Null(cmd.Definition.Delivery.Transport);
-        Assert.Null(cmd.Definition.Delivery.Address);
-        Assert.Equal(TrustAudience.Team, cmd.Authorization?.SourceAudience);
-        Assert.Equal(TrustBoundary.TrustedInstance, cmd.Definition.Boundary);
-
-        probe.Reply(new ReminderSavedResponse(
-            cmd.Definition.Id,
-            cmd.Definition.Title,
-            Success: true,
-            NextFire: _timeProvider.GetUtcNow().AddMinutes(5)));
-
-        Assert.DoesNotContain("Error:", await execution);
+        Assert.DoesNotContain("Error:", result);
     }
 
     [Fact]
@@ -414,34 +353,23 @@ public class SetReminderToolTests : TestKit
         var probe = CreateTestProbe();
         var tool = new SetReminderTool(probe, _timeProvider, new SchedulingConfig(), targetResolvers: null);
 
-        var execution = Task.Run(async () =>
+        await ExecuteSavingAsync(tool, probe, new Dictionary<string, object?>
         {
-            return await tool.ExecuteAsync(new Dictionary<string, object?>
-            {
-                ["Id"] = "headless-task",
-                ["Name"] = "headless-task",
-                ["Prompt"] = "Run the scan",
-                ["ScheduleType"] = "once",
-                ["Schedule"] = "10m",
-                ["DeliveryKind"] = "none"
-            }, TestToolExecutionContext.CreateUnbound());
+            ["Id"] = "headless-task",
+            ["Name"] = "headless-task",
+            ["Prompt"] = "Run the scan",
+            ["ScheduleType"] = "once",
+            ["Schedule"] = "10m",
+            ["DeliveryKind"] = "none"
+        }, TestToolExecutionContext.CreateUnbound(), _timeProvider.GetUtcNow().AddMinutes(10), cmd =>
+        {
+            Assert.Null(cmd.Definition.Delivery.SessionId);
+            Assert.Null(cmd.Definition.Delivery.OriginChannelType);
+            Assert.Null(cmd.Definition.Delivery.Address);
+            // Boundary is now required non-nullable (#994): when no source context is present,
+            // the tool fills it with the fail-closed PublicBoundary default.
+            Assert.Equal(TrustBoundary.Public, cmd.Definition.Boundary);
         });
-
-        var cmd = await probe.ExpectMsgAsync<SaveReminderCommand>(TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
-        Assert.Null(cmd.Definition.Delivery.SessionId);
-        Assert.Null(cmd.Definition.Delivery.OriginChannelType);
-        Assert.Null(cmd.Definition.Delivery.Address);
-        // Boundary is now required non-nullable (#994): when no source context is present,
-        // the tool fills it with the fail-closed PublicBoundary default.
-        Assert.Equal(TrustBoundary.Public, cmd.Definition.Boundary);
-
-        probe.Reply(new ReminderSavedResponse(
-            cmd.Definition.Id,
-            cmd.Definition.Title,
-            Success: true,
-            NextFire: _timeProvider.GetUtcNow().AddMinutes(10)));
-
-        await execution;
     }
 
     [Fact]
@@ -450,32 +378,20 @@ public class SetReminderToolTests : TestKit
         var probe = CreateTestProbe();
         var tool = new SetReminderTool(probe, _timeProvider, new SchedulingConfig());
 
-        var execution = Task.Run(async () =>
+        await ExecuteSavingAsync(tool, probe, new Dictionary<string, object?>
         {
-            var result = await tool.ExecuteAsync(new Dictionary<string, object?>
-            {
-                ["Id"] = "RAM Price Tracking",
-                ["Name"] = "RAM Price Tracking",
-                ["Prompt"] = "Check prices",
-                ["ScheduleType"] = "interval",
-                ["Schedule"] = "24h",
-                ["DeliveryKind"] = "none"
-            }, TestToolExecutionContext.CreateUnbound());
-            return result;
+            ["Id"] = "RAM Price Tracking",
+            ["Name"] = "RAM Price Tracking",
+            ["Prompt"] = "Check prices",
+            ["ScheduleType"] = "interval",
+            ["Schedule"] = "24h",
+            ["DeliveryKind"] = "none"
+        }, TestToolExecutionContext.CreateUnbound(), _timeProvider.GetUtcNow().AddHours(24), cmd =>
+        {
+            Assert.Equal("ram-price-tracking", cmd.Definition.Id.Value);
+            Assert.Equal("RAM Price Tracking", cmd.Definition.Title);
+            Assert.Equal(ReminderWriteMode.Upsert, cmd.WriteMode);
         });
-
-        var cmd = await probe.ExpectMsgAsync<SaveReminderCommand>(TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
-        Assert.Equal("ram-price-tracking", cmd.Definition.Id.Value);
-        Assert.Equal("RAM Price Tracking", cmd.Definition.Title);
-        Assert.Equal(ReminderWriteMode.Upsert, cmd.WriteMode);
-
-        probe.Reply(new ReminderSavedResponse(
-            cmd.Definition.Id,
-            cmd.Definition.Title,
-            Success: true,
-            NextFire: _timeProvider.GetUtcNow().AddHours(24)));
-
-        await execution;
     }
 
     [Fact]
@@ -489,32 +405,20 @@ public class SetReminderToolTests : TestKit
             ChannelType = "slack"
         });
 
-        var execution = Task.Run(async () =>
+        await ExecuteSavingAsync(tool, probe, new Dictionary<string, object?>
         {
-            var result = await tool.ExecuteAsync(new Dictionary<string, object?>
-            {
-                ["Id"] = "audience-test",
-                ["Name"] = "audience-test",
-                ["Prompt"] = "Search the web",
-                ["ScheduleType"] = "once",
-                ["Schedule"] = "30m",
-                ["Audience"] = "personal",
-                ["DeliveryKind"] = "current_session"
-            }, context);
-            return result;
+            ["Id"] = "audience-test",
+            ["Name"] = "audience-test",
+            ["Prompt"] = "Search the web",
+            ["ScheduleType"] = "once",
+            ["Schedule"] = "30m",
+            ["Audience"] = "personal",
+            ["DeliveryKind"] = "current_session"
+        }, context, _timeProvider.GetUtcNow().AddMinutes(30), cmd =>
+        {
+            Assert.Equal(TrustAudience.Personal, cmd.Definition.Audience);
+            Assert.Equal(TrustAudience.Personal, cmd.Authorization?.SourceAudience);
         });
-
-        var cmd = await probe.ExpectMsgAsync<SaveReminderCommand>(TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
-        Assert.Equal(TrustAudience.Personal, cmd.Definition.Audience);
-        Assert.Equal(TrustAudience.Personal, cmd.Authorization?.SourceAudience);
-
-        probe.Reply(new ReminderSavedResponse(
-            cmd.Definition.Id,
-            cmd.Definition.Title,
-            Success: true,
-            NextFire: _timeProvider.GetUtcNow().AddMinutes(30)));
-
-        await execution;
     }
 
     [Fact]
@@ -529,32 +433,20 @@ public class SetReminderToolTests : TestKit
             ChannelType = "signalr"
         });
 
-        var execution = Task.Run(async () =>
+        await ExecuteSavingAsync(tool, probe, new Dictionary<string, object?>
         {
-            var result = await tool.ExecuteAsync(new Dictionary<string, object?>
-            {
-                ["Id"] = "downscope-boundary",
-                ["Name"] = "downscope-boundary",
-                ["Prompt"] = "check status",
-                ["ScheduleType"] = "once",
-                ["Schedule"] = "30m",
-                ["Audience"] = "public",
-                ["DeliveryKind"] = "none"
-            }, context);
-            return result;
+            ["Id"] = "downscope-boundary",
+            ["Name"] = "downscope-boundary",
+            ["Prompt"] = "check status",
+            ["ScheduleType"] = "once",
+            ["Schedule"] = "30m",
+            ["Audience"] = "public",
+            ["DeliveryKind"] = "none"
+        }, context, _timeProvider.GetUtcNow().AddMinutes(30), cmd =>
+        {
+            Assert.Equal(TrustAudience.Public, cmd.Definition.Audience);
+            Assert.Equal(TrustBoundary.Public, cmd.Definition.Boundary);
         });
-
-        var cmd = await probe.ExpectMsgAsync<SaveReminderCommand>(TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
-        Assert.Equal(TrustAudience.Public, cmd.Definition.Audience);
-        Assert.Equal(TrustBoundary.Public, cmd.Definition.Boundary);
-
-        probe.Reply(new ReminderSavedResponse(
-            cmd.Definition.Id,
-            cmd.Definition.Title,
-            Success: true,
-            NextFire: _timeProvider.GetUtcNow().AddMinutes(30)));
-
-        await execution;
     }
 
     [Fact]
@@ -590,67 +482,62 @@ public class SetReminderToolTests : TestKit
             ChannelType = "slack"
         });
 
-        var execution = Task.Run(async () =>
+        await ExecuteSavingAsync(tool, probe, new Dictionary<string, object?>
         {
-            var result = await tool.ExecuteAsync(new Dictionary<string, object?>
-            {
-                ["Id"] = "no-audience",
-                ["Name"] = "no-audience",
-                ["Prompt"] = "Check something",
-                ["ScheduleType"] = "once",
-                ["Schedule"] = "1h",
-                ["DeliveryKind"] = "current_session"
-            }, context);
-            return result;
+            ["Id"] = "no-audience",
+            ["Name"] = "no-audience",
+            ["Prompt"] = "Check something",
+            ["ScheduleType"] = "once",
+            ["Schedule"] = "1h",
+            ["DeliveryKind"] = "current_session"
+        }, context, _timeProvider.GetUtcNow().AddHours(1), cmd =>
+        {
+            // Audience is now required non-nullable (#994): when not specified in tool args,
+            // the tool fills it from the source context audience before sending the command.
+            Assert.Equal(TrustAudience.Team, cmd.Definition.Audience);
+            Assert.Equal(TrustAudience.Team, cmd.Authorization?.SourceAudience);
         });
-
-        var cmd = await probe.ExpectMsgAsync<SaveReminderCommand>(TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
-        // Audience is now required non-nullable (#994): when not specified in tool args,
-        // the tool fills it from the source context audience before sending the command.
-        Assert.Equal(TrustAudience.Team, cmd.Definition.Audience);
-        Assert.Equal(TrustAudience.Team, cmd.Authorization?.SourceAudience);
-
-        probe.Reply(new ReminderSavedResponse(
-            cmd.Definition.Id,
-            cmd.Definition.Title,
-            Success: true,
-            NextFire: _timeProvider.GetUtcNow().AddHours(1)));
-
-        await execution;
     }
 
     // Rejects_invalid_source_audience_context was deleted: source audience is now a parsed
     // TrustAudience? on ToolExecutionContext — wire-string parse failure is rejected upstream,
     // so there is no "invalid source audience" path reachable inside SetReminderTool.
 
-    [Fact]
-    public async Task Manager_validation_failure_returns_error_prefix()
+    [Theory]
+    [InlineData("manager-validation-failure", "slack/thread-1", "slack", TrustAudience.Team, "personal",
+        "Requested audience 'personal' exceeds creator authority 'team' (team).",
+        TestDisplayName = "Manager_validation_failure_returns_error_prefix")]
+    [InlineData("discord-manager-validation-failure", "129847561203948576/130111223344556677", "discord", TrustAudience.Public, "team",
+        "Requested audience 'team' exceeds creator authority '129847561203948576/130111223344556677' (public).",
+        TestDisplayName = "Manager_validation_failure_returns_error_prefix_for_discord_source")]
+    public async Task Manager_validation_failure_is_returned_as_an_error(
+        string id, string sessionId, string channelType, TrustAudience sourceAudience, string requestedAudience, string managerError)
     {
         var probe = CreateTestProbe();
         var tool = new SetReminderTool(probe, _timeProvider, new SchedulingConfig());
-        var context = TestToolExecutionContext.CreateBound("slack/thread-1", null, new TestToolExecutionContextOptions
+        var context = TestToolExecutionContext.CreateBound(sessionId, null, new TestToolExecutionContextOptions
         {
-            Audience = TrustAudience.Team,
-            ChannelType = "slack"
+            Audience = sourceAudience,
+            ChannelType = channelType
         });
 
         var execution = Task.Run(async () =>
         {
             var result = await tool.ExecuteAsync(new Dictionary<string, object?>
             {
-                ["Id"] = "manager-validation-failure",
-                ["Name"] = "manager-validation-failure",
+                ["Id"] = id,
+                ["Name"] = id,
                 ["Prompt"] = "Check something",
                 ["ScheduleType"] = "once",
                 ["Schedule"] = "1h",
-                ["Audience"] = "personal",
+                ["Audience"] = requestedAudience,
                 ["DeliveryKind"] = "current_session"
             }, context);
             return result;
         });
 
         var cmd = await probe.ExpectMsgAsync<SaveReminderCommand>(TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
-        Assert.Equal(TrustAudience.Team, cmd.Authorization?.SourceAudience);
+        Assert.Equal(sourceAudience, cmd.Authorization?.SourceAudience);
 
         probe.Reply(new ReminderSavedResponse(
             cmd.Definition.Id,
@@ -658,98 +545,51 @@ public class SetReminderToolTests : TestKit
             Success: false,
             NextFire: null,
             Error: ReminderSaveError.Validation,
-            ErrorMessage: "Requested audience 'personal' exceeds creator authority 'team' (team)."));
+            ErrorMessage: managerError));
 
         var result = await execution;
         Assert.StartsWith("Error:", result);
         Assert.Contains("exceeds creator authority", result);
     }
 
-    [Fact]
-    public async Task Manager_validation_failure_returns_error_prefix_for_discord_source()
-    {
-        var probe = CreateTestProbe();
-        var tool = new SetReminderTool(probe, _timeProvider, new SchedulingConfig());
-        var context = TestToolExecutionContext.CreateBound("129847561203948576/130111223344556677", null, new TestToolExecutionContextOptions
-        {
-            Audience = TrustAudience.Public,
-            ChannelType = "discord"
-        });
-
-        var execution = Task.Run(async () =>
-        {
-            var result = await tool.ExecuteAsync(new Dictionary<string, object?>
-            {
-                ["Id"] = "discord-manager-validation-failure",
-                ["Name"] = "discord-manager-validation-failure",
-                ["Prompt"] = "Check something",
-                ["ScheduleType"] = "once",
-                ["Schedule"] = "1h",
-                ["Audience"] = "team",
-                ["DeliveryKind"] = "current_session"
-            }, context);
-            return result;
-        });
-
-        var cmd = await probe.ExpectMsgAsync<SaveReminderCommand>(TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
-        Assert.Equal(TrustAudience.Public, cmd.Authorization?.SourceAudience);
-
-        probe.Reply(new ReminderSavedResponse(
-            cmd.Definition.Id,
-            cmd.Definition.Title,
-            Success: false,
-            NextFire: null,
-            Error: ReminderSaveError.Validation,
-            ErrorMessage: "Requested audience 'team' exceeds creator authority '129847561203948576/130111223344556677' (public)."));
-
-        var result = await execution;
-        Assert.StartsWith("Error:", result);
-        Assert.Contains("exceeds creator authority", result);
-    }
-
-    [Fact]
-    public async Task Resolves_hash_channel_name_to_canonical_id()
+    [Theory]
+    [InlineData("channel-name-resolve", "Post status", "30m", 30, "#general", "C0123ABC", ReminderTargetKind.Channel, "destination",
+        TestDisplayName = "Resolves_hash_channel_name_to_canonical_id")]
+    [InlineData("user-target", "Send results", "15m", 15, "@aaron", "U0456XYZ", ReminderTargetKind.User, "direct_message",
+        TestDisplayName = "Resolves_user_target_to_direct_message_delivery_target")]
+    public async Task Resolves_slack_target_to_delivery_target(
+        string id, string prompt, string schedule, int fireInMinutes,
+        string address, string resolvedId, ReminderTargetKind resolvedKind, string destinationKind)
     {
         var probe = CreateTestProbe();
         var resolver = new TestResolver
         {
-            ResultFor = (input) => input == "#general"
-                ? new ReminderTargetResolution(true, "C0123ABC", ReminderTargetKind.Channel, null)
+            ResultFor = (input) => input == address
+                ? new ReminderTargetResolution(true, resolvedId, resolvedKind, null)
                 : new ReminderTargetResolution(false, null, ReminderTargetKind.Unknown, $"unexpected target {input}")
         };
         var tool = new SetReminderTool(probe, _timeProvider, new SchedulingConfig(), [resolver]);
 
-        var execution = Task.Run(async () =>
+        await ExecuteSavingAsync(tool, probe, new Dictionary<string, object?>
         {
-            return await tool.ExecuteAsync(new Dictionary<string, object?>
-            {
-                ["Id"] = "channel-name-resolve",
-                ["Name"] = "channel-name-resolve",
-                ["Prompt"] = "Post status",
-                ["ScheduleType"] = "once",
-                ["Schedule"] = "30m",
-                ["DeliveryKind"] = "channel",
-                ["DeliveryTransport"] = "slack",
-                ["DeliveryAddress"] = "#general"
-            }, TestToolExecutionContext.CreateUnbound());
+            ["Id"] = id,
+            ["Name"] = id,
+            ["Prompt"] = prompt,
+            ["ScheduleType"] = "once",
+            ["Schedule"] = schedule,
+            ["DeliveryKind"] = "channel",
+            ["DeliveryTransport"] = "slack",
+            ["DeliveryAddress"] = address
+        }, TestToolExecutionContext.CreateUnbound(), _timeProvider.GetUtcNow().AddMinutes(fireInMinutes), cmd =>
+        {
+            Assert.Equal(DeliveryKind.Channel, cmd.Definition.Delivery.Kind);
+            Assert.Equal(resolvedId, cmd.Definition.Delivery.Address);
+            Assert.NotNull(cmd.Definition.Delivery.Target);
+            Assert.Equal("slack", cmd.Definition.Delivery.Target.ChannelKey);
+            Assert.Equal(destinationKind, cmd.Definition.Delivery.Target.DestinationKind);
+            Assert.Equal(resolvedId, cmd.Definition.Delivery.Target.DestinationId);
+            Assert.Equal(1, resolver.CallCount);
         });
-
-        var cmd = await probe.ExpectMsgAsync<SaveReminderCommand>(TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
-        Assert.Equal(DeliveryKind.Channel, cmd.Definition.Delivery.Kind);
-        Assert.Equal("C0123ABC", cmd.Definition.Delivery.Address);
-        Assert.NotNull(cmd.Definition.Delivery.Target);
-        Assert.Equal("slack", cmd.Definition.Delivery.Target.ChannelKey);
-        Assert.Equal("destination", cmd.Definition.Delivery.Target.DestinationKind);
-        Assert.Equal("C0123ABC", cmd.Definition.Delivery.Target.DestinationId);
-        Assert.Equal(1, resolver.CallCount);
-
-        probe.Reply(new ReminderSavedResponse(
-            cmd.Definition.Id,
-            cmd.Definition.Title,
-            Success: true,
-            NextFire: _timeProvider.GetUtcNow().AddMinutes(30)));
-
-        await execution;
     }
 
     [Fact]
@@ -865,78 +705,22 @@ public class SetReminderToolTests : TestKit
             ChannelType = "slack"
         });
 
-        var execution = Task.Run(async () =>
+        await ExecuteSavingAsync(tool, probe, new Dictionary<string, object?>
         {
-            return await tool.ExecuteAsync(new Dictionary<string, object?>
-            {
-                ["Id"] = "mode-b-resolver-skip",
-                ["Name"] = "mode-b-resolver-skip",
-                ["Prompt"] = "Check something",
-                ["ScheduleType"] = "once",
-                ["Schedule"] = "5m",
-                ["DeliveryKind"] = "current_session"
-            }, context);
+            ["Id"] = "mode-b-resolver-skip",
+            ["Name"] = "mode-b-resolver-skip",
+            ["Prompt"] = "Check something",
+            ["ScheduleType"] = "once",
+            ["Schedule"] = "5m",
+            ["DeliveryKind"] = "current_session"
+        }, context, _timeProvider.GetUtcNow().AddMinutes(5), cmd =>
+        {
+            Assert.Equal(DeliveryKind.CurrentSession, cmd.Definition.Delivery.Kind);
+            Assert.Equal("C0123ABC/1234567890.123456", cmd.Definition.Delivery.SessionId);
+            Assert.Equal(ChannelType.Slack, cmd.Definition.Delivery.OriginChannelType);
+            Assert.Null(cmd.Definition.Delivery.Address);
+            Assert.Equal(0, resolver.CallCount);
         });
-
-        var cmd = await probe.ExpectMsgAsync<SaveReminderCommand>(TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
-        Assert.Equal(DeliveryKind.CurrentSession, cmd.Definition.Delivery.Kind);
-        Assert.Equal("C0123ABC/1234567890.123456", cmd.Definition.Delivery.SessionId);
-        Assert.Equal(ChannelType.Slack, cmd.Definition.Delivery.OriginChannelType);
-        Assert.Null(cmd.Definition.Delivery.Address);
-        Assert.Equal(0, resolver.CallCount);
-
-        probe.Reply(new ReminderSavedResponse(
-            cmd.Definition.Id,
-            cmd.Definition.Title,
-            Success: true,
-            NextFire: _timeProvider.GetUtcNow().AddMinutes(5)));
-
-        await execution;
-    }
-
-    [Fact]
-    public async Task Resolves_user_target_to_direct_message_delivery_target()
-    {
-        var probe = CreateTestProbe();
-        var resolver = new TestResolver
-        {
-            ResultFor = (input) => input == "@aaron"
-                ? new ReminderTargetResolution(true, "U0456XYZ", ReminderTargetKind.User, null)
-                : new ReminderTargetResolution(false, null, ReminderTargetKind.Unknown, $"unexpected target {input}")
-        };
-        var tool = new SetReminderTool(probe, _timeProvider, new SchedulingConfig(), [resolver]);
-
-        var execution = Task.Run(async () =>
-        {
-            return await tool.ExecuteAsync(new Dictionary<string, object?>
-            {
-                ["Id"] = "user-target",
-                ["Name"] = "user-target",
-                ["Prompt"] = "Send results",
-                ["ScheduleType"] = "once",
-                ["Schedule"] = "15m",
-                ["DeliveryKind"] = "channel",
-                ["DeliveryTransport"] = "slack",
-                ["DeliveryAddress"] = "@aaron"
-            }, TestToolExecutionContext.CreateUnbound());
-        });
-
-        var cmd = await probe.ExpectMsgAsync<SaveReminderCommand>(TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
-        Assert.Equal(DeliveryKind.Channel, cmd.Definition.Delivery.Kind);
-        Assert.Equal("U0456XYZ", cmd.Definition.Delivery.Address);
-        Assert.NotNull(cmd.Definition.Delivery.Target);
-        Assert.Equal("slack", cmd.Definition.Delivery.Target!.ChannelKey);
-        Assert.Equal("direct_message", cmd.Definition.Delivery.Target.DestinationKind);
-        Assert.Equal("U0456XYZ", cmd.Definition.Delivery.Target.DestinationId);
-        Assert.Equal(1, resolver.CallCount);
-
-        probe.Reply(new ReminderSavedResponse(
-            cmd.Definition.Id,
-            cmd.Definition.Title,
-            Success: true,
-            NextFire: _timeProvider.GetUtcNow().AddMinutes(15)));
-
-        await execution;
     }
 
     [Fact]
@@ -952,56 +736,51 @@ public class SetReminderToolTests : TestKit
         };
         var tool = new SetReminderTool(probe, _timeProvider, new SchedulingConfig(), [resolver]);
 
-        var execution = Task.Run(async () =>
+        var result = await ExecuteSavingAsync(tool, probe, new Dictionary<string, object?>
         {
-            return await tool.ExecuteAsync(new Dictionary<string, object?>
-            {
-                ["Id"] = "discord-user-target",
-                ["Name"] = "discord-user-target",
-                ["Prompt"] = "Send results",
-                ["ScheduleType"] = "once",
-                ["Schedule"] = "15m",
-                ["DeliveryKind"] = "channel",
-                ["DeliveryTransport"] = "discord",
-                ["DeliveryAddress"] = "<@129847561203948576>"
-            }, TestToolExecutionContext.CreateUnbound(), TestContext.Current.CancellationToken);
-        }, TestContext.Current.CancellationToken);
-
-        var cmd = await probe.ExpectMsgAsync<SaveReminderCommand>(TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
-        Assert.Equal(DeliveryKind.Channel, cmd.Definition.Delivery.Kind);
-        Assert.Equal("discord", cmd.Definition.Delivery.Transport);
-        Assert.Equal("129847561203948576", cmd.Definition.Delivery.Address);
-        Assert.NotNull(cmd.Definition.Delivery.Target);
-        Assert.Equal("discord", cmd.Definition.Delivery.Target!.ChannelKey);
-        Assert.Equal("direct_message", cmd.Definition.Delivery.Target.DestinationKind);
-        Assert.Equal("129847561203948576", cmd.Definition.Delivery.Target.DestinationId);
-        Assert.Equal("129847561203948576", cmd.Definition.Delivery.Target.DestinationDisplayName);
-        Assert.Equal(1, resolver.CallCount);
-
-        probe.Reply(new ReminderSavedResponse(
-            cmd.Definition.Id,
-            cmd.Definition.Title,
-            Success: true,
-            NextFire: _timeProvider.GetUtcNow().AddMinutes(15)));
-
-        var result = await execution;
+            ["Id"] = "discord-user-target",
+            ["Name"] = "discord-user-target",
+            ["Prompt"] = "Send results",
+            ["ScheduleType"] = "once",
+            ["Schedule"] = "15m",
+            ["DeliveryKind"] = "channel",
+            ["DeliveryTransport"] = "discord",
+            ["DeliveryAddress"] = "<@129847561203948576>"
+        }, TestToolExecutionContext.CreateUnbound(), _timeProvider.GetUtcNow().AddMinutes(15), cmd =>
+        {
+            Assert.Equal(DeliveryKind.Channel, cmd.Definition.Delivery.Kind);
+            Assert.Equal("discord", cmd.Definition.Delivery.Transport);
+            Assert.Equal("129847561203948576", cmd.Definition.Delivery.Address);
+            Assert.NotNull(cmd.Definition.Delivery.Target);
+            Assert.Equal("discord", cmd.Definition.Delivery.Target!.ChannelKey);
+            Assert.Equal("direct_message", cmd.Definition.Delivery.Target.DestinationKind);
+            Assert.Equal("129847561203948576", cmd.Definition.Delivery.Target.DestinationId);
+            Assert.Equal("129847561203948576", cmd.Definition.Delivery.Target.DestinationDisplayName);
+            Assert.Equal(1, resolver.CallCount);
+        });
         Assert.StartsWith("Reminder 'discord-user-target' scheduled.", result);
     }
 
-    [Fact]
-    public async Task Rejects_discord_direct_message_reminder_when_direct_messages_are_disabled()
+    [Theory]
+    [InlineData("discord-dm-disabled", false, new string[0], "direct messages are disabled",
+        TestDisplayName = "Rejects_discord_direct_message_reminder_when_direct_messages_are_disabled")]
+    [InlineData("discord-dm-disallowed", true, new[] { "130111223344556677" }, "allowed users",
+        TestDisplayName = "Rejects_discord_direct_message_reminder_when_user_is_not_allowlisted")]
+    public async Task Rejects_discord_direct_message_reminder_that_policy_denies(
+        string id, bool allowDirectMessages, string[] allowedUserIds, string expectedError)
     {
         var probe = CreateTestProbe();
         var resolver = new DiscordReminderTargetResolver(new DiscordChannelOptions
         {
-            AllowDirectMessages = false
+            AllowDirectMessages = allowDirectMessages,
+            AllowedUserIds = allowedUserIds
         });
         var tool = new SetReminderTool(probe, _timeProvider, new SchedulingConfig(), [resolver]);
 
         var result = await tool.ExecuteAsync(new Dictionary<string, object?>
         {
-            ["Id"] = "discord-dm-disabled",
-            ["Name"] = "discord-dm-disabled",
+            ["Id"] = id,
+            ["Name"] = id,
             ["Prompt"] = "Send results",
             ["ScheduleType"] = "once",
             ["Schedule"] = "15m",
@@ -1011,35 +790,7 @@ public class SetReminderToolTests : TestKit
         }, TestToolExecutionContext.CreateUnbound(), TestContext.Current.CancellationToken);
 
         Assert.StartsWith("Error: Could not resolve delivery_address", result);
-        Assert.Contains("direct messages are disabled", result, StringComparison.OrdinalIgnoreCase);
-        await probe.ExpectNoMsgAsync(TimeSpan.FromMilliseconds(100), TestContext.Current.CancellationToken);
-    }
-
-    [Fact]
-    public async Task Rejects_discord_direct_message_reminder_when_user_is_not_allowlisted()
-    {
-        var probe = CreateTestProbe();
-        var resolver = new DiscordReminderTargetResolver(new DiscordChannelOptions
-        {
-            AllowDirectMessages = true,
-            AllowedUserIds = ["130111223344556677"]
-        });
-        var tool = new SetReminderTool(probe, _timeProvider, new SchedulingConfig(), [resolver]);
-
-        var result = await tool.ExecuteAsync(new Dictionary<string, object?>
-        {
-            ["Id"] = "discord-dm-disallowed",
-            ["Name"] = "discord-dm-disallowed",
-            ["Prompt"] = "Send results",
-            ["ScheduleType"] = "once",
-            ["Schedule"] = "15m",
-            ["DeliveryKind"] = "channel",
-            ["DeliveryTransport"] = "discord",
-            ["DeliveryAddress"] = "dm:129847561203948576"
-        }, TestToolExecutionContext.CreateUnbound(), TestContext.Current.CancellationToken);
-
-        Assert.StartsWith("Error: Could not resolve delivery_address", result);
-        Assert.Contains("allowed users", result, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(expectedError, result, StringComparison.OrdinalIgnoreCase);
         await probe.ExpectNoMsgAsync(TimeSpan.FromMilliseconds(100), TestContext.Current.CancellationToken);
     }
 
@@ -1089,76 +840,47 @@ public class SetReminderToolTests : TestKit
         var probe = CreateTestProbe();
         var tool = new SetReminderTool(probe, _timeProvider, new SchedulingConfig());
 
-        var execution = Task.Run(async () =>
+        var result = await ExecuteSavingAsync(tool, probe, new Dictionary<string, object?>
         {
-            return await tool.ExecuteAsync(new Dictionary<string, object?>
-            {
-                ["Id"] = "expiring-check",
-                ["Name"] = "expiring-check",
-                ["Prompt"] = "Check status",
-                ["ScheduleType"] = "interval",
-                ["Schedule"] = "30m",
-                ["DeliveryKind"] = "none",
-                ["ExpiresIn"] = "24h"
-            }, TestToolExecutionContext.CreateUnbound());
-        });
-
-        var cmd = await probe.ExpectMsgAsync<SaveReminderCommand>(
-            TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
-
-        Assert.NotNull(cmd.Definition.ExpiresAt);
-        var expectedExpires = _timeProvider.GetUtcNow().AddHours(24);
-        Assert.Equal(expectedExpires, cmd.Definition.ExpiresAt.Value, TimeSpan.FromSeconds(1));
-
-        probe.Reply(new ReminderSavedResponse(
-            cmd.Definition.Id,
-            cmd.Definition.Title,
-            Success: true,
-            NextFire: _timeProvider.GetUtcNow().AddMinutes(30)));
-
-        var result = await execution;
-        Assert.Contains("Expires:", result);
-    }
-
-    [Fact]
-    public async Task ExpiresIn_rejects_on_oneshot_reminder()
-    {
-        var probe = CreateTestProbe();
-        var tool = new SetReminderTool(probe, _timeProvider, new SchedulingConfig());
-
-        var result = await tool.ExecuteAsync(new Dictionary<string, object?>
-        {
-            ["Id"] = "oneshot-no-expire",
-            ["Name"] = "oneshot-no-expire",
-            ["Prompt"] = "Check once",
-            ["ScheduleType"] = "once",
+            ["Id"] = "expiring-check",
+            ["Name"] = "expiring-check",
+            ["Prompt"] = "Check status",
+            ["ScheduleType"] = "interval",
             ["Schedule"] = "30m",
             ["DeliveryKind"] = "none",
             ["ExpiresIn"] = "24h"
-        }, TestToolExecutionContext.CreateUnbound(), TestContext.Current.CancellationToken);
-
-        Assert.Contains("not applicable to one-shot", result);
-        await probe.ExpectNoMsgAsync(TimeSpan.FromMilliseconds(100), TestContext.Current.CancellationToken);
+        }, TestToolExecutionContext.CreateUnbound(), _timeProvider.GetUtcNow().AddMinutes(30), cmd =>
+        {
+            Assert.NotNull(cmd.Definition.ExpiresAt);
+            var expectedExpires = _timeProvider.GetUtcNow().AddHours(24);
+            Assert.Equal(expectedExpires, cmd.Definition.ExpiresAt.Value, TimeSpan.FromSeconds(1));
+        });
+        Assert.Contains("Expires:", result);
     }
 
-    [Fact]
-    public async Task ExpiresIn_rejects_unparseable_duration()
+    [Theory]
+    [InlineData("oneshot-no-expire", "Check once", "once", "30m", "24h", "not applicable to one-shot",
+        TestDisplayName = "ExpiresIn_rejects_on_oneshot_reminder")]
+    [InlineData("bad-expires", "Check status", "interval", "1h", "next tuesday", "Cannot parse expires_in",
+        TestDisplayName = "ExpiresIn_rejects_unparseable_duration")]
+    public async Task ExpiresIn_rejects_bad_input(
+        string id, string prompt, string scheduleType, string schedule, string expiresIn, string expectedError)
     {
         var probe = CreateTestProbe();
         var tool = new SetReminderTool(probe, _timeProvider, new SchedulingConfig());
 
         var result = await tool.ExecuteAsync(new Dictionary<string, object?>
         {
-            ["Id"] = "bad-expires",
-            ["Name"] = "bad-expires",
-            ["Prompt"] = "Check status",
-            ["ScheduleType"] = "interval",
-            ["Schedule"] = "1h",
+            ["Id"] = id,
+            ["Name"] = id,
+            ["Prompt"] = prompt,
+            ["ScheduleType"] = scheduleType,
+            ["Schedule"] = schedule,
             ["DeliveryKind"] = "none",
-            ["ExpiresIn"] = "next tuesday"
+            ["ExpiresIn"] = expiresIn
         }, TestToolExecutionContext.CreateUnbound(), TestContext.Current.CancellationToken);
 
-        Assert.Contains("Cannot parse expires_in", result);
+        Assert.Contains(expectedError, result);
         await probe.ExpectNoMsgAsync(TimeSpan.FromMilliseconds(100), TestContext.Current.CancellationToken);
     }
 
