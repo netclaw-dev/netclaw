@@ -4,7 +4,9 @@
 // </copyright>
 // -----------------------------------------------------------------------
 using System.Globalization;
+using System.Text.Json;
 using System.Text.Json.Nodes;
+using Netclaw.Cli.Config;
 using Netclaw.Cli.Json;
 using Netclaw.Configuration;
 
@@ -205,8 +207,8 @@ internal static class NotificationWebhookSecretsMigration
     }
 
     /// <summary>
-    /// Throws when secrets.json holds <c>Notifications.Webhooks</c> as a JSON array. The fix writes the keyed shape
-    /// there and would have to drop the array. An operator must decide what that array means.
+    /// Throws when secrets.json holds <c>Notifications.Webhooks</c> as a JSON array, or a part of it under a key with
+    /// a colon. The fix writes the keyed shape there and does not read those two. An operator must convert them.
     /// </summary>
     internal static void RequireKeyedSecrets(NetclawPaths paths)
     {
@@ -229,10 +231,13 @@ internal static class NotificationWebhookSecretsMigration
             && FindKey(notifications, WebhooksKey) is { } webhooksKey
             && notifications[webhooksKey] is JsonArray)
         {
-            throw new InvalidOperationException(
+            throw new ConfigWriteRefusedException(
                 $"{paths.SecretsPath} holds Notifications:Webhooks as a list. Netclaw keeps the webhooks there as an object keyed by name. "
                 + "Convert or remove that list in secrets.json, then run `netclaw doctor --fix` again. No file changed.");
         }
+
+        ConfigFileHelper.RequireNoColonKey(
+            JsonSerializer.SerializeToElement(root), "secrets.json", [NotificationsKey, WebhooksKey], insideValue: true);
     }
 
     private static List<WebhookSecrets> Extract(JsonObject config, bool mutate)
@@ -290,7 +295,8 @@ internal static class NotificationWebhookSecretsMigration
         {
             foreach (var (name, value) in headerNodes.ToArray())
             {
-                if (value is JsonValue headerValue && headerValue.TryGetValue<string>(out var text) && text.Length > 0)
+                // The daemon reads a number or a boolean as text.
+                if (value is JsonValue && JsonSerializer.SerializeToElement(value).ToString() is { Length: > 0 } text)
                     headers[name] = text;
             }
         }

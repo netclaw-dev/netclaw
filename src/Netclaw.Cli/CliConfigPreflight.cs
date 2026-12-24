@@ -150,6 +150,12 @@ internal static class CliConfigPreflight
     /// </summary>
     public static bool TryDescribeLoadFailure(Exception exception, NetclawPaths paths, out string message)
     {
+        if (exception is ConfigWriteRefusedException)
+        {
+            message = exception.Message;
+            return true;
+        }
+
         for (var ex = exception; ex is not null; ex = ex.InnerException)
         {
             if (ex is NetclawDirectoryInitializationException { Failures.Count: > 0 } directory)

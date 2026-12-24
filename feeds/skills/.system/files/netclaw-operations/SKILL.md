@@ -1066,8 +1066,12 @@ add to it. This applies to `AllowedTools`, `ReadFiles`/`WriteFiles`/`AttachFiles
   the same rule.
 - Setting names have no letter case. `mcpServers` and `McpServers` are one section, for the
   daemon and for each `netclaw` command. A command keeps the spelling that the file has. Two
-  values for one setting are an error, and the message names the key. `netclaw doctor` can
-  report a name that is not in the standard spelling, and `netclaw doctor --fix` corrects it.
+  values for one setting are an error, and the message names the key. Use nested sections. The
+  daemon also reads `"Slack:Enabled"`, but the `netclaw` commands do not use that form.
+  A command refuses to change a setting that the file has in that form. `netclaw doctor --fix`
+  prints `Not applied:` for a repair that needs such a setting. Write the setting in nested form first.
+- A server name in `McpServerToolGrants` has no letter case. Up to 0.28.5, a list with a different
+  spelling did not apply, and the audience got each tool of that server. The list now applies.
 - The daemon reads `netclaw.json`, `secrets.json`, and `NETCLAW_*` variables.
   The OAuth token expiry of a provider is in `secrets.json`, unencrypted, beside the encrypted
   tokens. An OAuth token refresh does not change `netclaw.json` and does not restart the daemon.

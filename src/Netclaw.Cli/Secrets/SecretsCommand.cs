@@ -63,7 +63,7 @@ internal static class SecretsCommand
         if (File.Exists(paths.SecretsPath))
         {
             var existing = File.ReadAllText(paths.SecretsPath);
-            root = ConfigJson.Parse(existing);
+            root = ConfigJson.ParseSecrets(existing);
         }
         else
         {

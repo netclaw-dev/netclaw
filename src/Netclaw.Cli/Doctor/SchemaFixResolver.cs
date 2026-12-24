@@ -168,6 +168,11 @@ public static class SchemaFixResolver
             if (segments.Length == 0)
                 continue;
 
+            // The schema lists the audiences in another order than the C# enum, and a wrong name can give more
+            // access. The Config Schema check reports the number.
+            if (segments.Contains("ChannelAudiences", StringComparer.OrdinalIgnoreCase))
+                continue;
+
             if (ResolveConfigValue(config, segments) is not JsonValue jsonVal
                 || !jsonVal.TryGetValue<int>(out var intValue))
                 continue;
@@ -242,6 +247,13 @@ public static class SchemaFixResolver
             // Remove the property from its parent
             var parentSegments = segments[..^1];
             var propertyName = segments[^1];
+
+            // "AllowedUserIds:0" is not in the schema, but the daemon reads it as an item of the list. Without
+            // it the list is empty, and an empty list admits everyone. The same applies to a value below such a
+            // key, as in "docs:Headers": { "X-A": "1" }. The Config Schema check reports the key.
+            if (segments.Any(static segment => segment.Contains(':', StringComparison.Ordinal)))
+                continue;
+
             if (ResolveConfigNode(config, parentSegments) is JsonObject parent
                 && parent.ContainsKey(propertyName)
                 && !HoldsCredential(propertyName, parent[propertyName]))

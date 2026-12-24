@@ -268,7 +268,7 @@ public sealed class ExposureModeStepViewModel : IWizardStepViewModel, ISectionEd
     private static void WriteLocalDeviceTokenValue(NetclawPaths paths, string rawToken)
     {
         var secrets = File.Exists(paths.SecretsPath)
-            ? ConfigFileHelper.LoadJsonDict(paths.SecretsPath)
+            ? ConfigFileHelper.LoadSecrets(paths)
             : new Dictionary<string, object>();
         secrets["configVersion"] = EmbeddedSchemaLoader.CurrentSchemaVersion;
         secrets["DeviceToken"] = rawToken;

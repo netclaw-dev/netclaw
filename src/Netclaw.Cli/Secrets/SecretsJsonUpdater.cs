@@ -3,6 +3,7 @@
 //      Copyright (C) 2026 - 2026 Petabridge, LLC <https://petabridge.com>
 // </copyright>
 // -----------------------------------------------------------------------
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Netclaw.Cli.Json;
@@ -45,7 +46,7 @@ internal static class SecretsJsonUpdater
                 continue;
             }
 
-            var newChild = new JsonObject();
+            var newChild = AsSection(current[segment]) ?? [];
             current[segment] = newChild;
             current = newChild;
         }
@@ -72,7 +73,7 @@ internal static class SecretsJsonUpdater
                 continue;
             }
 
-            var newChild = new JsonObject();
+            var newChild = AsSection(current[segment]) ?? [];
             current[segment] = newChild;
             current = newChild;
         }
@@ -110,19 +111,32 @@ internal static class SecretsJsonUpdater
         RemoveLiteralCollisionKeys(root, prefix);
     }
 
-    private static void RemoveLiteralCollisionKeys(JsonObject root, IReadOnlyList<string> segments)
-    {
-        RemoveLiteralCollisionKeys(root, segments, offset: 0);
-    }
+    // The daemon reads a list as a section with the keys "0", "1", ... In that form the other items stay.
+    private static JsonObject? AsSection(JsonNode? node)
+        => node is JsonArray list
+            ? new JsonObject(list.Select(static (item, index) => KeyValuePair.Create(index.ToString(CultureInfo.InvariantCulture), item?.DeepClone())))
+            : node as JsonObject;
 
-    private static void RemoveLiteralCollisionKeys(JsonObject current, IReadOnlyList<string> segments, int offset)
+    // The daemon also reads a key such as "Discord:BotToken". It is a duplicate of the nested value that
+    // the caller writes. A key such as "Providers:openai" can hold other secrets, and those stay.
+    private static void RemoveLiteralCollisionKeys(JsonObject current, IReadOnlyList<string> segments, int offset = 0, bool inLiteralKey = false)
     {
-        for (var end = offset + 2; end <= segments.Count; end++)
+        for (var end = offset + 1; end <= segments.Count; end++)
         {
-            current.Remove(string.Join(':', segments.Skip(offset).Take(end - offset)));
+            var key = string.Join(':', segments.Skip(offset).Take(end - offset));
+            var isLiteral = inLiteralKey || end > offset + 1;
+            if (end == segments.Count)
+            {
+                if (isLiteral)
+                    current.Remove(key);
+            }
+            else if (AsSection(current[key]) is { } section)
+            {
+                current[key] = section;
+                RemoveLiteralCollisionKeys(section, segments, end, isLiteral);
+                if (isLiteral && section.Count == 0)
+                    current.Remove(key);
+            }
         }
-
-        if (offset < segments.Count - 1 && current[segments[offset]] is JsonObject child)
-            RemoveLiteralCollisionKeys(child, segments, offset + 1);
     }
 }

@@ -3,6 +3,7 @@
 //      Copyright (C) 2026 - 2026 Petabridge, LLC <https://petabridge.com>
 // </copyright>
 // -----------------------------------------------------------------------
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.Configuration;
@@ -33,9 +34,16 @@ internal static class ConfigFileHelper
         LoadConfigFiles(Configuration.NetclawPaths paths)
     {
         var config = LoadJsonDict(paths.NetclawConfigPath);
-        var secrets = LoadJsonDict(paths.SecretsPath);
-        return (config, secrets);
+        return (config, LoadSecrets(paths));
     }
+
+    /// <summary>
+    /// Loads secrets.json with each provider and webhook in the nested form. See <see cref="ConfigJson.ParseSecrets"/>.
+    /// </summary>
+    internal static Dictionary<string, object> LoadSecrets(Configuration.NetclawPaths paths, bool readOnly = false)
+        => File.Exists(paths.SecretsPath)
+            ? ToDictionary(ConfigJson.ParseSecrets(File.ReadAllText(paths.SecretsPath), readOnly ? JsonDefaults.ConfigDocument : default))
+            : LoadJsonDict(paths.SecretsPath);
 
     /// <summary>
     /// Binds the <c>Tools</c> section of netclaw.json the same way as the daemon: on top of the
@@ -60,7 +68,10 @@ internal static class ConfigFileHelper
 
     /// <summary>Like <see cref="ConfigJson.Parse"/>, as the mutable dictionary that the config writers use.</summary>
     internal static Dictionary<string, object> ParseObject(string json, JsonDocumentOptions options = default)
-        => ConfigJson.Parse(json, options).ToDictionary(
+        => ToDictionary(ConfigJson.Parse(json, options));
+
+    private static Dictionary<string, object> ToDictionary(JsonObject root)
+        => root.ToDictionary(
             static property => property.Key,
             static property => property.Value is null ? null! : (object)JsonSerializer.SerializeToElement(property.Value),
             StringComparer.OrdinalIgnoreCase);
@@ -226,6 +237,42 @@ internal static class ConfigFileHelper
     internal static void WriteConfigFile(string path, Dictionary<string, object> data)
         => WriteConfigFile(path, data, AtomicFile.WriteAllText);
 
+    /// <summary>
+    /// Refuses an edit that a key with a colon would undo. With <c>"github:0": "delete_repo"</c> in the file, the
+    /// daemon still grants that tool after an edit of the list <c>github</c>.
+    /// </summary>
+    internal static void RequireNoColonKey(Dictionary<string, object> config, params string[] path)
+        => RequireNoColonKey(JsonSerializer.SerializeToElement(config, JsonDefaults.ConfigFile), "netclaw.json", path);
+
+    internal static void RequireNoColonKey(JsonElement root, string fileName, IReadOnlyList<string> path, bool insideValue = false)
+    {
+        if (ConfigJson.FindColonKey(root, path, insideValue) is { } key)
+        {
+            throw new ConfigWriteRefusedException(
+                $"{fileName} has the key \"{key}\", and this change does not replace it. Write that value in the nested form, and repeat the change. The file is unchanged.");
+        }
+    }
+
+    /// <summary>Refuses an edit that reads all models. It would lose or miss a model that is in colon form.</summary>
+    internal static void RequireNoColonKeyInModels(Dictionary<string, object> config)
+        => RequireNoColonKey(JsonSerializer.SerializeToElement(config, JsonDefaults.ConfigFile), "netclaw.json", ["Models"], insideValue: true);
+
+    /// <summary>Refuses an edit of a provider that has a setting in colon form in one of the two files.</summary>
+    internal static void RequireNoColonKeyOfProvider(Dictionary<string, object> config, Dictionary<string, object> secrets, string name)
+    {
+        RequireNoColonKey(config, "Providers", name);
+        RequireNoColonKey(JsonSerializer.SerializeToElement(secrets, JsonDefaults.ConfigFile), "secrets.json", ["Providers", name]);
+    }
+
+    internal const string ToolWithColonAdvice = "To limit this tool, set McpServersMode to Allowlist and list the permitted tools of the server.";
+
+    /// <summary>Refuses a new key that the daemon would read as two names, such as the provider <c>lab:a100</c>.</summary>
+    internal static void RequireNameWithoutColon(string name, string advice)
+    {
+        if (name.Contains(':', StringComparison.Ordinal))
+            throw new ConfigWriteRefusedException($"\"{name}\" has a colon, and the daemon cannot read it as a name here. {advice} The file is unchanged.");
+    }
+
     // The writer is a parameter so a test can make the write fail like a full disk.
     internal static void WriteConfigFile(
         string path,
@@ -235,6 +282,7 @@ internal static class ConfigFileHelper
         var info = new FileInfo(path);
         var target = info.LinkTarget is null ? path : info.ResolveLinkTarget(returnFinalTarget: true)?.FullName ?? path;
         var json = JsonSerializer.Serialize(data, JsonDefaults.ConfigFile);
+        ConfigJson.RequireLoads(json, Path.GetFileName(path));
 
         try
         {
@@ -275,7 +323,14 @@ internal static class ConfigFileHelper
             || !newModels.ContainsKey("Definitions"))
             return;
 
-        if (ConfigJson.Parse(File.ReadAllText(path))["Models"] is not JsonObject oldModels || !oldModels.ContainsKey("Main"))
+        var old = ConfigJson.Parse(File.ReadAllText(path));
+        var oldModels = old["Models"] as JsonObject;
+        if (oldModels?.ContainsKey("Definitions") == true)
+            return;
+
+        // The migration reads the nested form only, so a value such as "Main:ModelId" would be lost.
+        RequireNoColonKey(JsonSerializer.SerializeToElement(old), Path.GetFileName(path), ["Models"], insideValue: true);
+        if (oldModels?.ContainsKey("Main") != true)
             return;
 
         ModelEntryWriter.ThrowIfLegacyEnvironmentOverride();

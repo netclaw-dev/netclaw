@@ -77,9 +77,19 @@ Example:
 - Two values for one key are an error. The daemon does not start, and the CLI names the key and does not
   write the file. The CLI also refuses a plain value beside a section of the same name, because a write
   would drop one of them.
-- The schema has one spelling for each name. `netclaw doctor` reports a different spelling where the
-  schema does not permit other names. `netclaw doctor --fix` corrects the spelling and keeps the value.
-  It does not rewrite a valid file for the spelling alone.
+- The daemon also reads a name with a colon: `"Slack:Enabled"` is the same as `Enabled` in `Slack`. The CLI
+  does not use this form. It keeps such a key, and `netclaw doctor` reports it. The CLI refuses an edit of a
+  setting that the file has in this form, because the old value would still apply. The CLI does not write a file
+  that has one setting in both forms, because the daemon would not load it. Use the nested form.
+- Before 0.22, `netclaw secrets set` wrote names such as `"Providers:my:ApiKey"` to `secrets.json`. An edit of
+  that file writes the names of `Providers` and `Notifications` in the nested form. The values stay the same.
+- `netclaw doctor --fix` leaves out a repair that needs a setting in this form. It prints `Not applied:` with
+  the reason, and it applies the other repairs.
+- An MCP server name in `AllowedMcpServers`, `McpServerToolGrants`, and `McpServerDefaults` has no letter case.
+  Up to 0.28.5, a grant list with a different spelling did not apply, and the audience got each tool of that
+  server. The list now applies. `netclaw doctor` and the daemon log name each key with a different spelling.
+- The schema has one spelling for each name. `netclaw doctor` accepts each letter case, as the daemon does.
+  `netclaw doctor --fix` writes the standard spelling only when it also changes something else in the file.
 
 ## Configuration Sections
 

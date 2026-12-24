@@ -49,7 +49,7 @@ internal sealed class ConfigEditorSession
     {
         _paths.EnsureDirectoriesExist();
         Config["configVersion"] = EmbeddedSchemaLoader.CurrentSchemaVersion;
-        EnsureLoads();
+        ConfigJson.RequireLoads(JsonSerializer.Serialize(Config, JsonDefaults.ConfigFile), Path.GetFileName(_paths.NetclawConfigPath));
 
         string? secretsBefore = null;
         string? secretsAfter = null;
@@ -110,22 +110,12 @@ internal sealed class ConfigEditorSession
 
     private static string? ReadText(string path) => File.Exists(path) ? File.ReadAllText(path) : null;
 
-    // The daemon also reads a flat key such as "Daemon:Port". A nested value beside it is a duplicate.
-    private void EnsureLoads()
-    {
-        try
-        {
-            using var stream = new MemoryStream(JsonSerializer.SerializeToUtf8Bytes(Config, JsonDefaults.ConfigFile));
-            new ConfigurationBuilder().AddJsonStream(stream).Build();
-        }
-        catch (Exception ex) when (ex is FormatException or InvalidDataException or JsonException)
-        {
-            throw new InvalidOperationException($"The new netclaw.json would not load: {ex.Message}");
-        }
-    }
-
     internal static bool ApplyFieldActions(Dictionary<string, object> config, SectionContribution contribution)
     {
+        var root = JsonSerializer.SerializeToElement(config, JsonDefaults.ConfigFile);
+        foreach (var action in contribution.FieldActionsOrEmpty)
+            ConfigFileHelper.RequireNoColonKey(root, "netclaw.json", action.Path.Split('.'));
+
         var changed = false;
         foreach (var action in contribution.FieldActionsOrEmpty)
         {

@@ -80,6 +80,21 @@ public sealed class McpOAuthCredentialStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task TokensOfAServerWhoseNameChangedLetterCaseSurviveARestart()
+    {
+        var paths = Paths();
+        await PublishStaticAsync(CreateStore(paths), "first-access", "first-refresh");
+        var json = File.ReadAllText(paths.SecretsPath);
+        var older = $"\"{ServerName.Value.ToUpperInvariant()}\"";
+        File.WriteAllText(paths.SecretsPath, json.Replace($"\"{ServerName.Value}\"", older, StringComparison.Ordinal));
+        Assert.Contains(older, File.ReadAllText(paths.SecretsPath), StringComparison.Ordinal);
+
+        await PublishStaticAsync(CreateStore(paths), "second-access", "second-refresh");
+
+        Assert.Equal("second-access", CreateStore(paths).GetActiveForTests(ServerName)?.AccessToken.Value);
+    }
+
+    [Fact]
     public async Task ConfiguredSecretFeedsSdkCacheWithoutBecomingTokenRecordAuthority()
     {
         var paths = Paths();

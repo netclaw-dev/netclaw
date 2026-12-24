@@ -496,6 +496,7 @@ internal static class ProviderCommand
             return 1;
         }
 
+        ConfigFileHelper.RequireNoColonKeyOfProvider(config, secrets, name);
         if (providers?.Remove(name) == true)
             ConfigFileHelper.WriteConfigFile(paths.NetclawConfigPath, config);
 
@@ -531,7 +532,7 @@ internal static class ProviderCommand
         }
 
         // Merge secrets on top
-        var secrets = ConfigFileHelper.LoadJsonDict(paths.SecretsPath, readOnly: true);
+        var secrets = ConfigFileHelper.LoadSecrets(paths, readOnly: true);
         if (ConfigFileHelper.GetSectionOrNull(secrets, "Providers") is { } secretProviders)
         {
             foreach (var (name, raw) in secretProviders)

@@ -59,7 +59,8 @@ public static class OAuthTokenExpiryStorage
         if (TryParse(text, out var expiry))
             return expiry;
 
-        throw new InvalidDataException($"{location} is not a date: '{text}'.");
+        // The text is not shown: the value comes from secrets.json, and it can be a credential.
+        throw new InvalidDataException($"{location} is not a date.");
     }
 
     /// <summary>One retired <c>OAuthTokenExpiry</c> key in a parsed netclaw.json.</summary>

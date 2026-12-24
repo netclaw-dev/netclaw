@@ -343,7 +343,7 @@ internal static class McpCommand
                 if (configBefore is null)
                     File.Delete(paths.NetclawConfigPath);
                 else
-                    AtomicFile.WriteAllText(paths.NetclawConfigPath, configBefore);
+                    AtomicFile.WriteAllText(paths.NetclawConfigPath, configBefore, temp => AtomicFile.CopyUnixMode(paths.NetclawConfigPath, temp));
             }
             catch (Exception rollbackError)
             {
@@ -354,7 +354,7 @@ internal static class McpCommand
             }
 
             throw new IOException(
-                "The MCP secret update failed. Netclaw restored the prior configuration.",
+                $"The MCP secret update failed. Netclaw restored the prior configuration. {secretError.Message}",
                 secretError);
         }
 
@@ -463,6 +463,8 @@ internal static class McpCommand
         foreach (var (audience, approvalMode) in audiences)
         {
             var audienceName = audience.ToString();
+            ConfigFileHelper.RequireNoColonKey(config, "Tools", "AudienceProfiles", audienceName, "McpServerToolGrants", serverName.Value);
+            ConfigFileHelper.RequireNoColonKey(config, "Tools", "AudienceProfiles", audienceName, "ApprovalPolicy", "McpServerDefaults", serverName.Value);
             var audienceSection = GetOrCreateSection(profilesSection, audienceName);
 
             if (!grantAll && audience != TrustAudience.Personal)
@@ -1107,6 +1109,13 @@ internal static class McpCommand
             return false;
         }
 
+        // The daemon reads "github:work" as a setting with the name "work" in the server "github".
+        if (raw.Contains(':', StringComparison.Ordinal))
+        {
+            writer.WriteLine($"Error: '{raw}' is not a valid server name. A name must not have a colon.");
+            return false;
+        }
+
         serverName = new McpServerName(raw);
         return true;
     }
@@ -1691,14 +1700,9 @@ internal static class McpCommand
                 continue;
             }
 
+            ConfigFileHelper.RequireNoColonKey(config, "Tools", "AudienceProfiles", audienceName, "McpServerToolGrants", serverName.Value);
             var audienceSection = GetOrCreateSection(profilesSection, audienceName);
-            var grants = audienceSection.TryGetValue("McpServerToolGrants", out var existing)
-                && existing is Dictionary<string, object> dict
-                    ? dict
-                    : [];
-
-            grants[serverName.Value] = discoveredTools;
-            audienceSection["McpServerToolGrants"] = grants;
+            GetOrCreateSection(audienceSection, "McpServerToolGrants")[serverName.Value] = discoveredTools;
             updated++;
         }
 
@@ -1742,6 +1746,13 @@ internal static class McpCommand
         if (profile.McpServersMode == ToolProfileMode.All)
         {
             var (allConfig, _) = LoadConfigFiles(paths);
+            foreach (var tool in (grantTools ?? []).Concat(revokeTools ?? []))
+            {
+                ConfigFileHelper.RequireNameWithoutColon(tool, ConfigFileHelper.ToolWithColonAdvice);
+                ConfigFileHelper.RequireNoColonKey(allConfig, "Tools", "AudienceProfiles", audienceName, "ApprovalPolicy", "ToolOverrides", $"{serverName.Value}/{tool}");
+                ConfigFileHelper.RequireNoColonKey(allConfig, "Tools", "AudienceProfiles", audienceName, "ApprovalPolicy", "ToolOverrides", $"{serverName.Value}__{tool}");
+            }
+
             var allToolsSection = GetOrCreateSection(allConfig, "Tools");
             var allProfilesSection = GetOrCreateSection(allToolsSection, "AudienceProfiles");
             var allAudienceSection = GetOrCreateSection(allProfilesSection, audienceName);
@@ -1832,6 +1843,10 @@ internal static class McpCommand
                 currentTools.Remove(tool);
 
         var (config, _) = LoadConfigFiles(paths);
+        ConfigFileHelper.RequireNoColonKey(config, "Tools", "AudienceProfiles", audienceName, "McpServerToolGrants", serverName.Value);
+        if (allowServer)
+            ConfigFileHelper.RequireNoColonKey(config, "Tools", "AudienceProfiles", audienceName, "AllowedMcpServers");
+
         var toolsSection = GetOrCreateSection(config, "Tools");
         var profilesSection = GetOrCreateSection(toolsSection, "AudienceProfiles");
         var audienceSection = GetOrCreateSection(profilesSection, audienceName);

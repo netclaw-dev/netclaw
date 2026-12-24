@@ -33,11 +33,14 @@ internal static class ModelEntryWriter
             .FirstOrDefault(key => LegacyEnvironmentPrefixes.Any(prefix =>
                 key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)));
 
+    internal static bool IsLegacy(Dictionary<string, object> modelsSection)
+        => !modelsSection.ContainsKey("Definitions")
+           && !modelsSection.ContainsKey("Roles")
+           && LegacyRoles.Any(modelsSection.ContainsKey);
+
     internal static bool MigrateLegacy(Dictionary<string, object> modelsSection)
     {
-        if (modelsSection.ContainsKey("Definitions") || modelsSection.ContainsKey("Roles"))
-            return false;
-        if (!LegacyRoles.Any(modelsSection.ContainsKey))
+        if (!IsLegacy(modelsSection))
             return false;
 
         ThrowIfLegacyEnvironmentOverride();

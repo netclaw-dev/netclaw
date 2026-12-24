@@ -235,6 +235,8 @@ public sealed class McpCommandTests : IDisposable
             }
             """;
         File.WriteAllText(_paths.SecretsPath, unreadableSecrets);
+        if (!OperatingSystem.IsWindows())
+            File.SetUnixFileMode(_paths.NetclawConfigPath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
 
         var exception = await Assert.ThrowsAsync<IOException>(() => McpCommand.RunAsync(
             [
@@ -249,6 +251,8 @@ public sealed class McpCommandTests : IDisposable
         Assert.Contains("restored the prior configuration", exception.Message, StringComparison.Ordinal);
         Assert.Equal(configBefore, File.ReadAllText(_paths.NetclawConfigPath));
         Assert.Equal(unreadableSecrets, File.ReadAllText(_paths.SecretsPath));
+        if (!OperatingSystem.IsWindows())
+            Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(_paths.NetclawConfigPath));
     }
 
     // ── Fail-closed defaults for new MCP servers ──

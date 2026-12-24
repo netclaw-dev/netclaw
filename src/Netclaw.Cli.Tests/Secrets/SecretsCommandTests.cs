@@ -95,4 +95,35 @@ public sealed class SecretsCommandTests : IDisposable
         Assert.Equal("new-token", document.RootElement.GetProperty("Discord").GetProperty("BotToken").GetString());
         Assert.False(document.RootElement.TryGetProperty("Discord:BotToken", out _));
     }
+
+    // A restore by hand can leave both forms. The set must repair the file and keep each other secret.
+    [Theory]
+    [InlineData("Providers:openai", "ApiKey")]
+    [InlineData("providers:OPENAI", "apiKey")]
+    public void Set_removes_only_the_second_form_of_the_same_secret(string literalKey, string leaf)
+    {
+        File.WriteAllText(_paths.SecretsPath, $$"""{ "Providers": { "openai": { "ApiKey": "old" } }, "{{literalKey}}": { "{{leaf}}": "old2", "OAuthRefreshToken": "kept" } }""");
+
+        Assert.Equal(0, SecretsCommand.Run(["secrets", "set", "Providers.openai.ApiKey", "new"], _paths, TextWriter.Null));
+
+        var stored = SecretsFileWriter.DecryptJsonLeaves(File.ReadAllText(_paths.SecretsPath), SecretsProtection.CreateProtector(_paths));
+        using var stream = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(stored));
+        var openai = new ConfigurationBuilder().AddJsonStream(stream).Build().GetSection("Providers:openai");
+        Assert.Equal("new", openai["ApiKey"]);
+        Assert.Equal("kept", openai["OAuthRefreshToken"]);
+    }
+
+    // Two webhooks in the older list form. The daemon must still read the second one.
+    [Fact]
+    public void Set_a_value_in_a_list_keeps_the_other_items()
+    {
+        File.WriteAllText(_paths.SecretsPath, """{ "Notifications": { "Webhooks": [ { "Url": "https://a.example.test" }, { "Url": "https://b.example.test" } ] } }""");
+
+        Assert.Equal(0, SecretsCommand.Run(["secrets", "set", "Notifications.Webhooks.0.Url", "https://new.example.test"], _paths, TextWriter.Null));
+
+        var stored = SecretsFileWriter.DecryptJsonLeaves(File.ReadAllText(_paths.SecretsPath), SecretsProtection.CreateProtector(_paths));
+        using var stream = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(stored));
+        var urls = new ConfigurationBuilder().AddJsonStream(stream).Build().GetSection("Notifications:Webhooks").GetChildren().Select(static webhook => webhook["Url"]);
+        Assert.Equal(["https://new.example.test", "https://b.example.test"], urls);
+    }
 }

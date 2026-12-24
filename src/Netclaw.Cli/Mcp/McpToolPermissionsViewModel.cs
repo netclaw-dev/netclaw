@@ -566,6 +566,23 @@ public sealed class McpToolPermissionsViewModel : ReactiveViewModel
         try
         {
             var (config, _) = ConfigFileHelper.LoadConfigFiles(_paths);
+            foreach (var audience in _pendingServerAccess.Keys.Select(static key => key.Audience).Distinct(StringComparer.Ordinal))
+                ConfigFileHelper.RequireNoColonKey(config, "Tools", "AudienceProfiles", audience, "AllowedMcpServers");
+            foreach (var (server, audiences) in _pendingGrants)
+            {
+                foreach (var audience in audiences.Keys)
+                    ConfigFileHelper.RequireNoColonKey(config, "Tools", "AudienceProfiles", audience, "McpServerToolGrants", server);
+            }
+
+            foreach (var (audience, server) in _pendingServerDefaults.Keys)
+                ConfigFileHelper.RequireNoColonKey(config, "Tools", "AudienceProfiles", audience, "ApprovalPolicy", "McpServerDefaults", server);
+            foreach (var (audience, server, tool) in _pendingToolOverrides.Keys)
+            {
+                ConfigFileHelper.RequireNameWithoutColon(tool, ConfigFileHelper.ToolWithColonAdvice);
+                ConfigFileHelper.RequireNoColonKey(config, "Tools", "AudienceProfiles", audience, "ApprovalPolicy", "ToolOverrides", $"{server}/{tool}");
+                ConfigFileHelper.RequireNoColonKey(config, "Tools", "AudienceProfiles", audience, "ApprovalPolicy", "ToolOverrides", $"{server}__{tool}");
+            }
+
             var toolsSection = ConfigFileHelper.GetOrCreateSection(config, "Tools");
             var profilesSection = ConfigFileHelper.GetOrCreateSection(toolsSection, "AudienceProfiles");
 

@@ -282,7 +282,8 @@ public sealed class WizardConfigBuilderTests : WizardStepTestBase
         // all — every encrypt/decrypt below uses this explicit, paths-bound protector.
         var protector = SecretsProtection.CreateProtector(Context.Paths);
 
-        SecretsFileWriter.Write(Context.Paths.SecretsPath,
+        // The daemon does not load this file, so the writer would refuse it.
+        File.WriteAllText(Context.Paths.SecretsPath,
             """
             {
               "Discord": {
@@ -294,8 +295,7 @@ public sealed class WizardConfigBuilderTests : WizardStepTestBase
                 "BraveApiKey": "keep-search"
               }
             }
-            """,
-            protector);
+            """);
 
         var builder = new WizardSecretsBuilder(Context.Paths);
         builder.AddSection("Discord", new Dictionary<string, object>

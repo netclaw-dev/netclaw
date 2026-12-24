@@ -73,7 +73,7 @@ public static class OAuthTokenPersistence
         if (!File.Exists(paths.SecretsPath))
             return null;
 
-        var secrets = ConfigJson.Parse(File.ReadAllText(paths.SecretsPath));
+        var secrets = ConfigJson.ParseSecrets(File.ReadAllText(paths.SecretsPath));
         if (secrets["Providers"] is not JsonObject providers || providers[providerName] is not JsonObject provider)
             return null;
 

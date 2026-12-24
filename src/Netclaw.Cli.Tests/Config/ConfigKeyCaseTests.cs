@@ -13,6 +13,7 @@ using Netclaw.Cli.Mcp;
 using Netclaw.Cli.Model;
 using Netclaw.Cli.Provider;
 using Netclaw.Cli.Secrets;
+using Netclaw.Cli.Tests.Tui.Config;
 using Netclaw.Cli.Skills;
 using Netclaw.Cli.Tests.Tui;
 using Netclaw.Cli.Tui;
@@ -117,7 +118,7 @@ public sealed class ConfigKeyCaseTests : IDisposable
         ["doctor --fix"] = async paths =>
         {
             var service = new DoctorFixService(paths, Path.Combine(paths.BasePath, "unused.service"), systemdEnabled: false);
-            await service.ApplyAsync(await service.BuildPlanAsync(Ct), Ct);
+            await service.ApplyAsync(await service.BuildPlanAsync(), Ct);
         },
         ["init wizard"] = paths =>
         {
@@ -226,9 +227,153 @@ public sealed class ConfigKeyCaseTests : IDisposable
         new ConfigurationBuilder().AddNetclawDaemonSources(paths).Build();
         var check = await new ConfigSchemaDoctorCheck(paths).RunAsync(Ct);
         Assert.Equal((DoctorSeverity.Pass, ""), (check.Severity, check.Severity is DoctorSeverity.Pass ? "" : check.Message));
-        var saved = JsonNode.Parse(await File.ReadAllTextAsync(paths.NetclawConfigPath, Ct))!;
+        var saved = ConfigJson.Parse(await File.ReadAllTextAsync(paths.NetclawConfigPath, Ct));
         if (json.Contains("odels", StringComparison.Ordinal))
             Assert.Equal("m1", (string?)saved["Models"]!["Definitions"]!.AsObject().Single().Value!["ModelId"]);
+    }
+
+    // The schema does not know these forms of a list, but the daemon reads them. An empty user list admits
+    // everyone, and an empty channel list admits no channel.
+    [Theory]
+    [InlineData(""" "AllowedUserIds:0": "U1", "AllowedChannelIds:0": "C1", "AllowedChannelIds:2": "C2" """)]
+    [InlineData(""" "AllowedUserIds": { "0": "U1" }, "AllowedChannelIds": { "0": "C1", "1": "C2" } """)]
+    [InlineData(""" "AllowedUserIds": [ "U1" ], "AllowedUserIds:1": "U2", "allowedChannelIds:1": "C1" """)]
+    public async Task Doctor_fix_keeps_a_list_in_each_form_that_the_daemon_reads(string lists)
+    {
+        var paths = new NetclawPaths(_dir.Path);
+        paths.EnsureDirectoriesExist();
+        await File.WriteAllTextAsync(paths.NetclawConfigPath, $$"""{ "Unknown": 1, "Slack": { "Enabled": true, "Unknown": 1, {{lists}} } }""", Ct);
+        var before = DaemonChannelAccess.Load(paths).Slack;
+
+        await Actions["doctor --fix"](paths);
+
+        var after = DaemonChannelAccess.Load(paths).Slack;
+        Assert.DoesNotContain("Unknown", ConfigJson.Parse(await File.ReadAllTextAsync(paths.NetclawConfigPath, Ct))["Slack"]!.AsObject());
+        Assert.Equal(before.AllowedUserIds, after.AllowedUserIds);
+        Assert.Equal(before.AllowedChannelIds, after.AllowedChannelIds);
+        Assert.NotEmpty(after.AllowedUserIds);
+        Assert.NotEmpty(after.AllowedChannelIds);
+    }
+
+    // The schema sees "docs:Headers" as a server with an unknown setting "X-A".
+    [Fact]
+    public async Task Doctor_fix_keeps_a_value_below_a_key_with_a_colon()
+    {
+        var paths = new NetclawPaths(_dir.Path);
+        paths.EnsureDirectoriesExist();
+        await File.WriteAllTextAsync(paths.NetclawConfigPath, """
+            { "Slack": { "Unknown": 1 }, "McpServers": { "docs": { "Transport": "http", "Url": "https://docs.example.test/mcp" }, "docs:Headers": { "X-A": "1" } } }
+            """, Ct);
+
+        await Actions["doctor --fix"](paths);
+
+        var config = new ConfigurationBuilder().AddNetclawDaemonSources(paths).Build();
+        Assert.Null(config["Slack:Unknown"]);
+        Assert.Equal("1", config["McpServers:docs:Headers:X-A"]);
+    }
+
+    [Fact]
+    public async Task Doctor_fix_adds_no_default_endpoint_beside_one_with_a_colon()
+    {
+        var paths = new NetclawPaths(_dir.Path);
+        paths.EnsureDirectoriesExist();
+        await File.WriteAllTextAsync(paths.NetclawConfigPath, """
+            { "Slack": { "Unknown": 1 }, "Telemetry": { "Enabled": true, "Otlp:Endpoint": "http://10.0.0.5:4317" } }
+            """, Ct);
+
+        await Actions["doctor --fix"](paths);
+
+        var config = new ConfigurationBuilder().AddNetclawDaemonSources(paths).Build();
+        Assert.Null(config["Slack:Unknown"]);
+        Assert.Equal("http://10.0.0.5:4317", config["Telemetry:Otlp:Endpoint"]);
+    }
+
+    // The daemon would not start with the setting in both forms.
+    [Fact]
+    public async Task A_command_does_not_write_a_setting_beside_the_same_setting_in_colon_form()
+    {
+        const string original = """{ "configVersion": 1, "McpServers": { "docs": { "Command": "npx" } }, "McpServers:docs:Enabled": true }""";
+        var paths = new NetclawPaths(_dir.Path);
+        paths.EnsureDirectoriesExist();
+        await File.WriteAllTextAsync(paths.NetclawConfigPath, original, Ct);
+
+        var error = await Assert.ThrowsAnyAsync<IOException>(() => McpCommand.RunAsync(["mcp", "disable", "docs"], paths, output: TextWriter.Null));
+
+        Assert.True(CliConfigPreflight.TryDescribeLoadFailure(error, paths, out var message));
+        Assert.Contains("McpServers:docs:Enabled", message, StringComparison.Ordinal);
+        Assert.Equal(original, await File.ReadAllTextAsync(paths.NetclawConfigPath, Ct));
+    }
+
+    // The name of a tool, a variable, or a header can have a colon. It is not a nested setting.
+    [Fact]
+    public async Task A_command_keeps_a_name_with_a_colon()
+    {
+        var paths = new NetclawPaths(_dir.Path);
+        paths.EnsureDirectoriesExist();
+        await File.WriteAllTextAsync(paths.NetclawConfigPath, """
+            { "configVersion": 1, "McpServers": { "docs": { "Command": "npx" } },
+              "Tools": { "AudienceProfiles": { "Team": { "ApprovalPolicy": { "ToolOverrides": { "file_write": "Deny", "file_write:control-plane": "Approval" } } } } } }
+            """, Ct);
+
+        Assert.Equal(0, await McpCommand.RunAsync(["mcp", "add", "--env", "Logging:Level=x", "n1", "npx"], paths, output: TextWriter.Null));
+        Assert.Equal(0, await McpCommand.RunAsync(["mcp", "remove", "docs"], paths, output: TextWriter.Null));
+        Assert.Equal(1, await McpCommand.RunAsync(["mcp", "add", "n1:work", "npx"], paths, output: TextWriter.Null));
+
+        var list = new StringWriter();
+        Assert.Equal(0, await McpCommand.RunAsync(["mcp", "get", "n1"], paths, output: list));
+        Assert.Contains("Logging:Level", list.ToString(), StringComparison.Ordinal);
+        var overrides = ConfigJson.Parse(await File.ReadAllTextAsync(paths.NetclawConfigPath, Ct))["Tools"]!["AudienceProfiles"]!["Team"]!["ApprovalPolicy"]!["ToolOverrides"]!;
+        Assert.Equal(["file_write", "file_write:control-plane"], overrides.AsObject().Select(static entry => entry.Key));
+    }
+
+    // The daemon does not start with this value, whatever the letter case of its section is.
+    [Theory]
+    [InlineData("Daemon")]
+    [InlineData("daemon")]
+    public async Task Schema_check_reads_a_section_in_any_letter_case(string section)
+    {
+        var paths = new NetclawPaths(_dir.Path);
+        paths.EnsureDirectoriesExist();
+        await File.WriteAllTextAsync(paths.NetclawConfigPath, $$"""{ "configVersion": 1, "{{section}}": { "ExposureMode": "nonsense" } }""", Ct);
+
+        var check = await new ConfigSchemaDoctorCheck(paths).RunAsync(Ct);
+
+        Assert.Equal(DoctorSeverity.Error, check.Severity);
+        Assert.Contains("ExposureMode", check.Message, StringComparison.Ordinal);
+    }
+
+    // The new text comes from the text that the plan read. A write would undo the edit of the other process.
+    [Fact]
+    public async Task Doctor_fix_refuses_a_file_that_changed_after_the_check()
+    {
+        var paths = new NetclawPaths(_dir.Path);
+        paths.EnsureDirectoriesExist();
+        await File.WriteAllTextAsync(paths.NetclawConfigPath, """{ "Slack": { "Enabled": true, "AllowedChannelIds": [ "C1", "C2" ] } }""", Ct);
+        var service = new DoctorFixService(paths, Path.Combine(paths.BasePath, "unused.service"), systemdEnabled: false);
+        var plan = await service.BuildPlanAsync();
+        Assert.True(plan.HasChanges);
+        const string changed = """{ "Slack": { "Enabled": true, "AllowedChannelIds": [ "C1" ] } }""";
+        await File.WriteAllTextAsync(paths.NetclawConfigPath, changed, Ct);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.ApplyAsync(plan, Ct));
+
+        Assert.Equal(changed, await File.ReadAllTextAsync(paths.NetclawConfigPath, Ct));
+        Assert.Equal([paths.NetclawConfigPath], Directory.GetFiles(Path.GetDirectoryName(paths.NetclawConfigPath)!, "netclaw.json*"));
+    }
+
+    // The daemon reads the header as the text "42".
+    [Fact]
+    public async Task Doctor_fix_moves_a_webhook_header_that_is_a_number()
+    {
+        var paths = new NetclawPaths(_dir.Path);
+        paths.EnsureDirectoriesExist();
+        await File.WriteAllTextAsync(paths.NetclawConfigPath,
+            """{ "configVersion": 1, "Notifications": { "Webhooks": { "ops": { "Url": "https://hook.example.test/x", "Headers": { "X-Tenant": 42 } } } } }""", Ct);
+
+        await Actions["doctor --fix"](paths);
+
+        var header = new ConfigurationBuilder().AddNetclawDaemonSources(paths).Build()["Notifications:Webhooks:ops:Headers:X-Tenant"];
+        Assert.Equal("42", ConfigFileHelper.DecryptIfEncrypted(paths, header));
     }
 
     [Theory]
