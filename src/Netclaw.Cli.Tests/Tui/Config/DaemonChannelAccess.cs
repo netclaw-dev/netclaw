@@ -7,7 +7,9 @@ using Microsoft.Extensions.Configuration;
 using Netclaw.Actors.Channels;
 using Netclaw.Channels;
 using Netclaw.Channels.Discord;
+using Netclaw.Channels.Discord.Transport;
 using Netclaw.Channels.Mattermost;
+using Netclaw.Channels.Mattermost.Transport;
 using Netclaw.Channels.Slack;
 using Netclaw.Configuration;
 using Netclaw.Daemon.Configuration;
@@ -72,24 +74,19 @@ internal sealed record DaemonChannelAccess(
 
     /// <summary>
     /// The audience of an older message in an accepted channel thread, when its sender is not an allowed
-    /// user. The thread history fetchers of the daemon apply the same rule.
+    /// user. The thread history fetchers of the daemon decide.
     /// </summary>
     public TrustAudience HistoryAudienceOfOtherSender(ChannelType type, string channelId)
     {
-        var (audiences, allowedChannels) = type switch
+        const string otherSender = "another-sender";
+        return type switch
         {
-            ChannelType.Slack => (Slack.ChannelAudiences, Slack.AllowedChannelIds),
-            ChannelType.Discord => (Discord.ChannelAudiences, Discord.AllowedChannelIds),
-            ChannelType.Mattermost => (Mattermost.ChannelAudiences, Mattermost.AllowedChannelIds),
+            ChannelType.Slack => SlackThreadHistoryFetcher.ResolveHistoricalAudience(Slack, new SlackChannelId(channelId), otherSender).Audience,
+            ChannelType.Discord => DiscordThreadHistoryFetcher.ResolveHistoricalAudience(
+                Discord, new DiscordChannelId(channelId), new DiscordThreadOrMessageId("m1"), otherSender).Audience,
+            ChannelType.Mattermost => MattermostThreadHistoryFetcher.ResolveHistoricalAudience(Mattermost, new MattermostChannelId(channelId)).Audience,
             _ => throw new ArgumentOutOfRangeException(nameof(type), type, null)
         };
-
-        return AudienceResult.Resolve(
-            channelId,
-            isDirectMessage: false,
-            audiences,
-            isExplicitUser: false,
-            isExplicitChannel: allowedChannels.Contains(channelId, StringComparer.Ordinal)).Audience;
     }
 
     private ChannelAclDecision Evaluate(ChannelType type, string channelId, string senderId, bool isDirectMessage)
