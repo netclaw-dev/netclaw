@@ -13,7 +13,9 @@ namespace Netclaw.Security;
 
 /// <summary>
 /// Builds the <see cref="ConfigSourceReport"/> from a live configuration. The report names the
-/// layer that supplies each key that a Netclaw layer holds. It never carries a secret value.
+/// layer that supplies each key that a Netclaw layer holds. It shows a value only when the value
+/// cannot hold a credential: a number, a switch, a time span, or a text setting on
+/// <see cref="ShownTextSettings"/>.
 /// </summary>
 /// <remarks>
 /// Schematic flow for one key:
@@ -21,7 +23,7 @@ namespace Netclaw.Security;
 /// for provider in root.Providers, last to first:
 ///     if provider.TryGet(key): owner = provider; break
 /// shadowed = each lower provider that also holds key (layer only, never a value)
-/// value    = IsSecret(key, value, layers) ? null : value
+/// value    = IsHidden(key, value, layers) ? null : value
 /// </code>
 /// The report lists only keys that netclaw.json, secrets.json, or a <c>NETCLAW_</c> variable
 /// holds. A key that only a host provider holds (appsettings, unprefixed variables) is not in
@@ -49,6 +51,46 @@ public static class ConfigSourceReportBuilder
         new(["Command", "Arguments"], StringComparer.OrdinalIgnoreCase);
 
     private const string TokenCountWord = "Tokens";
+
+    // The text settings that the report shows. A '*' is one segment: a name or a list index. A text
+    // setting that is not here stays hidden, also when a later release adds it, because a user can
+    // put a credential in free text (an endpoint, a URL, a command line). Before you add a setting,
+    // make sure that a credential has no use there.
+    internal static readonly IReadOnlyList<string> ShownTextSettings =
+    [
+        "Daemon:ExposureMode", "Daemon:Host", "Daemon:UpdateChannel",
+        "Slack:AllowedChannelIds:*", "Slack:AllowedUserIds:*", "Slack:ChannelAudiences:*", "Slack:DefaultChannelId", "Slack:DefaultChannelName",
+        "Discord:AllowedChannelIds:*", "Discord:AllowedUserIds:*", "Discord:ChannelAudiences:*", "Discord:DefaultChannelId",
+        "Mattermost:AllowedChannelIds:*", "Mattermost:AllowedUserIds:*", "Mattermost:ChannelAudiences:*", "Mattermost:DefaultChannelId",
+        "Logging:LogLevel:*",
+        "McpServers:*:Transport", "McpServers:*:GrantCategory",
+        "Memory:Embeddings:ModelId",
+        "Models:Roles:*",
+        "Models:*:Provider", "Models:*:ModelId", "Models:*:InputModalities", "Models:*:OutputModalities", "Models:*:Provenance", "Models:*:Thinking",
+        "Models:Definitions:*:Provider", "Models:Definitions:*:ModelId", "Models:Definitions:*:InputModalities", "Models:Definitions:*:OutputModalities",
+        "Models:Definitions:*:Provenance", "Models:Definitions:*:Thinking",
+        "Notifications:Webhooks:*:Format", "Notifications:Webhooks:*:Name",
+        "Providers:*:Type", "Providers:*:AuthMethod",
+        "Search:Backend",
+        "Security:DeploymentPosture", "Security:ShellExecutionMode",
+        "SkillFeeds:Feeds:*:Name",
+        "Tools:ShellMode",
+        "Tools:AudienceProfiles:GlobalReadRoots:*",
+        "Tools:AudienceProfiles:*:ToolsMode", "Tools:AudienceProfiles:*:AllowedTools:*",
+        "Tools:AudienceProfiles:*:McpServersMode", "Tools:AudienceProfiles:*:AllowedMcpServers:*", "Tools:AudienceProfiles:*:McpServerToolGrants:*:*",
+        "Tools:AudienceProfiles:*:ReadFiles:Mode", "Tools:AudienceProfiles:*:ReadFiles:Roots:*",
+        "Tools:AudienceProfiles:*:WriteFiles:Mode", "Tools:AudienceProfiles:*:WriteFiles:Roots:*",
+        "Tools:AudienceProfiles:*:AttachFiles:Mode", "Tools:AudienceProfiles:*:AttachFiles:Roots:*",
+        "Tools:AudienceProfiles:*:ApprovalPolicy:DefaultMode", "Tools:AudienceProfiles:*:ApprovalPolicy:ToolOverrides:*",
+        "Tools:AudienceProfiles:*:ApprovalPolicy:McpServerDefaults:*",
+        "Tools:AudienceProfiles:*:ChannelAttachments:AllowedCategories:*",
+        "Workspaces:Directory",
+    ];
+
+    private static readonly string[][] ShownTextPatterns = [.. ShownTextSettings.Select(static setting => setting.Split(':'))];
+
+    // A longer run of digits can be an account id or a numeric key.
+    private const int LongestShownNumber = 12;
 
     public static ConfigSourceReport.Response Build(IConfigurationRoot root, NetclawConfigurationLayers layers)
     {
@@ -110,29 +152,30 @@ public static class ConfigSourceReportBuilder
         }
 
         var spelled = Spell(providers[owner], key);
-        var isSecret = source is ConfigValueSource.Secrets
+        var isHidden = source is ConfigValueSource.Secrets
             || shadowed.Contains(ConfigValueSource.Secrets)
-            || IsSecret(spelled, value);
+            || IsHidden(spelled, value);
 
         return new ConfigSourceReport.Entry
         {
             Key = spelled,
-            Value = isSecret ? null : value,
+            Value = isHidden ? null : value,
             Source = source,
             EnvironmentVariable = source is ConfigValueSource.Environment
                 ? NetclawEnvironmentVariables.VariableNameFor(spelled, value, environment)
                 : null,
-            IsSecret = isSecret,
+            IsHidden = isHidden,
             IsReadOnly = source is ConfigValueSource.Environment,
             ShadowedSources = shadowed,
         };
     }
 
     /// <summary>
-    /// True when the key name or the value marks a credential. The check looks at every named
-    /// segment, so a value below a secret section is secret too. When in doubt, it redacts.
+    /// True when the report must not show the value. The key name or the value marks a credential,
+    /// or the value is free text and the setting is not on <see cref="ShownTextSettings"/>. The
+    /// check looks at every named segment, so a value below a secret section is hidden too.
     /// </summary>
-    internal static bool IsSecret(string key, string? value)
+    internal static bool IsHidden(string key, string? value)
     {
         var segments = key.Split(':');
         if (IsMcpCommandLine(segments) || IsProviderVendorOption(segments))
@@ -170,9 +213,26 @@ public static class ConfigSourceReportBuilder
         if (lastName.EndsWith("Key", StringComparison.OrdinalIgnoreCase))
             return true;
 
-        return ConfigCredentialRules.IsCredentialUrl(lastName, value)
-               || (!string.IsNullOrEmpty(value) && SecretOutputRedactor.ContainsSecretLikeContent(value));
+        if (string.IsNullOrEmpty(value))
+            return false;
+
+        if (ConfigCredentialRules.IsCredentialUrl(lastName, value) || SecretOutputRedactor.ContainsSecretLikeContent(value))
+            return true;
+
+        // The rules above know the names and the shapes of credentials. Free text can hold one that
+        // no rule knows, such as "https://host/v1/<key>" in an endpoint.
+        return !IsNumberSwitchOrTimeSpan(value) && !ShownTextPatterns.Any(pattern => Matches(pattern, segments));
     }
+
+    private static bool IsNumberSwitchOrTimeSpan(string value)
+        => bool.TryParse(value, out _)
+           || (value.Length <= LongestShownNumber
+               && (decimal.TryParse(value, NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out _)
+                   || TimeSpan.TryParse(value, CultureInfo.InvariantCulture, out _)));
+
+    private static bool Matches(string[] pattern, string[] segments)
+        => pattern.Length == segments.Length
+           && pattern.Zip(segments).All(static pair => pair.First == "*" || string.Equals(pair.First, pair.Second, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>True when a SensitiveString property in a loaded Netclaw assembly has this name.</summary>
     internal static bool IsSensitivePropertyName(string name)

@@ -48,16 +48,14 @@ daemon (systemd `daemon.env`, Docker environment) wins over the file:
   Keys use `:` separators. A key can contain `/`.
 - Exit codes: 0 means success. 1 means a usage error or a daemon failure. 2 means that no
   layer sets the key (`get` only); the daemon then uses the code default, if one exists.
-- A secret shows as `<secret>`. The report never contains a secret value. The source of a
-  secret is still shown.
+- A credential shows as `<hidden>`. Text that can hold a credential, such as an endpoint, a
+  URL, or an MCP command, shows as `<hidden>` too. The source of the value is still shown.
 - An environment variable makes a key read-only for file edits. Change or remove the
   variable in the daemon environment instead.
 - Both commands need a running daemon and Operator authority. They do not read local files.
   The error message names the cause: the daemon does not answer, the daemon refused the
   credentials (HTTP 401: pair again), the caller is not Operator (HTTP 403), or the daemon
   reported an error (HTTP 5xx).
-- Every value under `McpServers:<name>:Command` and `McpServers:<name>:Arguments` shows as
-  `<secret>`, because an argument can hold an API key.
 - The daemon routes are `GET /api/config` (the full report) and
   `GET /api/config/entry?key=<key>` (one key).
 

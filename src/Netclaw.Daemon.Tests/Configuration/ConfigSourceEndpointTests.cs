@@ -34,8 +34,8 @@ public sealed class ConfigSourceEndpointTests : IDisposable
     {
         _paths = new NetclawPaths(_dir.Path);
         _paths.EnsureDirectoriesExist();
-        File.WriteAllText(_paths.NetclawConfigPath, """{ "SrcRpt": { "Name": "from-file", "a/b": "slash-value" } }""");
-        File.WriteAllText(_paths.SecretsPath, $$"""{ "SrcRpt": { "Hook": "{{SecretCanary}}" } }""");
+        File.WriteAllText(_paths.NetclawConfigPath, """{ "Tools": { "AudienceProfiles": { "SrcRpt": { "AllowedTools": { "Name": "from-file", "a/b": "slash-value" } } } } }""");
+        File.WriteAllText(_paths.SecretsPath, $$"""{ "Tools": { "AudienceProfiles": { "SrcRpt": { "AllowedTools": { "Hook": "{{SecretCanary}}" } } } } }""");
     }
 
     public void Dispose() => _dir.Dispose();
@@ -52,9 +52,9 @@ public sealed class ConfigSourceEndpointTests : IDisposable
         var body = await response.Content.ReadAsStringAsync(ct);
         Assert.DoesNotContain(SecretCanary, body, StringComparison.Ordinal);
         var report = await response.Content.ReadFromJsonAsync<ConfigSourceReport.Response>(ct);
-        Assert.Contains(report!.Entries, e => e.Key == "SrcRpt:Hook" && e.IsSecret && e.Value is null);
+        Assert.Contains(report!.Entries, e => e.Key == "Tools:AudienceProfiles:SrcRpt:AllowedTools:Hook" && e.IsHidden && e.Value is null);
 
-        var entry = await client.GetFromJsonAsync<ConfigSourceReport.Entry>("/api/config/entry?key=SrcRpt%3AName", ct);
+        var entry = await client.GetFromJsonAsync<ConfigSourceReport.Entry>("/api/config/entry?key=Tools%3AAudienceProfiles%3ASrcRpt%3AAllowedTools%3AName", ct);
         Assert.Equal("from-file", entry!.Value);
         Assert.Equal(ConfigValueSource.File, entry.Source);
     }
@@ -65,11 +65,11 @@ public sealed class ConfigSourceEndpointTests : IDisposable
         await using var app = await CreateAppAsync();
         var ct = TestContext.Current.CancellationToken;
 
-        var response = await app.GetTestClient().GetAsync("/api/config/entry?key=SrcRpt%3AMissing", ct);
+        var response = await app.GetTestClient().GetAsync("/api/config/entry?key=Tools%3AAudienceProfiles%3ASrcRpt%3AAllowedTools%3AMissing", ct);
 
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
         var notFound = await response.Content.ReadFromJsonAsync<ConfigSourceReport.KeyNotFound>(ct);
-        Assert.Equal("SrcRpt:Missing", notFound!.Key);
+        Assert.Equal("Tools:AudienceProfiles:SrcRpt:AllowedTools:Missing", notFound!.Key);
     }
 
     [Fact]
@@ -79,9 +79,9 @@ public sealed class ConfigSourceEndpointTests : IDisposable
         var ct = TestContext.Current.CancellationToken;
 
         var entry = await app.GetTestClient().GetFromJsonAsync<ConfigSourceReport.Entry>(
-            "/api/config/entry?key=" + Uri.EscapeDataString("SrcRpt:a/b"), ct);
+            "/api/config/entry?key=" + Uri.EscapeDataString("Tools:AudienceProfiles:SrcRpt:AllowedTools:a/b"), ct);
 
-        Assert.Equal("SrcRpt:a/b", entry!.Key);
+        Assert.Equal("Tools:AudienceProfiles:SrcRpt:AllowedTools:a/b", entry!.Key);
         Assert.Equal("slash-value", entry.Value);
     }
 
@@ -97,7 +97,7 @@ public sealed class ConfigSourceEndpointTests : IDisposable
 
     [Theory]
     [InlineData("/api/config")]
-    [InlineData("/api/config/entry?key=SrcRpt%3AName")]
+    [InlineData("/api/config/entry?key=Tools%3AAudienceProfiles%3ASrcRpt%3AAllowedTools%3AName")]
     public async Task Unauthenticated_caller_gets_401(string path)
     {
         // No loopback address and no credential: no scheme authenticates the caller.
@@ -112,7 +112,7 @@ public sealed class ConfigSourceEndpointTests : IDisposable
 
     [Theory]
     [InlineData("/api/config")]
-    [InlineData("/api/config/entry?key=SrcRpt%3AName")]
+    [InlineData("/api/config/entry?key=Tools%3AAudienceProfiles%3ASrcRpt%3AAllowedTools%3AName")]
     public async Task Authenticated_caller_without_operator_classification_is_refused(string path)
     {
         await using var app = await CreateAppAsync();

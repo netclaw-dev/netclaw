@@ -5,6 +5,8 @@
 // -----------------------------------------------------------------------
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Configuration.EnvironmentVariables;
 using Microsoft.Extensions.Configuration.Json;
@@ -52,52 +54,52 @@ public sealed class ConfigSourceReportTests : IDisposable
     [Fact]
     public void File_only_keys_report_the_file_with_values()
     {
-        File.WriteAllText(_paths.NetclawConfigPath, """{ "SrcRpt": { "Name": "alpha", "Port": 5199 } }""");
+        File.WriteAllText(_paths.NetclawConfigPath, """{ "Tools": { "AudienceProfiles": { "SrcRpt": { "AllowedTools": { "Name": "alpha", "Port": 5199 } } } } }""");
 
         var report = Build();
 
-        var name = Single(report, "SrcRpt:Name");
+        var name = Single(report, "Tools:AudienceProfiles:SrcRpt:AllowedTools:Name");
         Assert.Equal(ConfigValueSource.File, name.Source);
         Assert.Equal("alpha", name.Value);
-        Assert.False(name.IsSecret);
+        Assert.False(name.IsHidden);
         Assert.False(name.IsReadOnly);
         Assert.Null(name.EnvironmentVariable);
         Assert.Empty(name.ShadowedSources);
-        Assert.Equal("5199", Single(report, "SrcRpt:Port").Value);
+        Assert.Equal("5199", Single(report, "Tools:AudienceProfiles:SrcRpt:AllowedTools:Port").Value);
     }
 
     [Fact]
     public void Secrets_layer_wins_over_the_file_and_its_value_is_redacted()
     {
-        File.WriteAllText(_paths.NetclawConfigPath, """{ "SrcRpt": { "Name": "file-value", "Plain": "visible" } }""");
-        File.WriteAllText(_paths.SecretsPath, """{ "SrcRpt": { "Name": "secret-value", "OnlySecret": "hidden" } }""");
+        File.WriteAllText(_paths.NetclawConfigPath, """{ "Tools": { "AudienceProfiles": { "SrcRpt": { "AllowedTools": { "Name": "file-value", "Plain": "visible" } } } } }""");
+        File.WriteAllText(_paths.SecretsPath, """{ "Tools": { "AudienceProfiles": { "SrcRpt": { "AllowedTools": { "Name": "secret-value", "OnlySecret": "hidden" } } } } }""");
 
         var report = Build();
 
-        var name = Single(report, "SrcRpt:Name");
+        var name = Single(report, "Tools:AudienceProfiles:SrcRpt:AllowedTools:Name");
         Assert.Equal(ConfigValueSource.Secrets, name.Source);
-        Assert.True(name.IsSecret);
+        Assert.True(name.IsHidden);
         Assert.Null(name.Value);
         Assert.Equal([ConfigValueSource.File], name.ShadowedSources);
 
-        var onlySecret = Single(report, "SrcRpt:OnlySecret");
+        var onlySecret = Single(report, "Tools:AudienceProfiles:SrcRpt:AllowedTools:OnlySecret");
         Assert.Equal(ConfigValueSource.Secrets, onlySecret.Source);
-        Assert.True(onlySecret.IsSecret);
+        Assert.True(onlySecret.IsHidden);
         Assert.Null(onlySecret.Value);
 
-        Assert.Equal("visible", Single(report, "SrcRpt:Plain").Value);
+        Assert.Equal("visible", Single(report, "Tools:AudienceProfiles:SrcRpt:AllowedTools:Plain").Value);
     }
 
     [Fact]
     public void Environment_variable_wins_over_the_file_and_names_the_variable()
     {
-        File.WriteAllText(_paths.NetclawConfigPath, """{ "SrcRpt": { "Name": "file-value" } }""");
-        SetVariable("NETCLAW_SrcRpt__Name", "env-value");
+        File.WriteAllText(_paths.NetclawConfigPath, """{ "Tools": { "AudienceProfiles": { "SrcRpt": { "AllowedTools": { "Name": "file-value" } } } } }""");
+        SetVariable("NETCLAW_Tools__AudienceProfiles__SrcRpt__AllowedTools__Name", "env-value");
 
-        var entry = Single(Build(), "SrcRpt:Name");
+        var entry = Single(Build(), "Tools:AudienceProfiles:SrcRpt:AllowedTools:Name");
 
         Assert.Equal(ConfigValueSource.Environment, entry.Source);
-        Assert.Equal("NETCLAW_SrcRpt__Name", entry.EnvironmentVariable);
+        Assert.Equal("NETCLAW_Tools__AudienceProfiles__SrcRpt__AllowedTools__Name", entry.EnvironmentVariable);
         Assert.Equal("env-value", entry.Value);
         Assert.True(entry.IsReadOnly);
         Assert.Equal([ConfigValueSource.File], entry.ShadowedSources);
@@ -106,34 +108,34 @@ public sealed class ConfigSourceReportTests : IDisposable
     [Fact]
     public void List_items_set_by_index_from_two_layers_report_each_index_separately()
     {
-        File.WriteAllText(_paths.NetclawConfigPath, """{ "SrcRpt": { "Items": ["first", "second"] } }""");
-        SetVariable("NETCLAW_SrcRpt__Items__1", "replaced");
+        File.WriteAllText(_paths.NetclawConfigPath, """{ "Tools": { "AudienceProfiles": { "SrcRpt": { "McpServerToolGrants": { "Items": ["first", "second"] } } } } }""");
+        SetVariable("NETCLAW_Tools__AudienceProfiles__SrcRpt__McpServerToolGrants__Items__1", "replaced");
 
         var report = Build();
 
-        var first = Single(report, "SrcRpt:Items:0");
+        var first = Single(report, "Tools:AudienceProfiles:SrcRpt:McpServerToolGrants:Items:0");
         Assert.Equal(ConfigValueSource.File, first.Source);
         Assert.Equal("first", first.Value);
         Assert.Empty(first.ShadowedSources);
 
-        var second = Single(report, "SrcRpt:Items:1");
+        var second = Single(report, "Tools:AudienceProfiles:SrcRpt:McpServerToolGrants:Items:1");
         Assert.Equal(ConfigValueSource.Environment, second.Source);
         Assert.Equal("replaced", second.Value);
-        Assert.Equal("NETCLAW_SrcRpt__Items__1", second.EnvironmentVariable);
+        Assert.Equal("NETCLAW_Tools__AudienceProfiles__SrcRpt__McpServerToolGrants__Items__1", second.EnvironmentVariable);
         Assert.Equal([ConfigValueSource.File], second.ShadowedSources);
     }
 
     [Fact]
     public void Keys_that_differ_only_in_case_are_one_entry_in_the_winning_spelling()
     {
-        File.WriteAllText(_paths.NetclawConfigPath, """{ "SrcRpt": { "Mode": "file" } }""");
-        SetVariable("NETCLAW_SRCRPT__MODE", "env");
+        File.WriteAllText(_paths.NetclawConfigPath, """{ "Tools": { "AudienceProfiles": { "SrcRpt": { "AllowedTools": { "Mode": "file" } } } } }""");
+        SetVariable("NETCLAW_TOOLS__AUDIENCEPROFILES__SRCRPT__ALLOWEDTOOLS__MODE", "env");
 
         var report = Build();
 
-        var entry = Assert.Single(report.Entries, e => string.Equals(e.Key, "SrcRpt:Mode", StringComparison.OrdinalIgnoreCase));
-        Assert.Equal("SRCRPT:MODE", entry.Key);
-        Assert.Equal("NETCLAW_SRCRPT__MODE", entry.EnvironmentVariable);
+        var entry = Assert.Single(report.Entries, e => string.Equals(e.Key, "Tools:AudienceProfiles:SrcRpt:AllowedTools:Mode", StringComparison.OrdinalIgnoreCase));
+        Assert.Equal("TOOLS:AUDIENCEPROFILES:SRCRPT:ALLOWEDTOOLS:MODE", entry.Key);
+        Assert.Equal("NETCLAW_TOOLS__AUDIENCEPROFILES__SRCRPT__ALLOWEDTOOLS__MODE", entry.EnvironmentVariable);
         Assert.Equal("env", entry.Value);
         Assert.Equal([ConfigValueSource.File], entry.ShadowedSources);
     }
@@ -141,7 +143,7 @@ public sealed class ConfigSourceReportTests : IDisposable
     [Fact]
     public void Control_variables_device_token_and_config_version_are_excluded()
     {
-        File.WriteAllText(_paths.NetclawConfigPath, """{ "configVersion": 1, "DeviceToken": "device", "SrcRpt": { "Name": "kept" } }""");
+        File.WriteAllText(_paths.NetclawConfigPath, """{ "configVersion": 1, "DeviceToken": "device", "Tools": { "AudienceProfiles": { "SrcRpt": { "AllowedTools": { "Name": "kept" } } } } }""");
         SetVariable("NETCLAW_SRCRPTCONTROL", "control");
 
         var report = Build();
@@ -150,27 +152,27 @@ public sealed class ConfigSourceReportTests : IDisposable
         Assert.DoesNotContain(report.Entries, e => e.Source is ConfigValueSource.Environment && !e.Key.Contains(':'));
         Assert.DoesNotContain(report.Entries, e => e.Key.StartsWith("configVersion", StringComparison.OrdinalIgnoreCase));
         Assert.DoesNotContain(report.Entries, e => e.Key.StartsWith("DeviceToken", StringComparison.OrdinalIgnoreCase));
-        Assert.Equal("kept", Single(report, "SrcRpt:Name").Value);
+        Assert.Equal("kept", Single(report, "Tools:AudienceProfiles:SrcRpt:AllowedTools:Name").Value);
     }
 
     [Fact]
     public void Host_only_keys_are_left_out_and_a_shadowed_host_value_is_named()
     {
-        File.WriteAllText(_paths.NetclawConfigPath, """{ "SrcRpt": { "Name": "file-value" } }""");
+        File.WriteAllText(_paths.NetclawConfigPath, """{ "Tools": { "AudienceProfiles": { "SrcRpt": { "AllowedTools": { "Name": "file-value" } } } } }""");
         var layers = new NetclawConfigurationLayers();
         var root = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
-                ["SrcRpt:HostOnly"] = "host",
-                ["SrcRpt:Name"] = "host-value",
+                ["Tools:AudienceProfiles:SrcRpt:AllowedTools:HostOnly"] = "host",
+                ["Tools:AudienceProfiles:SrcRpt:AllowedTools:Name"] = "host-value",
             })
             .AddNetclawDaemonSources(_paths, layers)
             .Build();
 
         var report = ConfigSourceReportBuilder.Build(root, layers);
 
-        Assert.DoesNotContain(report.Entries, e => e.Key == "SrcRpt:HostOnly");
-        var entry = Single(report, "SrcRpt:Name");
+        Assert.DoesNotContain(report.Entries, e => e.Key == "Tools:AudienceProfiles:SrcRpt:AllowedTools:HostOnly");
+        var entry = Single(report, "Tools:AudienceProfiles:SrcRpt:AllowedTools:Name");
         Assert.Equal(ConfigValueSource.File, entry.Source);
         Assert.Equal([ConfigValueSource.Host], entry.ShadowedSources);
     }
@@ -180,12 +182,12 @@ public sealed class ConfigSourceReportTests : IDisposable
     {
         // The daemon wiring: ConfigReloadBaseline.Load adds netclaw.json as captured bytes to the
         // host ConfigurationManager, after the host providers.
-        var bytes = Encoding.UTF8.GetBytes("""{ "SrcRpt": { "Name": "captured", "Hidden": "file" } }""");
-        File.WriteAllText(_paths.SecretsPath, """{ "SrcRpt": { "Token": "x" } }""");
-        SetVariable("NETCLAW_SrcRpt__Hidden", "env");
+        var bytes = Encoding.UTF8.GetBytes("""{ "Tools": { "AudienceProfiles": { "SrcRpt": { "AllowedTools": { "Name": "captured", "Hidden": "file" } } } } }""");
+        File.WriteAllText(_paths.SecretsPath, """{ "Tools": { "AudienceProfiles": { "SrcRpt": { "AllowedTools": { "Token": "x" } } } } }""");
+        SetVariable("NETCLAW_Tools__AudienceProfiles__SrcRpt__AllowedTools__Hidden", "env");
         var layers = new NetclawConfigurationLayers();
         var manager = new ConfigurationManager();
-        manager.AddInMemoryCollection(new Dictionary<string, string?> { ["SrcRpt:HostOnly"] = "host" });
+        manager.AddInMemoryCollection(new Dictionary<string, string?> { ["Tools:AudienceProfiles:SrcRpt:AllowedTools:HostOnly"] = "host" });
 
         ConfigReloadBaseline.Load(manager, _paths, bytes, layers);
         var report = ConfigSourceReportBuilder.Build(manager, layers);
@@ -200,14 +202,14 @@ public sealed class ConfigSourceReportTests : IDisposable
         Assert.Equal(ConfigValueSource.Secrets, layers.Classify(providers.OfType<JsonConfigurationProvider>().Single()));
         Assert.Equal(ConfigValueSource.Environment, layers.Classify(providers.OfType<EnvironmentVariablesConfigurationProvider>().Single()));
 
-        var entry = Single(report, "SrcRpt:Name");
+        var entry = Single(report, "Tools:AudienceProfiles:SrcRpt:AllowedTools:Name");
         Assert.Equal(ConfigValueSource.File, entry.Source);
         Assert.Equal("captured", entry.Value);
-        var hidden = Single(report, "SrcRpt:Hidden");
+        var hidden = Single(report, "Tools:AudienceProfiles:SrcRpt:AllowedTools:Hidden");
         Assert.Equal(ConfigValueSource.Environment, hidden.Source);
         Assert.Equal([ConfigValueSource.File], hidden.ShadowedSources);
-        Assert.Equal(ConfigValueSource.Secrets, Single(report, "SrcRpt:Token").Source);
-        Assert.DoesNotContain(report.Entries, e => e.Key == "SrcRpt:HostOnly");
+        Assert.Equal(ConfigValueSource.Secrets, Single(report, "Tools:AudienceProfiles:SrcRpt:AllowedTools:Token").Source);
+        Assert.DoesNotContain(report.Entries, e => e.Key == "Tools:AudienceProfiles:SrcRpt:AllowedTools:HostOnly");
     }
 
     [Theory]
@@ -238,7 +240,77 @@ public sealed class ConfigSourceReportTests : IDisposable
         // "MaxOutputTokens" has the word "token" in it, but its value is a count. Only a token
         // count name shows a short integer. Any other credential word hides every value, and a
         // property of the SensitiveString type stays secret, whatever its value looks like.
-        Assert.Equal(expected, ConfigSourceReportBuilder.IsSecret(key, value));
+        Assert.Equal(expected, ConfigSourceReportBuilder.IsHidden(key, value));
+    }
+
+    [Theory]
+    [InlineData("Providers:local:Endpoint", "https://models.example.test/v1/k3y-in-the-path", true)]
+    [InlineData("Search:SearXngEndpoint", "https://search.example.test", true)]
+    [InlineData("Telemetry:Otlp:Endpoint", "http://127.0.0.1:4317", true)]
+    [InlineData("Mattermost:ServerUrl", "https://chat.example.test", true)]
+    [InlineData("McpServers:docs:Url", "https://docs.example.test/mcp", true)]
+    [InlineData("SkillFeeds:Feeds:0:Url", "https://feed.example.test", true)]
+    [InlineData("Tools:HardDenyPatterns:0", "curl -u admin:pw", true)]
+    [InlineData("Added:InALaterRelease", "free text", true)]
+    [InlineData("Added:InALaterRelease", "4096", false)]
+    [InlineData("Added:InALaterRelease", "1234567890123", true)]
+    [InlineData("Session:IdleTimeout", "00:30:00", false)]
+    [InlineData("Security:DeploymentPosture", "Personal", false)]
+    [InlineData("SECURITY:DEPLOYMENTPOSTURE", "Personal", false)]
+    [InlineData("Slack:AllowedChannelIds:0", "C0123456789", false)]
+    [InlineData("Workspaces:Directory", "/srv/work", false)]
+    public void Free_text_shows_only_for_a_setting_on_the_list(string key, string value, bool expected)
+    {
+        Assert.Equal(expected, ConfigSourceReportBuilder.IsHidden(key, value));
+    }
+
+    [Fact]
+    public void Each_listed_setting_exists_in_the_schema_and_no_other_text_setting_shows()
+    {
+        var schema = JsonNode.Parse(EmbeddedSchemaLoader.LoadConfigSchema(EmbeddedSchemaLoader.CurrentSchemaVersion)!)!;
+        var settings = TextSettings(schema, schema, string.Empty).Distinct(StringComparer.Ordinal).ToList();
+        Assert.Contains("Providers:*:Endpoint", settings);
+
+        var shown = settings.Where(static setting => !ConfigSourceReportBuilder.IsHidden(setting, "free text")).ToList();
+        var listed = ConfigSourceReportBuilder.ShownTextSettings
+            .Select(static setting => new Regex($"^{Regex.Escape(setting).Replace("\\*", "[^:]+", StringComparison.Ordinal)}$", RegexOptions.CultureInvariant)).ToList();
+
+        Assert.All(listed, pattern => Assert.Contains(shown, setting => pattern.IsMatch(setting)));
+        Assert.All(shown, setting => Assert.Contains(listed, pattern => pattern.IsMatch(setting)));
+    }
+
+    // Each path in the schema that accepts text. "*" is a free name or a list index.
+    private static IEnumerable<string> TextSettings(JsonNode schema, JsonNode? node, string path)
+    {
+        if (node is not JsonObject definition)
+            yield break;
+
+        if (definition["$ref"]?.GetValue<string>() is { } reference)
+        {
+            JsonNode? target = schema;
+            foreach (var step in reference.TrimStart('#', '/').Split('/'))
+                target = target![step];
+            foreach (var setting in TextSettings(schema, target, path))
+                yield return setting;
+        }
+
+        var types = definition["type"] is JsonArray list ? list.Select(static type => type!.GetValue<string>()) : [definition["type"]?.GetValue<string>() ?? string.Empty];
+        if (definition["enum"] is not null || types.Contains("string"))
+            yield return path;
+
+        var children = new List<(JsonNode? Node, string Name)> { (definition["additionalProperties"], "*"), (definition["items"], "*") };
+        children.AddRange(definition["properties"]?.AsObject().Select(static property => (property.Value, property.Key)) ?? []);
+        foreach (var (child, name) in children)
+        {
+            foreach (var setting in TextSettings(schema, child, path.Length == 0 ? name : $"{path}:{name}"))
+                yield return setting;
+        }
+
+        foreach (var alternative in new[] { "oneOf", "anyOf", "allOf" }.SelectMany(name => definition[name]?.AsArray() ?? []))
+        {
+            foreach (var setting in TextSettings(schema, alternative, path))
+                yield return setting;
+        }
     }
 
     [Fact]
@@ -277,11 +349,11 @@ public sealed class ConfigSourceReportTests : IDisposable
         Assert.DoesNotContain(envCanary, json, StringComparison.Ordinal);
         Assert.DoesNotContain(commandCanary, json, StringComparison.Ordinal);
         var argument = Single(report, "McpServers:x:Arguments:3");
-        Assert.True(argument.IsSecret);
+        Assert.True(argument.IsHidden);
         Assert.Equal(ConfigValueSource.Environment, argument.Source);
         Assert.Equal("NETCLAW_McpServers__x__Arguments__3", argument.EnvironmentVariable);
-        Assert.True(Single(report, "McpServers:ctx7:Arguments:3").IsSecret);
-        Assert.True(Single(report, "McpServers:ctx7:Command").IsSecret);
+        Assert.True(Single(report, "McpServers:ctx7:Arguments:3").IsHidden);
+        Assert.True(Single(report, "McpServers:ctx7:Command").IsHidden);
     }
 
     [Fact]
@@ -295,19 +367,19 @@ public sealed class ConfigSourceReportTests : IDisposable
         File.WriteAllText(_paths.NetclawConfigPath, $$"""
             {
               "Providers": { "srcrpt": { "OAuthAccountId": "{{sensitiveFileCanary}}", "Type": "openai" } },
-              "SrcRpt": { "Visible": "shown" }
+              "Tools": { "AudienceProfiles": { "SrcRpt": { "AllowedTools": { "Visible": "shown" } } } }
             }
             """);
         File.WriteAllText(_paths.SecretsPath, $$"""
             {
-              "SrcRpt": { "Hook": { "Value": "{{secretsCanary}}" }, "Shared": "{{overriddenSecretCanary}}" }
+              "Tools": { "AudienceProfiles": { "SrcRpt": { "AllowedTools": { "Hook": { "Value": "{{secretsCanary}}" }, "Shared": "{{overriddenSecretCanary}}" } } } }
             }
             """);
         // WebhookTarget.Url is a SensitiveString, and its name matches no credential word.
         SetVariable("NETCLAW_Notifications__Webhooks__0__Url", "https://example.invalid/" + sensitiveEnvCanary);
-        SetVariable("NETCLAW_SrcRpt__Slack__BotToken", namedEnvCanary);
+        SetVariable("NETCLAW_Tools__AudienceProfiles__SrcRpt__AllowedTools__Slack__BotToken", namedEnvCanary);
         // The environment hides a secrets.json value. The hidden value must not leak either.
-        SetVariable("NETCLAW_SrcRpt__Shared", overriddenSecretCanary);
+        SetVariable("NETCLAW_Tools__AudienceProfiles__SrcRpt__AllowedTools__Shared", overriddenSecretCanary);
 
         var report = Build();
         var json = JsonSerializer.Serialize(report, new JsonSerializerOptions(JsonSerializerDefaults.Web));
@@ -317,9 +389,9 @@ public sealed class ConfigSourceReportTests : IDisposable
             Assert.DoesNotContain(canary, json, StringComparison.Ordinal);
 
         var url = Single(report, "Notifications:Webhooks:0:Url");
-        Assert.True(url.IsSecret);
+        Assert.True(url.IsHidden);
         Assert.Equal(ConfigValueSource.Environment, url.Source);
-        Assert.True(Single(report, "SrcRpt:Shared").IsSecret);
+        Assert.True(Single(report, "Tools:AudienceProfiles:SrcRpt:AllowedTools:Shared").IsHidden);
     }
 
     private ConfigSourceReport.Response Build()

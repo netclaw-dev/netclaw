@@ -23,7 +23,7 @@ public static class ConfigSourceReport
         /// <summary>The configuration path with <c>:</c> separators, in the spelling of the winning provider.</summary>
         public required string Key { get; init; }
 
-        /// <summary>The effective value. Null when <see cref="IsSecret"/> is true or the layer holds no value.</summary>
+        /// <summary>The effective value. Null when <see cref="IsHidden"/> is true or the layer holds no value.</summary>
         public string? Value { get; init; }
 
         public required ConfigValueSource Source { get; init; }
@@ -31,7 +31,10 @@ public static class ConfigSourceReport
         /// <summary>The variable name when <see cref="Source"/> is <see cref="ConfigValueSource.Environment"/>.</summary>
         public string? EnvironmentVariable { get; init; }
 
-        public bool IsSecret { get; init; }
+        /// <summary>
+        /// True when the report does not show the value: a credential, or free text that can hold one.
+        /// </summary>
+        public bool IsHidden { get; init; }
 
         /// <summary>True when an edit to a file cannot change the value, because an environment variable sets it.</summary>
         public bool IsReadOnly { get; init; }

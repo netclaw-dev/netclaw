@@ -18,7 +18,7 @@ namespace Netclaw.Cli.Config;
 /// </summary>
 internal static class ConfigSourceCommand
 {
-    internal const string SecretPlaceholder = "<secret>";
+    internal const string HiddenPlaceholder = "<hidden>";
     internal const string UnavailableHint = "The daemon must run to report the configuration. Start it with `netclaw daemon start`.";
 
     /// <summary>A usage error or a daemon failure.</summary>
@@ -169,7 +169,7 @@ internal static class ConfigSourceCommand
     }
 
     internal static string FormatValue(ConfigSourceReport.Entry entry)
-        => entry.IsSecret ? SecretPlaceholder : entry.Value ?? "(null)";
+        => entry.IsHidden ? HiddenPlaceholder : entry.Value ?? "(null)";
 
     internal static string FormatSource(ConfigSourceReport.Entry entry)
         => entry.Source is ConfigValueSource.Environment && entry.EnvironmentVariable is { } variable
@@ -229,7 +229,7 @@ internal static class ConfigSourceCommand
         writer.WriteLine("Show where the running daemon gets each configuration value:");
         writer.WriteLine("netclaw.json, secrets.json, or a NETCLAW_ environment variable of the daemon.");
         writer.WriteLine("A later layer wins. The daemon must run; the command does not read local files.");
-        writer.WriteLine("Secret values show as <secret>. Keys are paths with ':' separators, for example Slack:Enabled.");
+        writer.WriteLine("A credential, and text that can hold one, shows as <hidden>. Keys are paths with ':' separators, for example Slack:Enabled.");
         writer.WriteLine();
         writer.WriteLine("Options:");
         writer.WriteLine("  --json   Print the report as JSON.");

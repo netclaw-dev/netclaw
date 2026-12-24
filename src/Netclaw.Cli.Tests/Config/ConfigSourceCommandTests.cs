@@ -39,7 +39,7 @@ public sealed class ConfigSourceCommandTests : IDisposable
         Value = null,
         Source = ConfigValueSource.Environment,
         EnvironmentVariable = "NETCLAW_Slack__BotToken",
-        IsSecret = true,
+        IsHidden = true,
         IsReadOnly = true,
         ShadowedSources = [ConfigValueSource.Secrets],
     };
@@ -63,7 +63,7 @@ public sealed class ConfigSourceCommandTests : IDisposable
         Assert.Equal(0, exitCode);
         var lines = _output.ToString().Split(Environment.NewLine);
         var tokenLine = Assert.Single(lines, line => line.StartsWith("Slack:BotToken", StringComparison.Ordinal));
-        Assert.Contains(ConfigSourceCommand.SecretPlaceholder, tokenLine, StringComparison.Ordinal);
+        Assert.Contains(ConfigSourceCommand.HiddenPlaceholder, tokenLine, StringComparison.Ordinal);
         Assert.Contains("env (NETCLAW_Slack__BotToken) *", tokenLine, StringComparison.Ordinal);
         var enabledLine = Assert.Single(lines, line => line.StartsWith("Slack:Enabled", StringComparison.Ordinal));
         Assert.Contains("true", enabledLine, StringComparison.Ordinal);
@@ -104,7 +104,7 @@ public sealed class ConfigSourceCommandTests : IDisposable
         Assert.Equal("/api/config/entry", requested!.AbsolutePath);
         Assert.Equal("?key=Slack%3ABotToken", requested.Query);
         var text = _output.ToString();
-        Assert.Contains("Value:    <secret>", text, StringComparison.Ordinal);
+        Assert.Contains("Value:    <hidden>", text, StringComparison.Ordinal);
         Assert.Contains("Source:   env (NETCLAW_Slack__BotToken)", text, StringComparison.Ordinal);
         Assert.Contains("Shadows:  secrets.json", text, StringComparison.Ordinal);
     }
