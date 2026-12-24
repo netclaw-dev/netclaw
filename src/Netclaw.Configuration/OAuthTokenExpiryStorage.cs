@@ -134,13 +134,10 @@ public static class OAuthTokenExpiryStorage
     /// </summary>
     public static IReadOnlyList<string> RetiredKeyWarnings(NetclawPaths paths)
     {
-        if (!File.Exists(paths.NetclawConfigPath)
-            || JsonNode.Parse(File.ReadAllText(paths.NetclawConfigPath), documentOptions: ConfigReadOptions) is not JsonObject config)
-        {
+        if (!File.Exists(paths.NetclawConfigPath))
             return [];
-        }
 
-        return FindRetired(config)
+        return FindRetired(ConfigJson.Parse(File.ReadAllText(paths.NetclawConfigPath), ConfigReadOptions))
             .Where(static key => key.Value is not null)
             .Select(static key =>
                 $"Providers:{key.Provider}:OAuthTokenExpiry in netclaw.json is retired. "

@@ -5,6 +5,7 @@
 // -----------------------------------------------------------------------
 using System.Globalization;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Netclaw.Configuration;
 using Netclaw.Configuration.Secrets;
 
@@ -72,64 +73,39 @@ public static class OAuthTokenPersistence
         if (!File.Exists(paths.SecretsPath))
             return null;
 
-        var json = File.ReadAllText(paths.SecretsPath);
-        using var doc = JsonDocument.Parse(json);
-
-        if (!doc.RootElement.TryGetProperty("Providers", out var providers))
-            return null;
-
-        if (!providers.TryGetProperty(providerName, out var provider))
-            return null;
-
-        if (!provider.TryGetProperty("OAuthAccessToken", out var accessTokenProp))
-            return null;
-
-        var accessTokenStr = accessTokenProp.GetString();
-        if (string.IsNullOrWhiteSpace(accessTokenStr))
+        var secrets = ConfigJson.Parse(File.ReadAllText(paths.SecretsPath));
+        if (secrets["Providers"] is not JsonObject providers || providers[providerName] is not JsonObject provider)
             return null;
 
         // Decrypt with the protector for this config's keys directory rather than the process-wide
         // SensitiveStringTypeConverter.Protector static (an ambient hook reserved for the
         // framework-instantiated converters, not a general service locator).
         var protector = SecretsProtection.CreateProtector(paths);
-        if (ISecretsProtector.IsEncrypted(accessTokenStr))
-            accessTokenStr = protector.Unprotect(accessTokenStr);
 
-        string? refreshTokenStr = null;
-        if (provider.TryGetProperty("OAuthRefreshToken", out var refreshProp))
-        {
-            refreshTokenStr = refreshProp.GetString();
-            if (refreshTokenStr is not null && ISecretsProtector.IsEncrypted(refreshTokenStr))
-                refreshTokenStr = protector.Unprotect(refreshTokenStr);
-        }
+        var accessTokenStr = Read(nameof(ProviderEntry.OAuthAccessToken));
+        if (string.IsNullOrWhiteSpace(accessTokenStr))
+            return null;
 
-        string? accountIdStr = null;
-        if (provider.TryGetProperty("OAuthAccountId", out var accountIdProp))
-        {
-            accountIdStr = accountIdProp.GetString();
-            if (accountIdStr is not null && ISecretsProtector.IsEncrypted(accountIdStr))
-                accountIdStr = protector.Unprotect(accountIdStr);
-        }
+        var refreshTokenStr = Read(nameof(ProviderEntry.OAuthRefreshToken));
+        var accountIdStr = Read(nameof(ProviderEntry.OAuthAccountId));
 
-        DateTimeOffset? expiresAt = null;
-        if (provider.TryGetProperty("OAuthTokenExpiry", out var expiryProp))
-        {
-            // A bad value fails loudly: the daemon binder rejects the same value at startup.
-            var location = $"secrets.json Providers:{providerName}:OAuthTokenExpiry";
-            if (expiryProp.ValueKind is not (JsonValueKind.String or JsonValueKind.Null))
-                throw new InvalidDataException($"{location} must be a string or null, not {expiryProp.ValueKind}.");
+        // A bad value fails loudly: the daemon binder rejects the same value at startup.
+        var location = $"secrets.json Providers:{providerName}:OAuthTokenExpiry";
+        if (provider[nameof(ProviderEntry.OAuthTokenExpiry)] is { } expiry && expiry.GetValueKind() is not JsonValueKind.String)
+            throw new InvalidDataException($"{location} must be a string or null, not {expiry.GetValueKind()}.");
 
-            var expiryStr = expiryProp.GetString();
-            if (expiryStr is not null && ISecretsProtector.IsEncrypted(expiryStr))
-                expiryStr = protector.Unprotect(expiryStr);
-
-            expiresAt = OAuthTokenExpiryStorage.Parse(expiryStr, location);
-        }
+        var expiresAt = OAuthTokenExpiryStorage.Parse(Read(nameof(ProviderEntry.OAuthTokenExpiry)), location);
 
         return new OAuthDeviceFlowResult(
             new SensitiveString(accessTokenStr),
             refreshTokenStr is not null ? new SensitiveString(refreshTokenStr) : null,
             expiresAt,
             accountIdStr is not null ? new SensitiveString(accountIdStr) : null);
+
+        string? Read(string key)
+        {
+            var value = provider[key]?.GetValue<string>();
+            return value is not null && ISecretsProtector.IsEncrypted(value) ? protector.Unprotect(value) : value;
+        }
     }
 }

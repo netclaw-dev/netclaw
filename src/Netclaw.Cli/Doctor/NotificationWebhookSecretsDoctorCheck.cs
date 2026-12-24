@@ -214,18 +214,17 @@ internal static class NotificationWebhookSecretsMigration
             return;
 
         // Plain parse: the shape does not depend on decryption, and an unreadable file fails later with its own error.
-        JsonObject? root;
+        JsonObject root;
         try
         {
-            root = JsonNode.Parse(File.ReadAllText(paths.SecretsPath), documentOptions: JsonDefaults.ConfigDocument) as JsonObject;
+            root = ConfigJson.Parse(File.ReadAllText(paths.SecretsPath), JsonDefaults.ConfigDocument);
         }
         catch (System.Text.Json.JsonException)
         {
             return;
         }
 
-        if (root is not null
-            && FindKey(root, NotificationsKey) is { } notificationsKey
+        if (FindKey(root, NotificationsKey) is { } notificationsKey
             && root[notificationsKey] is JsonObject notifications
             && FindKey(notifications, WebhooksKey) is { } webhooksKey
             && notifications[webhooksKey] is JsonArray)

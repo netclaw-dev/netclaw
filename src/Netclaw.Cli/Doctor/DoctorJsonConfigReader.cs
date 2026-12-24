@@ -71,7 +71,7 @@ internal static class DoctorJsonConfigReader
             try
             {
                 raw = File.Exists(paths.NetclawConfigPath)
-                    ? ConfigFileHelper.ParseNode(File.ReadAllText(paths.NetclawConfigPath), JsonDefaults.ConfigDocument)["Retention"]?["Logs"]?["Days"]?.ToString()
+                    ? ConfigJson.Parse(File.ReadAllText(paths.NetclawConfigPath), JsonDefaults.ConfigDocument)["Retention"]?["Logs"]?["Days"]?.ToString()
                     : null;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
@@ -109,7 +109,7 @@ internal static class DoctorJsonConfigReader
 
         try
         {
-            return (ConfigFileHelper.ParseNode(File.ReadAllText(paths.NetclawConfigPath), JsonDefaults.ConfigDocument), null);
+            return (ConfigJson.Parse(File.ReadAllText(paths.NetclawConfigPath), JsonDefaults.ConfigDocument), null);
         }
         catch (Exception ex)
         {

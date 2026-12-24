@@ -69,13 +69,17 @@ Example:
 
 ## Setting Names
 
-- The daemon reads a setting name without letter case. The CLI uses the same rule for each read and
-  each write of `netclaw.json` and `secrets.json`. `mcpServers` and `McpServers` are one section.
-- A command that changes a setting keeps the spelling that the file has. It does not add a second one.
-- Two spellings of one section are joined when they set different keys. Two values for one key are an
-  error: the daemon does not start, and the CLI names the key and does not write the file.
+- The daemon reads a setting name without letter case. `mcpServers` and `McpServers` are one section.
+  The CLI and the daemon use this rule for each edit of `netclaw.json` and `secrets.json`.
+- An edit keeps the spelling that the file has. It does not add a second one.
+- Two spellings of one section are joined when they set different keys. An empty section or a `null`
+  gives way to the section that has settings.
+- Two values for one key are an error. The daemon does not start, and the CLI names the key and does not
+  write the file. The CLI also refuses a plain value beside a section of the same name, because a write
+  would drop one of them.
 - The schema has one spelling for each name. `netclaw doctor` reports a different spelling where the
   schema does not permit other names. `netclaw doctor --fix` corrects the spelling and keeps the value.
+  It does not rewrite a valid file for the spelling alone.
 
 ## Configuration Sections
 

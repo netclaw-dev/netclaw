@@ -77,12 +77,6 @@ internal static class JsonDefaults
     };
 
     /// <summary>
-    /// Node options for netclaw.json and secrets.json: the daemon reads keys without letter case,
-    /// so a lookup of <c>Slack</c> must find a hand-written <c>slack</c>.
-    /// </summary>
-    internal static readonly JsonNodeOptions ConfigNode = new() { PropertyNameCaseInsensitive = true };
-
-    /// <summary>
     /// Pretty-printed terminal output with camelCase property names.
     /// Used for structured JSON output (stats, sessions) that maps to daemon API response shapes.
     /// </summary>

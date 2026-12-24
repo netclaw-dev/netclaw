@@ -60,43 +60,46 @@ public static class SchemaFixResolver
 
     /// <summary>
     /// Gives each key the spelling that the schema declares, when only the letter case differs. The
-    /// daemon reads such a key, but the schema rejects it. Without this step
-    /// <see cref="TryRemoveDisallowedProperties"/> deletes a setting that is in use. An object that
-    /// accepts any key stays as it is. No object in <paramref name="config"/> has two spellings of one key.
+    /// daemon reads such a key, but the schema and the fixes that follow do not find it. Without this step
+    /// <see cref="TryRemoveDisallowedProperties"/> deletes a setting that is in use. A name that the
+    /// operator chose, such as a provider name, stays as it is. No object in <paramref name="config"/> has
+    /// two spellings of one key.
     /// </summary>
     internal static void RestoreDeclaredKeys(JsonObject schemaJson, JsonObject config)
-        => RestoreDeclaredKeys(schemaJson, schemaJson, config);
+        => RestoreDeclaredKeys(schemaJson, [schemaJson], config);
 
-    private static void RestoreDeclaredKeys(JsonObject schemaRoot, JsonObject? schema, JsonNode? value)
+    private static void RestoreDeclaredKeys(JsonObject schemaRoot, IEnumerable<JsonNode?> schemas, JsonNode? value)
     {
-        schema = FollowRef(schemaRoot, schema);
-        if (schema is null)
-            return;
-
+        // Models has an old and a new shape under oneOf. A file has the keys of one of them.
+        var shapes = schemas
+            .Select(schema => FollowRef(schemaRoot, schema as JsonObject))
+            .OfType<JsonObject>()
+            .SelectMany(static schema => (schema["oneOf"] as JsonArray ?? []).OfType<JsonObject>().Prepend(schema))
+            .ToList();
         if (value is JsonArray array)
         {
             foreach (var item in array)
-                RestoreDeclaredKeys(schemaRoot, schema["items"] as JsonObject, item);
+                RestoreDeclaredKeys(schemaRoot, shapes.Select(static shape => shape["items"]), item);
             return;
         }
 
         if (value is not JsonObject obj)
             return;
 
-        var declared = schema["properties"] as JsonObject ?? [];
-        var rejectsOtherKeys = schema["additionalProperties"] is JsonValue other && other.TryGetValue<bool>(out var allowed) && !allowed;
         for (var i = 0; i < obj.Count; i++)
         {
             var (key, child) = obj.GetAt(i);
-            if (rejectsOtherKeys && !declared.ContainsKey(key)
-                && declared.FirstOrDefault(property => string.Equals(property.Key, key, StringComparison.OrdinalIgnoreCase)).Key is { } declaredKey)
+            var declared = shapes
+                .SelectMany(static shape => shape["properties"] as JsonObject ?? [])
+                .Select(static property => property.Key)
+                .FirstOrDefault(name => string.Equals(name, key, StringComparison.OrdinalIgnoreCase)) ?? key;
+            if (declared != key)
             {
                 obj.RemoveAt(i);
-                obj.Insert(i, declaredKey, child);
-                key = declaredKey;
+                obj.Insert(i, declared, child);
             }
 
-            RestoreDeclaredKeys(schemaRoot, declared[key] as JsonObject ?? schema["additionalProperties"] as JsonObject, child);
+            RestoreDeclaredKeys(schemaRoot, shapes.Select(shape => shape["properties"]?[declared] ?? shape["additionalProperties"]), child);
         }
     }
 

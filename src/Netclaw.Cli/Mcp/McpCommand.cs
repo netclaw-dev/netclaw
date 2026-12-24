@@ -76,6 +76,21 @@ internal static class McpCommand
         => CliArgsParser.HasTrailingHelpToken(
             [.. args.TakeWhile(arg => arg != "--")], startIndex, includeBareHelp: false);
 
+    // The same name again replaces the value. A name in another letter case is an error, because only one can be saved.
+    private static bool TryAddName(string kind, Dictionary<string, string> values, string name, string value, TextWriter writer)
+    {
+        var other = values.Keys.FirstOrDefault(key => string.Equals(key, name, StringComparison.OrdinalIgnoreCase));
+        if (other is not null && other != name)
+        {
+            writer.WriteLine($"Error: The {kind} names '{other}' and '{name}' differ only in letter case. "
+                + "Netclaw reads them as one name. Nothing was changed.");
+            return false;
+        }
+
+        values[name] = value;
+        return true;
+    }
+
     internal static async Task<int> RunAddAsync(
         string[] args,
         NetclawPaths paths,
@@ -87,8 +102,9 @@ internal static class McpCommand
         string? oauthClientId = null;
         string? oauthClientSecret = null;
         string? oauthScope = null;
-        var envVars = new Dictionary<string, string>();
-        var headers = new Dictionary<string, string>();
+        // The daemon reads these names without letter case and refuses a file with "Path" and "PATH".
+        var envVars = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var grantAll = false;
         var runAuth = false;
         string? commandOrUrl = null;
@@ -152,8 +168,8 @@ internal static class McpCommand
             {
                 var kv = args[++i];
                 var eqIdx = kv.IndexOf('=', StringComparison.Ordinal);
-                if (eqIdx > 0)
-                    envVars[kv[..eqIdx]] = kv[(eqIdx + 1)..];
+                if (eqIdx > 0 && !TryAddName("environment variable", envVars, kv[..eqIdx], kv[(eqIdx + 1)..], writer))
+                    return 1;
                 continue;
             }
 
@@ -161,8 +177,8 @@ internal static class McpCommand
             {
                 var hv = args[++i];
                 var colonIdx = hv.IndexOf(':', StringComparison.Ordinal);
-                if (colonIdx > 0)
-                    headers[hv[..colonIdx].Trim()] = hv[(colonIdx + 1)..].Trim();
+                if (colonIdx > 0 && !TryAddName("header", headers, hv[..colonIdx].Trim(), hv[(colonIdx + 1)..].Trim(), writer))
+                    return 1;
                 continue;
             }
 

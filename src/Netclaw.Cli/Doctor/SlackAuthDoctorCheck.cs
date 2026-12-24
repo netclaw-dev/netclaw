@@ -56,7 +56,7 @@ public sealed class SlackAuthDoctorCheck(NetclawPaths paths, ISlackProbe slackPr
 
         try
         {
-            var secrets = ConfigFileHelper.ParseNode(File.ReadAllText(paths.SecretsPath), JsonDefaults.ConfigDocument);
+            var secrets = ConfigJson.Parse(File.ReadAllText(paths.SecretsPath), JsonDefaults.ConfigDocument);
             var raw = secrets["Slack"]?["BotToken"]?.GetValue<string>();
             if (string.IsNullOrWhiteSpace(raw))
                 return (null, null);

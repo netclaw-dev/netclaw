@@ -53,19 +53,22 @@ public sealed class DoctorFixService
         string original;
         JsonObject? obj;
         (JsonSchema Schema, JsonObject Json)? schema;
+        bool spellingChanged;
+        bool schemaRejectsFile;
         var appliedFixes = new List<string>();
         try
         {
             original = File.ReadAllText(_paths.NetclawConfigPath);
-            var joined = ConfigFileHelper.ParseNode(original);
+            var joined = ConfigJson.Parse(original);
             schema = LoadSchema(joined);
             if (schema is { } loaded)
                 SchemaFixResolver.RestoreDeclaredKeys(loaded.Json, joined);
 
             // From here on a lookup respects letter case, like the schema.
             obj = JsonNode.Parse(joined.ToJsonString()) as JsonObject;
-            if (!JsonNode.DeepEquals(JsonNode.Parse(original), obj))
-                appliedFixes.Add("standard letter case of setting names");
+            var stored = JsonNode.Parse(original);
+            spellingChanged = !JsonNode.DeepEquals(stored, obj);
+            schemaRejectsFile = schema is { } used && !used.Schema.Evaluate(stored).IsValid;
         }
         catch
         {
@@ -148,6 +151,10 @@ public sealed class DoctorFixService
         // --- Schema-driven fixes ---
         if (schema is var (jsonSchema, json) && SchemaFixResolver.TryApplySchemaFixes(jsonSchema, json, obj, out var schemaFixes))
             appliedFixes.AddRange(schemaFixes);
+
+        // The daemon reads each spelling, so letter case alone is no reason to rewrite a valid file.
+        if (spellingChanged && (schemaRejectsFile || appliedFixes.Count > 0))
+            appliedFixes.Insert(0, "standard letter case of setting names");
 
         if (appliedFixes.Count > 0)
         {
@@ -449,7 +456,7 @@ public sealed class DoctorFixService
             {
                 OAuthTokenExpiryStorage.MoveRetiredToSecrets(
                     _paths,
-                    (JsonObject)JsonNode.Parse(fix.OriginalText)!,
+                    ConfigJson.Parse(fix.OriginalText),
                     SecretsProtection.CreateProtector(_paths));
             }
 
@@ -462,7 +469,7 @@ public sealed class DoctorFixService
             {
                 NotificationWebhookSecretsMigration.MoveToSecrets(
                     _paths,
-                    NotificationWebhookSecretsMigration.Find((JsonObject)JsonNode.Parse(fix.OriginalText)!),
+                    NotificationWebhookSecretsMigration.Find(ConfigJson.Parse(fix.OriginalText)),
                     SecretsProtection.CreateProtector(_paths));
             }
 

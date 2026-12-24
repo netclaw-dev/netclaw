@@ -819,10 +819,9 @@ public sealed class ProviderManagerViewModel : ReactiveViewModel
         var configBefore = File.ReadAllText(_paths.NetclawConfigPath);
         var (config, secrets) = ConfigFileHelper.LoadConfigFiles(_paths);
         var providers = ConfigFileHelper.GetOrCreateSection(config, "Providers");
-        if (!providers.TryGetValue(name, out var rawProvider))
+        if (ConfigFileHelper.GetSectionOrNull(providers, name) is not { } provider)
             return;
 
-        var provider = ConfigFileHelper.DeserializeSection<Dictionary<string, object>>(rawProvider) ?? [];
         if (FixEndpoint is not null)
             provider["Endpoint"] = FixEndpoint;
 
@@ -831,7 +830,6 @@ public sealed class ProviderManagerViewModel : ReactiveViewModel
         else
             provider["AuthMethod"] = NewAuthMethod.ToString();
 
-        providers[name] = provider;
         ConfigFileHelper.WriteConfigFile(_paths.NetclawConfigPath, config);
 
         try
@@ -850,17 +848,13 @@ public sealed class ProviderManagerViewModel : ReactiveViewModel
             if (NewAuthMethod == AuthMethod.None)
             {
                 var secretProviders = ConfigFileHelper.GetSectionOrNull(secrets, "Providers");
-                if (secretProviders?.TryGetValue(name, out var rawSecret) == true)
+                if (secretProviders is not null
+                    && ConfigFileHelper.GetSectionOrNull(secretProviders, name) is { } secret
+                    && secret.Remove("ApiKey"))
                 {
-                    var secret = ConfigFileHelper.DeserializeSection<Dictionary<string, object>>(rawSecret) ?? [];
-                    if (secret.Remove("ApiKey"))
-                    {
-                        if (secret.Count == 0)
-                            secretProviders.Remove(name);
-                        else
-                            secretProviders[name] = secret;
-                        ConfigFileHelper.WriteSecretsFile(_paths, secrets);
-                    }
+                    if (secret.Count == 0)
+                        secretProviders.Remove(name);
+                    ConfigFileHelper.WriteSecretsFile(_paths, secrets);
                 }
             }
         }

@@ -3,8 +3,10 @@
 //      Copyright (C) 2026 - 2026 Petabridge, LLC <https://petabridge.com>
 // </copyright>
 // -----------------------------------------------------------------------
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.Configuration;
+using Netclaw.Actors.Channels;
 using Netclaw.Cli.Config;
 using Netclaw.Cli.Doctor;
 using Netclaw.Cli.Mcp;
@@ -13,10 +15,12 @@ using Netclaw.Cli.Provider;
 using Netclaw.Cli.Secrets;
 using Netclaw.Cli.Skills;
 using Netclaw.Cli.Tests.Tui;
+using Netclaw.Cli.Tui;
 using Netclaw.Cli.Tui.Config;
 using Netclaw.Cli.Tui.Wizard;
 using Netclaw.Configuration;
 using Netclaw.Configuration.Secrets;
+using Netclaw.Providers.OAuth;
 using Netclaw.Tests.Utilities;
 using Xunit;
 
@@ -37,12 +41,14 @@ public sealed class ConfigKeyCaseTests : IDisposable
             "AllowDirectMessages": false,
             "AllowedChannelIds": [ "C01", "C02" ],
             "AllowedUserIds": [ "U01" ],
+            "DefaultChannelId": "C09",
             "ChannelAudiences": { "C01": "Team", "C02": "Public" },
             "MentionRequiredInThreadByChannel": { "C01": true }
           },
           "Providers": {
             "local": { "Type": "ollama", "Endpoint": "http://localhost:11434" },
-            "spare": { "Type": "openai-compatible", "Endpoint": "http://localhost:8000", "AuthMethod": "ApiKey" }
+            "spare": { "Type": "openai-compatible", "Endpoint": "http://localhost:8000", "AuthMethod": "ApiKey" },
+            "copilot": { "Type": "github-copilot", "OAuthTokenExpiry": "2027-01-01T00:00:00+00:00" }
           },
           "Models": {
             "Definitions": { "main": { "Provider": "local", "ModelId": "qwen3:30b", "ContextWindow": 32768 } },
@@ -55,6 +61,10 @@ public sealed class ConfigKeyCaseTests : IDisposable
           "ExternalSkills": { "Sources": [ { "Name": "team", "Path": "/srv/skills", "Enabled": true } ] },
           "Telemetry": { "Enabled": true, "Otlp": { "Endpoint": "http://127.0.0.1:4317" } },
           "Webhooks": { "Enabled": false, "ExecutionTimeoutSeconds": 90 },
+          "Notifications": { "Enabled": true, "Webhooks": {
+            "ops": { "Url": "https://hooks.slack.com/services/T/B/X", "Format": "Generic" },
+            "audit": { "Url": "https://hooks.example.test/a", "Headers": { "X-Token": "t1" } }
+          } },
           "Memory": { "Enabled": true },
           "Tools": { "AudienceProfiles": { "Team": { "McpServersMode": "Allowlist", "AllowedMcpServers": [ "docs" ] } } }
         }
@@ -64,7 +74,7 @@ public sealed class ConfigKeyCaseTests : IDisposable
         {
           "configVersion": 1,
           "Slack": { "BotToken": "xoxb-old", "AppToken": "xapp-old" },
-          "Providers": { "spare": { "ApiKey": "sk-old" } },
+          "Providers": { "spare": { "ApiKey": "sk-old" }, "copilot": { "OAuthAccessToken": "token-old", "OAuthRefreshToken": "refresh-old" } },
           "McpServers": { "docs": { "Headers": { "Authorization": "Bearer old" } } }
         }
         """;
@@ -81,6 +91,15 @@ public sealed class ConfigKeyCaseTests : IDisposable
         ["provider add"] = paths => Provider(paths, "add", "second", "ollama", "--endpoint", "http://localhost:11435"),
         ["provider remove"] = paths => Provider(paths, "remove", "spare"),
         ["provider rename"] = paths => Provider(paths, "rename", "spare", "renamed"),
+        ["provider token refresh"] = paths =>
+        {
+            OAuthTokenPersistence.PersistTokens(paths, "copilot",
+                new OAuthDeviceFlowResult(new SensitiveString("token-new"), RefreshToken: null, ExpiresAt: null), SecretsProtection.CreateProtector(paths));
+            Assert.Equal("refresh-old", OAuthTokenPersistence.LoadTokens(paths, "copilot")?.RefreshToken?.Value);
+            return Task.CompletedTask;
+        },
+        ["provider editor replaces the key"] = paths => FixProviderCredentials(paths, OptionalApiKeyUpdate.Replace),
+        ["provider editor removes the key"] = paths => FixProviderCredentials(paths, OptionalApiKeyUpdate.Remove),
         ["model set"] = async paths => Assert.Equal(0, await ModelCommand.RunAsync(
             ["model", "set", "main", "local", "llama3.2:latest", "--context-window", "8192"], paths, probe: null, output: TextWriter.Null)),
         ["skill source add"] = async paths =>
@@ -116,7 +135,14 @@ public sealed class ConfigKeyCaseTests : IDisposable
         ["channel editor"] = async paths =>
         {
             using var vm = new ChannelsConfigViewModel(paths, new FakeSlackProbe(), new FakeDiscordProbe(), new FakeMattermostProbe());
-            Assert.True(await vm.SaveAsync());
+            vm.OpenAdapterManagement(ChannelType.Slack);
+            vm.BeginAddChannel();
+            vm.AddChannelInput = "C222";
+            await vm.AddChannelFromInputAsync();
+            vm.BeginAllowedUsers();
+            vm.AllowedUsersInput += ", U222";
+            vm.ApplyAllowedUsers();
+            Assert.Equal(ConfigStatusTone.Success, vm.Status.Value.Tone);
         },
         ["browser automation editor"] = paths =>
         {
@@ -163,23 +189,79 @@ public sealed class ConfigKeyCaseTests : IDisposable
     }
 
     [Theory]
-    [InlineData("mcp disable")]
-    [InlineData("doctor --fix")]
-    public async Task A_section_in_two_spellings_is_one_section(string action)
+    [InlineData("mcp disable", "McpServers", "docs")]
+    [InlineData("doctor --fix", "McpServers", "docs")]
+    [InlineData("doctor --fix", "Notifications", "Webhooks")]
+    [InlineData("doctor --fix", "Providers", "copilot")]
+    public async Task A_section_in_two_spellings_is_one_section(string action, string section, string entry)
     {
         // An earlier release could write the second spelling beside a hand-written one. The daemon joins them.
         var joined = await RunAsync("joined", action, static json => json);
-        var split = await RunAsync("split", action, static json =>
+        var split = await RunAsync("split", action, json =>
         {
             var root = JsonNode.Parse(json)!.AsObject();
-            var servers = root["McpServers"]!.AsObject();
-            var docs = servers["docs"]!;
-            servers.Remove("docs");
-            root["mcpServers"] = new JsonObject { ["docs"] = docs };
+            if (root[section] is not JsonObject values || values[entry] is not { } moved)
+                return json;
+            values.Remove(entry);
+            root[char.ToLowerInvariant(section[0]) + section[1..]] = new JsonObject { [entry] = moved };
             return root.ToJsonString();
         });
 
         Assert.Equal(joined, split);
+    }
+
+    [Theory]
+    [InlineData("""{ "ConfigVersion": 1, "memory": { "enabled": true } }""")]
+    [InlineData("""{ "configVersion": 1, "Slack": null, "slack": { "enabled": false } }""")]
+    [InlineData("""{ "configVersion": 1, "Models": { "definitions": { "main": { "provider": "local", "modelId": "m1" } }, "roles": { "main": "main" } } }""")]
+    [InlineData("""{ "configVersion": 1, "models": { "main": { "provider": "local", "modelId": "m1" } } }""")]
+    public async Task Doctor_fix_gives_a_file_that_the_daemon_loads_and_the_schema_accepts(string json)
+    {
+        var paths = new NetclawPaths(_dir.Path);
+        paths.EnsureDirectoriesExist();
+        await File.WriteAllTextAsync(paths.NetclawConfigPath, json, Ct);
+
+        await Actions["doctor --fix"](paths);
+
+        new ConfigurationBuilder().AddNetclawDaemonSources(paths).Build();
+        var check = await new ConfigSchemaDoctorCheck(paths).RunAsync(Ct);
+        Assert.Equal((DoctorSeverity.Pass, ""), (check.Severity, check.Severity is DoctorSeverity.Pass ? "" : check.Message));
+        var saved = JsonNode.Parse(await File.ReadAllTextAsync(paths.NetclawConfigPath, Ct))!;
+        if (json.Contains("odels", StringComparison.Ordinal))
+            Assert.Equal("m1", (string?)saved["Models"]!["Definitions"]!.AsObject().Single().Value!["ModelId"]);
+    }
+
+    [Theory]
+    [InlineData("--env", "Path=a", "PATH=b")]
+    [InlineData("--header", "X-Key: a", "x-key: b")]
+    public async Task Mcp_add_refuses_two_names_that_the_daemon_reads_as_one(string option, string first, string second)
+    {
+        var paths = new NetclawPaths(_dir.Path);
+        paths.EnsureDirectoriesExist();
+        await File.WriteAllTextAsync(paths.NetclawConfigPath, Config, Ct);
+        using var output = new StringWriter();
+
+        var exitCode = await McpCommand.RunAsync(["mcp", "add", option, first, option, second, "extra", "npx"], paths, output: output);
+
+        Assert.Equal(1, exitCode);
+        Assert.Contains("differ only in letter case", output.ToString(), StringComparison.Ordinal);
+        Assert.Equal(Config, await File.ReadAllTextAsync(paths.NetclawConfigPath, Ct));
+        Assert.False(File.Exists(paths.SecretsPath));
+    }
+
+    [Fact]
+    public async Task A_section_beside_a_plain_value_is_reported_and_not_changed()
+    {
+        const string json = """{ "configVersion": 1, "mcpServers": "none", "McpServers": { "docs": { "Url": "https://docs.example.test/mcp" } } }""";
+        var paths = new NetclawPaths(_dir.Path);
+        paths.EnsureDirectoriesExist();
+        await File.WriteAllTextAsync(paths.NetclawConfigPath, json, Ct);
+
+        var error = await Assert.ThrowsAnyAsync<JsonException>(() => Mcp(paths, "disable", "docs"));
+
+        Assert.True(CliConfigPreflight.TryDescribeLoadFailure(error, paths, out var message));
+        Assert.Equal("Couldn't read netclaw.json: A duplicate key 'McpServers' was found.", message);
+        Assert.Equal(json, await File.ReadAllTextAsync(paths.NetclawConfigPath, Ct));
     }
 
     private async Task<string> RunAsync(string folder, string action, Func<string, string> spell)
@@ -212,6 +294,25 @@ public sealed class ConfigKeyCaseTests : IDisposable
         };
 
         static string Spell(string key) => char.IsDigit(key[1]) ? key : char.ToLowerInvariant(key[0]) + key[1..];
+    }
+
+    private static async Task FixProviderCredentials(NetclawPaths paths, OptionalApiKeyUpdate update)
+    {
+        using var vm = new ProviderManagerViewModel(paths, ProviderCommand.CreateDefaultRegistry(), new FakeProviderProbe());
+        vm.RefreshDisplayProviders();
+        await vm.ProbeAllConfiguredAsync();
+        vm.StartFixCredentials(vm.DisplayProviders.Single(static provider => provider.ConfiguredName == "spare"));
+        vm.FixEndpoint = "https://new.example.test/v1";
+        vm.AdvanceToFixOptionalApiKeyUpdate();
+        vm.SelectFixOptionalApiKeyUpdate(update);
+        if (update is OptionalApiKeyUpdate.Replace)
+        {
+            vm.FixApiKey = "sk-new";
+            vm.SubmitFixCredentials();
+        }
+
+        await vm.ProbeCompletion!.WaitAsync(TimeSpan.FromSeconds(5), Ct);
+        await vm.EagerProbeCompletion!.WaitAsync(TimeSpan.FromSeconds(5), Ct);
     }
 
     private static async Task Mcp(NetclawPaths paths, params string[] args)

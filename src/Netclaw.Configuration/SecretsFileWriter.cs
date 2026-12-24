@@ -67,11 +67,9 @@ public static class SecretsFileWriter
     private static JsonObject ReadUnlocked(string secretsPath, ISecretsProtector protector)
     {
         ArgumentNullException.ThrowIfNull(protector);
-        var json = DecryptJsonLeaves(File.ReadAllText(secretsPath), protector);
-
-        var node = JsonNode.Parse(json);
-        return node as JsonObject
-               ?? throw new InvalidDataException($"Secrets file '{secretsPath}' must contain a JSON object.");
+        var root = ConfigJson.Parse(File.ReadAllText(secretsPath));
+        DecryptNode(root, protector);
+        return root;
     }
 
     private static void WriteUnlocked(string secretsPath, string json, ISecretsProtector protector)

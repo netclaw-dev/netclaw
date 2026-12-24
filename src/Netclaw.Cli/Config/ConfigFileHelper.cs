@@ -58,49 +58,9 @@ internal static class ConfigFileHelper
         return PolicyConfiguration.Bind(configuration);
     }
 
-    /// <summary>
-    /// Parses a configuration object the way the daemon reads it: a key has no letter case. A write to
-    /// <c>McpServers</c> thus goes to an existing <c>mcpServers</c> and keeps that spelling. Two spellings
-    /// of one section are joined. Two values for one setting are an error, as they are for the daemon.
-    /// </summary>
-    internal static JsonObject ParseNode(string json, JsonDocumentOptions options = default)
-    {
-        using var document = JsonDocument.Parse(json, options);
-        return Join(document.RootElement, path: null) as JsonObject
-            ?? throw new JsonException("The top-level value must be a JSON object.");
-
-        static JsonNode? Join(JsonElement element, string? path)
-        {
-            if (element.ValueKind is JsonValueKind.Array)
-                return new JsonArray([.. element.EnumerateArray().Select((item, index) => Join(item, $"{path}:{index}"))]);
-            if (element.ValueKind is not JsonValueKind.Object)
-                return JsonSerializer.SerializeToNode(element);
-
-            var result = new JsonObject(JsonDefaults.ConfigNode);
-            foreach (var property in element.EnumerateObject())
-            {
-                var propertyPath = path is null ? property.Name : $"{path}:{property.Name}";
-                Add(result, property.Name, Join(property.Value, propertyPath), propertyPath);
-            }
-
-            return result;
-        }
-
-        static void Add(JsonObject target, string key, JsonNode? value, string path)
-        {
-            if (target.TryAdd(key, value))
-                return;
-            if (target[key] is not JsonObject section || value is not JsonObject other)
-                throw new JsonException($"A duplicate key '{path}' was found.");
-
-            foreach (var (childKey, child) in other)
-                Add(section, childKey, child?.DeepClone(), $"{path}:{childKey}");
-        }
-    }
-
-    /// <summary>Like <see cref="ParseNode"/>, as the mutable dictionary that the config writers use.</summary>
+    /// <summary>Like <see cref="ConfigJson.Parse"/>, as the mutable dictionary that the config writers use.</summary>
     internal static Dictionary<string, object> ParseObject(string json, JsonDocumentOptions options = default)
-        => ParseNode(json, options).ToDictionary(
+        => ConfigJson.Parse(json, options).ToDictionary(
             static property => property.Key,
             static property => property.Value is null ? null! : (object)JsonSerializer.SerializeToElement(property.Value),
             StringComparer.OrdinalIgnoreCase);
@@ -315,7 +275,7 @@ internal static class ConfigFileHelper
             || !newModels.ContainsKey("Definitions"))
             return;
 
-        if (ParseNode(File.ReadAllText(path))["Models"] is not JsonObject oldModels || !oldModels.ContainsKey("Main"))
+        if (ConfigJson.Parse(File.ReadAllText(path))["Models"] is not JsonObject oldModels || !oldModels.ContainsKey("Main"))
             return;
 
         ModelEntryWriter.ThrowIfLegacyEnvironmentOverride();

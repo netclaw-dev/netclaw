@@ -48,7 +48,7 @@ public sealed class McpServersDoctorCheck : IDoctorCheck
         Dictionary<string, McpServerEntry> servers;
         try
         {
-            var config = ConfigFileHelper.ParseNode(File.ReadAllText(_paths.NetclawConfigPath), JsonDefaults.ConfigDocument);
+            var config = ConfigJson.Parse(File.ReadAllText(_paths.NetclawConfigPath), JsonDefaults.ConfigDocument);
             if (!config.TryGetPropertyValue("McpServers", out var mcpSection))
                 return DoctorCheckResult.Pass("mcp-servers",
                     "No MCP servers configured (use `netclaw mcp add` to add one)");

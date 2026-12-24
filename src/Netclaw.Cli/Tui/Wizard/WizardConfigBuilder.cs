@@ -378,7 +378,7 @@ public sealed class WizardSecretsBuilder
                 if (!hasDirectSecrets && !contributionChanged)
                     return (null, false);
 
-                var mergedRoot = JsonNode.Parse(JsonSerializer.Serialize(latest, JsonDefaults.ConfigFile), JsonDefaults.ConfigNode)!.AsObject();
+                var mergedRoot = ConfigJson.Parse(JsonSerializer.Serialize(latest, JsonDefaults.ConfigFile));
 
                 foreach (var (key, value) in _secrets)
                 {

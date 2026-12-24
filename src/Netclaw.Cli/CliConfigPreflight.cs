@@ -93,7 +93,8 @@ internal static class CliConfigPreflight
 
     /// <summary>
     /// A file the daemon reads but the CLI cannot edit: it has comments or trailing commas, and
-    /// writing it back would drop them.
+    /// writing it back would drop them. Or it has one key twice with two kinds of value, and
+    /// writing it back would drop one of them.
     /// </summary>
     public static bool TryDescribeUneditableConfig(NetclawPaths paths, out string message, bool secretsFirst = false)
     {
@@ -101,8 +102,16 @@ internal static class CliConfigPreflight
         {
             try
             {
-                if (File.Exists(file))
-                    using (JsonDocument.Parse(File.ReadAllText(file))) { }
+                if (!File.Exists(file))
+                    continue;
+
+                var json = File.ReadAllText(file);
+                using (JsonDocument.Parse(json)) { }
+                if (TryDescribeConflict(json, out var conflict))
+                {
+                    message = $"Couldn't read {Path.GetFileName(file)}: {conflict}";
+                    return true;
+                }
             }
             catch (JsonException)
             {
@@ -117,6 +126,21 @@ internal static class CliConfigPreflight
 
         message = string.Empty;
         return false;
+    }
+
+    private static bool TryDescribeConflict(string json, out string conflict)
+    {
+        try
+        {
+            ConfigJson.Parse(json);
+            conflict = string.Empty;
+            return false;
+        }
+        catch (JsonException ex)
+        {
+            conflict = ex.Message;
+            return true;
+        }
     }
 
     /// <summary>
