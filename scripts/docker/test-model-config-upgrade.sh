@@ -75,15 +75,16 @@ echo "==> Explicit model mutation migrates, then A -> B -> A preserves A's overr
 run_local_cli model set main vllm llama-text --context-window 65536 >/dev/null
 run_local_cli model set main vllm qwen-vl >/dev/null
 
+# The parentheses are necessary: jq 1.8 binds "A and B as $x" as "(A and B) as $x", and jq 1.7 does not.
 jq -e '
   .Models.Main == null and
-  .Models.Roles.Main as $active |
-  .Models.Definitions[$active] |
-  .Provider == "vllm" and
-  .ModelId == "qwen-vl" and
-  .ContextWindow == 32768 and
-  .InputModalities == "Text, Image" and
-  .OutputModalities == "Text"
+  (.Models.Roles.Main as $active |
+   .Models.Definitions[$active] |
+   .Provider == "vllm" and
+   .ModelId == "qwen-vl" and
+   .ContextWindow == 32768 and
+   .InputModalities == "Text, Image" and
+   .OutputModalities == "Text")
 ' "$CONFIG" >/dev/null
 
 test -f "$CONFIG.legacy-models.bak"
