@@ -114,8 +114,10 @@ public sealed class SessionMessageAssemblerTests
         var turn2Messages = SessionMessageAssembler.Assemble(turn2);
 
         // Neither time nor recall belongs in the system prefix.
+        AssertNoVolatileContentInSystemPrefix(turn1Messages);
+        AssertNoVolatileContentInSystemPrefix(turn2Messages);
+        Assert.True(turn1Messages.Count > 1 && turn2Messages.Count > 1);
         Assert.Equal(turn1Messages[1].Text, turn2Messages[1].Text);
-        Assert.True(turn1Messages.Count > 0 && turn2Messages.Count > 0);
         Assert.Equal(turn1Messages[0].Role, turn2Messages[0].Role);
         Assert.Equal(turn1Messages[0].Text, turn2Messages[0].Text);
     }
