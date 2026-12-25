@@ -173,8 +173,7 @@ public sealed class DiscordConversationActorTests(ITestOutputHelper output) : Te
             CallId: callId,
             SelectedKey: ApprovalOptionKeys.ApproveOnce,
             SenderId: new DiscordUserId(senderId),
-            RequesterSenderId: null,
-            ReceivedAt: TimeProvider.System.GetUtcNow());
+            RequesterSenderId: null);
     }
 
     // Regression for the #939 code-review finding: for top-level guild prompts
