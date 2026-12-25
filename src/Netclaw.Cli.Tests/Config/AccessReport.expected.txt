@@ -205,6 +205,37 @@ Skills: Sources = []
 + Tools: shell = HostAllowed, denied patterns = []
 - Tools: shell = Off, denied patterns = []
 
+### MCP grants, server name in another letter case
++ Tools: MCP server [GitHub] = enabled True, http https://git.example.test/mcp
++ Tools: MCP server [docs] = enabled True, http https://docs.example.test/mcp
++ Tools: Personal MCP server [GitHub] = allowed, tools [unlisted]
++ Tools: Personal MCP server [docs] = allowed, tools [unlisted]
++ Tools: Public MCP server [GitHub] = denied, tools [unlisted]
++ Tools: Public MCP server [docs] = denied, tools [unlisted]
++ Tools: Team MCP server [GitHub] = allowed, tools [read_issue]
++ Tools: Team MCP server [docs] = allowed, tools [search]
++ Tools: Team MCP server [unlisted] = denied, tools [read_issue, search, unlisted]
+- Tools: Team MCP server [unlisted] = denied, tools [unlisted]
+- Tools: posture = Public
++ Tools: posture = Team
+
+### names with a colon
++ Slack: [C01] from [U01]: channel = Public as TrustedInternal, direct message = denied (direct_messages_disabled), history = Public
++ Slack: [C01] from [unlisted]: channel = denied (user_not_allowed), direct message = denied (direct_messages_disabled), history = Public
++ Slack: [unlisted] from [U01]: channel = denied (channel_not_allowed), direct message = denied (direct_messages_disabled), history = Team
+- Slack: enabled = False
++ Slack: enabled = True
++ Tools: MCP server [docs] = enabled True, http https://docs.example.test/mcp
++ Tools: Personal MCP server [docs] = allowed, tools [unlisted]
++ Tools: Public MCP server [docs] = denied, tools [unlisted]
++ Tools: Public files = read None, write [{session_dir}], attach [{session_dir}]
+- Tools: Public files = read [{session_dir}], write [{session_dir}], attach [{session_dir}]
++ Tools: Team MCP server [docs] = denied, tools [unlisted]
+- Tools: Team tools = [attach_file, cancel_reminder, file_edit, file_list, file_read, file_search, file_write, get_reminder_history, list_reminders, run_reminder, set_reminder, set_working_directory, skill_manage, tool_output_read, web_fetch, web_search]
++ Tools: Team tools = [web_search]
+- Tools: posture = Public
++ Tools: posture = Team
+
 ### tool lists and approval
 - Tools: Personal approval = null
 + Tools: Personal approval DefaultMode = "Approval"

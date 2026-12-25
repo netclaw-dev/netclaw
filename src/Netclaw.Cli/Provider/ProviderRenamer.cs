@@ -55,6 +55,18 @@ internal static class ProviderRenamer
             return RenameResult.Fail("Provider name cannot be empty.");
 
         var (config, secrets) = ConfigFileHelper.LoadConfigFiles(paths);
+        try
+        {
+            ConfigFileHelper.RequireNameWithoutColon(trimmed, "Use another provider name.");
+            ConfigFileHelper.RequireNoColonKeyOfProvider(config, secrets, oldName);
+            ConfigFileHelper.RequireNoColonKeyOfProvider(config, secrets, trimmed);
+            // The rename also changes the provider name in the models, and it reads the nested form only.
+            ConfigFileHelper.RequireNoColonKeyInModels(config);
+        }
+        catch (ConfigWriteRefusedException ex)
+        {
+            return RenameResult.Fail(ex.Message);
+        }
 
         var providers = ConfigFileHelper.GetSectionOrNull(config, "Providers");
         if (providers is null || !providers.ContainsKey(oldName))

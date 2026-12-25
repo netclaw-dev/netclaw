@@ -67,6 +67,8 @@ internal static class ProviderCredentialWriter
 
         // Configuration keys are case-insensitive: "Local" beside "local" fails the next load.
         providerName = ConfigFileHelper.ResolveName(providers.Keys, providerName);
+        ConfigFileHelper.RequireNameWithoutColon(providerName, "Use another provider name.");
+        ConfigFileHelper.RequireNoColonKeyOfProvider(config, secrets, providerName);
 
         var providerEntry = new Dictionary<string, object>
         {

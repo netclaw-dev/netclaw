@@ -282,8 +282,10 @@ public static class ReminderEndpointRouteBuilderExtensions
 
             if (!response.Found)
                 return TypedResults.NotFound(new ReminderErrorResponse(response.ErrorMessage ?? $"Reminder '{id}' not found."));
-            if (!response.Enabled && !string.IsNullOrWhiteSpace(response.ErrorMessage))
-                return TypedResults.BadRequest(new ReminderEnableErrorResponse(response.ErrorMessage, id, Enabled: false));
+            // An error text means that the manager did not schedule the reminder. The reminder can
+            // still be enabled from an earlier command, so the enabled flag does not show success.
+            if (!string.IsNullOrWhiteSpace(response.ErrorMessage))
+                return TypedResults.BadRequest(new ReminderEnableErrorResponse(response.ErrorMessage, id, response.Enabled));
 
             return TypedResults.Ok(new ReminderEnableResponse(id, response.Enabled, response.NextFire, $"Reminder '{id}' enabled."));
         })

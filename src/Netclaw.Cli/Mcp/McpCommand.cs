@@ -76,6 +76,21 @@ internal static class McpCommand
         => CliArgsParser.HasTrailingHelpToken(
             [.. args.TakeWhile(arg => arg != "--")], startIndex, includeBareHelp: false);
 
+    // The same name again replaces the value. A name in another letter case is an error, because only one can be saved.
+    private static bool TryAddName(string kind, Dictionary<string, string> values, string name, string value, TextWriter writer)
+    {
+        var other = values.Keys.FirstOrDefault(key => string.Equals(key, name, StringComparison.OrdinalIgnoreCase));
+        if (other is not null && other != name)
+        {
+            writer.WriteLine($"Error: The {kind} names '{other}' and '{name}' differ only in letter case. "
+                + "Netclaw reads them as one name. Nothing was changed.");
+            return false;
+        }
+
+        values[name] = value;
+        return true;
+    }
+
     internal static async Task<int> RunAddAsync(
         string[] args,
         NetclawPaths paths,
@@ -87,8 +102,9 @@ internal static class McpCommand
         string? oauthClientId = null;
         string? oauthClientSecret = null;
         string? oauthScope = null;
-        var envVars = new Dictionary<string, string>();
-        var headers = new Dictionary<string, string>();
+        // The daemon reads these names without letter case and refuses a file with "Path" and "PATH".
+        var envVars = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var grantAll = false;
         var runAuth = false;
         string? commandOrUrl = null;
@@ -152,8 +168,8 @@ internal static class McpCommand
             {
                 var kv = args[++i];
                 var eqIdx = kv.IndexOf('=', StringComparison.Ordinal);
-                if (eqIdx > 0)
-                    envVars[kv[..eqIdx]] = kv[(eqIdx + 1)..];
+                if (eqIdx > 0 && !TryAddName("environment variable", envVars, kv[..eqIdx], kv[(eqIdx + 1)..], writer))
+                    return 1;
                 continue;
             }
 
@@ -161,8 +177,8 @@ internal static class McpCommand
             {
                 var hv = args[++i];
                 var colonIdx = hv.IndexOf(':', StringComparison.Ordinal);
-                if (colonIdx > 0)
-                    headers[hv[..colonIdx].Trim()] = hv[(colonIdx + 1)..].Trim();
+                if (colonIdx > 0 && !TryAddName("header", headers, hv[..colonIdx].Trim(), hv[(colonIdx + 1)..].Trim(), writer))
+                    return 1;
                 continue;
             }
 
@@ -327,7 +343,7 @@ internal static class McpCommand
                 if (configBefore is null)
                     File.Delete(paths.NetclawConfigPath);
                 else
-                    AtomicFile.WriteAllText(paths.NetclawConfigPath, configBefore);
+                    AtomicFile.WriteAllText(paths.NetclawConfigPath, configBefore, temp => AtomicFile.CopyUnixMode(paths.NetclawConfigPath, temp));
             }
             catch (Exception rollbackError)
             {
@@ -338,7 +354,7 @@ internal static class McpCommand
             }
 
             throw new IOException(
-                "The MCP secret update failed. Netclaw restored the prior configuration.",
+                $"The MCP secret update failed. Netclaw restored the prior configuration. {secretError.Message}",
                 secretError);
         }
 
@@ -447,6 +463,8 @@ internal static class McpCommand
         foreach (var (audience, approvalMode) in audiences)
         {
             var audienceName = audience.ToString();
+            ConfigFileHelper.RequireNoColonKey(config, "Tools", "AudienceProfiles", audienceName, "McpServerToolGrants", serverName.Value);
+            ConfigFileHelper.RequireNoColonKey(config, "Tools", "AudienceProfiles", audienceName, "ApprovalPolicy", "McpServerDefaults", serverName.Value);
             var audienceSection = GetOrCreateSection(profilesSection, audienceName);
 
             if (!grantAll && audience != TrustAudience.Personal)
@@ -1091,6 +1109,13 @@ internal static class McpCommand
             return false;
         }
 
+        // The daemon reads "github:work" as a setting with the name "work" in the server "github".
+        if (raw.Contains(':', StringComparison.Ordinal))
+        {
+            writer.WriteLine($"Error: '{raw}' is not a valid server name. A name must not have a colon.");
+            return false;
+        }
+
         serverName = new McpServerName(raw);
         return true;
     }
@@ -1134,7 +1159,7 @@ internal static class McpCommand
 
     private static string? ReadString(JsonElement entry, string property)
         => entry.ValueKind is JsonValueKind.Object
-           && entry.TryGetProperty(property, out var value)
+           && entry.TryGetKey(property, out var value)
            && value.ValueKind is JsonValueKind.String
             ? value.GetString()
             : null;
@@ -1143,7 +1168,7 @@ internal static class McpCommand
     private static bool TryReadEnabled(JsonElement entry, out bool enabled)
     {
         enabled = true;
-        if (entry.ValueKind is not JsonValueKind.Object || !entry.TryGetProperty("Enabled", out var value))
+        if (entry.ValueKind is not JsonValueKind.Object || !entry.TryGetKey("Enabled", out var value))
             return true;
 
         switch (value.ValueKind)
@@ -1177,7 +1202,7 @@ internal static class McpCommand
         {
             // An entry from an older version can spell an absent field as null.
             if (existing.ValueKind is not JsonValueKind.Object
-                || !existing.TryGetProperty(property, out var before)
+                || !existing.TryGetKey(property, out var before)
                 || before.ValueKind is JsonValueKind.Null)
                 return;
 
@@ -1201,7 +1226,7 @@ internal static class McpCommand
                      ("OAuth client secret", "OAuthClientSecret", hasClientSecret),
                  })
         {
-            if (existingSecrets.ValueKind is JsonValueKind.Object && existingSecrets.TryGetProperty(property, out _))
+            if (existingSecrets.ValueKind is JsonValueKind.Object && existingSecrets.TryGetKey(property, out _))
             {
                 if (supplied)
                     replaced.Add(label);
@@ -1230,13 +1255,8 @@ internal static class McpCommand
             return 1;
         }
 
-        // Change only the Enabled key. A rewrite of the whole entry adds a line for each unset
-        // field, and it drops a value whose key has a different letter case. Write the exact name
-        // "Enabled": `mcp add` and the Browser Automation screen do not see another spelling, and
-        // `mcp add` would then enable a disabled server again.
-        var entry = GetOrCreateSection(mcpServers, serverName.Value);
-        entry.Remove(ExistingKey(entry, nameof(McpServerEntry.Enabled)));
-        entry[nameof(McpServerEntry.Enabled)] = enabled;
+        // Change only the Enabled key. A rewrite of the whole entry adds a line for each unset field.
+        GetOrCreateSection(mcpServers, serverName.Value)[nameof(McpServerEntry.Enabled)] = enabled;
 
         WriteConfigFile(paths.NetclawConfigPath, config);
         writer.WriteLine($"{(enabled ? "Enabled" : "Disabled")} MCP server '{serverName.Value}'");
@@ -1346,7 +1366,7 @@ internal static class McpCommand
         LoadConfigFiles(NetclawPaths paths) => ConfigFileHelper.LoadConfigFiles(paths);
 
     private static Dictionary<string, object> GetOrCreateSection(
-        Dictionary<string, object> dict, string key) => ConfigFileHelper.GetOrCreateSection(dict, ExistingKey(dict, key));
+        Dictionary<string, object> dict, string key) => ConfigFileHelper.GetOrCreateSection(dict, key);
 
     private static Dictionary<string, object>? GetSectionOrNull(
         Dictionary<string, object> dict, string key) => ConfigFileHelper.GetSectionOrNull(dict, key);
@@ -1357,34 +1377,23 @@ internal static class McpCommand
     internal static Dictionary<string, McpServerEntry> LoadMcpServers(NetclawPaths paths)
     {
         // Merge netclaw.json and secrets.json McpServers sections
-        var configText = File.Exists(paths.NetclawConfigPath)
-            ? File.ReadAllText(paths.NetclawConfigPath) : "{}";
-        var secretsText = File.Exists(paths.SecretsPath)
-            ? File.ReadAllText(paths.SecretsPath) : "{}";
-
-        using var configDoc = JsonDocument.Parse(configText, JsonDefaults.ConfigDocument);
-        using var secretsDoc = JsonDocument.Parse(secretsText, JsonDefaults.ConfigDocument);
-
-        var result = new Dictionary<string, McpServerEntry>();
-
-        if (configDoc.RootElement.TryGetProperty("McpServers", out var configServers))
-        {
-            foreach (var prop in configServers.EnumerateObject())
-            {
-                var entry = JsonSerializer.Deserialize<McpServerEntry>(prop.Value.GetRawText()) ?? new McpServerEntry();
-                result[prop.Name] = entry;
-            }
-        }
+        var result = new Dictionary<string, McpServerEntry>(StringComparer.OrdinalIgnoreCase);
+        var config = ConfigFileHelper.LoadJsonDict(paths.NetclawConfigPath, readOnly: true);
+        foreach (var (name, raw) in GetSectionOrNull(config, "McpServers") ?? [])
+            result[name] = ConfigFileHelper.DeserializeSection<McpServerEntry>(raw) ?? new McpServerEntry();
 
         // Merge secrets on top
-        if (secretsDoc.RootElement.TryGetProperty("McpServers", out var secretServers))
+        var secrets = ConfigFileHelper.LoadJsonDict(paths.SecretsPath, readOnly: true);
+        if (GetSectionOrNull(secrets, "McpServers") is { } secretServers)
         {
-            foreach (var prop in secretServers.EnumerateObject())
+            foreach (var (name, raw) in secretServers)
             {
-                if (!result.TryGetValue(prop.Name, out var entry))
+                if (!result.TryGetValue(name, out var entry))
                     continue;
 
-                if (prop.Value.TryGetProperty("EnvironmentVariables", out var envVars))
+                var secret = ConfigFileHelper.DeserializeSection<JsonElement>(raw);
+
+                if (secret.TryGetKey("EnvironmentVariables", out var envVars))
                 {
                     entry.EnvironmentVariables ??= [];
                     foreach (var ev in envVars.EnumerateObject())
@@ -1394,7 +1403,7 @@ internal static class McpCommand
                     }
                 }
 
-                if (prop.Value.TryGetProperty("Headers", out var hdrs))
+                if (secret.TryGetKey("Headers", out var hdrs))
                 {
                     entry.Headers ??= [];
                     foreach (var h in hdrs.EnumerateObject())
@@ -1404,11 +1413,11 @@ internal static class McpCommand
                     }
                 }
 
-                if (prop.Value.TryGetProperty("OAuthClientSecret", out var clientSecret))
+                if (secret.TryGetKey("OAuthClientSecret", out var clientSecret))
                 {
                     var storedSecret = clientSecret.GetString()
                         ?? throw new InvalidDataException(
-                            $"MCP server '{prop.Name}' has an invalid OAuthClientSecret value.");
+                            $"MCP server '{name}' has an invalid OAuthClientSecret value.");
                     var decrypted = ConfigFileHelper.DecryptIfEncrypted(paths, storedSecret);
                     entry.OAuthClientSecret = new SensitiveString(decrypted);
                 }
@@ -1691,14 +1700,9 @@ internal static class McpCommand
                 continue;
             }
 
+            ConfigFileHelper.RequireNoColonKey(config, "Tools", "AudienceProfiles", audienceName, "McpServerToolGrants", serverName.Value);
             var audienceSection = GetOrCreateSection(profilesSection, audienceName);
-            var grants = audienceSection.TryGetValue("McpServerToolGrants", out var existing)
-                && existing is Dictionary<string, object> dict
-                    ? dict
-                    : [];
-
-            grants[serverName.Value] = discoveredTools;
-            audienceSection["McpServerToolGrants"] = grants;
+            GetOrCreateSection(audienceSection, "McpServerToolGrants")[serverName.Value] = discoveredTools;
             updated++;
         }
 
@@ -1742,6 +1746,13 @@ internal static class McpCommand
         if (profile.McpServersMode == ToolProfileMode.All)
         {
             var (allConfig, _) = LoadConfigFiles(paths);
+            foreach (var tool in (grantTools ?? []).Concat(revokeTools ?? []))
+            {
+                ConfigFileHelper.RequireNameWithoutColon(tool, ConfigFileHelper.ToolWithColonAdvice);
+                ConfigFileHelper.RequireNoColonKey(allConfig, "Tools", "AudienceProfiles", audienceName, "ApprovalPolicy", "ToolOverrides", $"{serverName.Value}/{tool}");
+                ConfigFileHelper.RequireNoColonKey(allConfig, "Tools", "AudienceProfiles", audienceName, "ApprovalPolicy", "ToolOverrides", $"{serverName.Value}__{tool}");
+            }
+
             var allToolsSection = GetOrCreateSection(allConfig, "Tools");
             var allProfilesSection = GetOrCreateSection(allToolsSection, "AudienceProfiles");
             var allAudienceSection = GetOrCreateSection(allProfilesSection, audienceName);
@@ -1831,18 +1842,20 @@ internal static class McpCommand
             foreach (var tool in revokeTools)
                 currentTools.Remove(tool);
 
-        // Write to config. Keys keep the spelling the file already has: the daemon reads keys
-        // without case, and a second spelling is a duplicate key that stops every command.
         var (config, _) = LoadConfigFiles(paths);
+        ConfigFileHelper.RequireNoColonKey(config, "Tools", "AudienceProfiles", audienceName, "McpServerToolGrants", serverName.Value);
+        if (allowServer)
+            ConfigFileHelper.RequireNoColonKey(config, "Tools", "AudienceProfiles", audienceName, "AllowedMcpServers");
+
         var toolsSection = GetOrCreateSection(config, "Tools");
         var profilesSection = GetOrCreateSection(toolsSection, "AudienceProfiles");
         var audienceSection = GetOrCreateSection(profilesSection, audienceName);
         var grants = GetOrCreateSection(audienceSection, "McpServerToolGrants");
 
-        grants[ExistingKey(grants, serverName.Value)] = currentTools.Order(StringComparer.Ordinal).ToList();
+        grants[serverName.Value] = currentTools.Order(StringComparer.Ordinal).ToList();
 
         if (allowServer)
-            audienceSection[ExistingKey(audienceSection, "AllowedMcpServers")] =
+            audienceSection["AllowedMcpServers"] =
                 new List<string>(profile.AllowedMcpServers) { serverName.Value };
 
         WriteConfigFile(paths.NetclawConfigPath, config);
@@ -1893,10 +1906,6 @@ internal static class McpCommand
                 $"Granted, but the {audienceName} approval policy denies {string.Join(", ", denied)}, so it cannot be called. " +
                 $"Change ApprovalPolicy.McpServerDefaults.{serverName.Value} (or the tool's ToolOverrides entry) to Approval or Auto.");
     }
-
-    // The spelling of a key that the file already has, or the given spelling for a new key.
-    private static string ExistingKey(Dictionary<string, object> section, string key)
-        => section.Keys.FirstOrDefault(k => string.Equals(k, key, StringComparison.OrdinalIgnoreCase)) ?? key;
 
     private static ToolAudienceProfile ResolveProfile(TrustAudience audience, ToolAudienceProfiles profiles)
     {

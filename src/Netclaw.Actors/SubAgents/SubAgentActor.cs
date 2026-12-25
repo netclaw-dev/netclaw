@@ -500,7 +500,7 @@ public sealed class SubAgentActor : ReceiveActor, IWithTimers
                             "SubAgent [{AgentName}] produced repeated {Kind} responses — reporting failure",
                             _definition.Name,
                             analysis.Kind);
-                        Complete(false, fail.ErrorMessage, SubAgentRunOutcome.Failed, SubAgentOutcomeReason.EmptyFinalResponse);
+                        Complete(new ChildEnd.Failed(fail.ErrorMessage, SubAgentOutcomeReason.EmptyFinalResponse));
                         return;
                 }
             }
@@ -516,14 +516,12 @@ public sealed class SubAgentActor : ReceiveActor, IWithTimers
                     analysis.TextChars,
                     analysis.ThinkingChars);
                 var savedAt = SaveTruncatedOutput(stub);
-                Complete(
-                    false,
+                Complete(new ChildEnd.Failed(
                     "Subagent output was truncated: the model reached its output limit before it finished, "
                     + "and it made no tool call. The text is cut off and is not a result. "
                     + (savedAt is null ? "" : $"The full cut-off text is saved at {savedAt}. ")
                     + $"Cut-off text: {PreviewRedacted(stub, 300, SecretOutputRedactor.Redact)}",
-                    SubAgentRunOutcome.Failed,
-                    SubAgentOutcomeReason.OutputTruncated);
+                    SubAgentOutcomeReason.OutputTruncated));
                 return;
             }
 
@@ -537,7 +535,7 @@ public sealed class SubAgentActor : ReceiveActor, IWithTimers
                 _log.Warning(
                     "SubAgent [{AgentName}] LLM returned empty text after non-empty analysis — reporting as failure",
                     _definition.Name);
-                Complete(false, "Subagent returned an empty final response.", SubAgentRunOutcome.Failed, SubAgentOutcomeReason.EmptyFinalResponse);
+                Complete(new ChildEnd.Failed("Subagent returned an empty final response.", SubAgentOutcomeReason.EmptyFinalResponse));
                 return;
             }
 
@@ -557,14 +555,11 @@ public sealed class SubAgentActor : ReceiveActor, IWithTimers
                 _log.Warning(
                     "SubAgent [{AgentName}] repeatedly emitted unexecuted tool-call markup as final text; reporting failure",
                     _definition.Name);
-                Complete(false, MalformedFinalOutputMessage, SubAgentRunOutcome.Failed, SubAgentOutcomeReason.MalformedFinalOutput);
+                Complete(new ChildEnd.Failed(MalformedFinalOutputMessage, SubAgentOutcomeReason.MalformedFinalOutput));
                 return;
             }
 
-            Complete(
-                true,
-                text,
-                SubAgentRunOutcome.Completed);
+            Complete(new ChildEnd.Completed(text));
         });
 
         Receive<ToolExecutionCompleted>(msg =>
@@ -661,7 +656,7 @@ public sealed class SubAgentActor : ReceiveActor, IWithTimers
             _activeCycleBatch = null;
             _activeRepeatNudge = null;
             _log.Error(msg.Cause, "SubAgent [{AgentName}] tool execution failed", _definition.Name);
-            Complete(false, $"Tool execution failed: {msg.Cause.Message}", SubAgentRunOutcome.Failed, SubAgentOutcomeReason.ToolExecutionFailed);
+            Complete(new ChildEnd.Failed($"Tool execution failed: {msg.Cause.Message}", SubAgentOutcomeReason.ToolExecutionFailed));
         });
 
         Receive<LlmCallFailed>(msg =>
@@ -671,7 +666,7 @@ public sealed class SubAgentActor : ReceiveActor, IWithTimers
             _toolExposure.EvictAll();
             _loadedDeferredToolNames.Clear();
             _log.Error(msg.Cause, "SubAgent [{AgentName}] LLM call failed callId={CallId}", _definition.Name, msg.CallId);
-            Complete(false, $"LLM call failed: {msg.Cause.Message}", SubAgentRunOutcome.Failed, SubAgentOutcomeReason.LlmCallFailed);
+            Complete(new ChildEnd.Failed($"LLM call failed: {msg.Cause.Message}", SubAgentOutcomeReason.LlmCallFailed));
         });
 
         Receive<SubAgentCancelled>(_ =>
@@ -679,7 +674,7 @@ public sealed class SubAgentActor : ReceiveActor, IWithTimers
             _executionCts?.Cancel();
             _externalCts?.Cancel();
             _log.Warning("SubAgent [{AgentName}] cancelled by parent", _definition.Name);
-            Complete(false, "Subagent cancelled by parent", SubAgentRunOutcome.Failed, SubAgentOutcomeReason.CancelledByParent);
+            Complete(new ChildEnd.Failed("Subagent cancelled by parent", SubAgentOutcomeReason.CancelledByParent));
         });
 
         Receive<ProcessingWatchdogExpired>(msg =>
@@ -704,7 +699,7 @@ public sealed class SubAgentActor : ReceiveActor, IWithTimers
                 _log.Warning(
                     "SubAgent [{AgentName}] timed out: no substantive output for {Budget:F0}s after {Iterations} tool iterations",
                     _definition.Name, noProgress, _turnState.ToolIterationCount);
-                Complete(false, $"Subagent timed out: no substantive output for {noProgress:F0}s.", SubAgentRunOutcome.Failed, SubAgentOutcomeReason.NoSubstantiveOutputTimeout);
+                Complete(new ChildEnd.Failed($"Subagent timed out: no substantive output for {noProgress:F0}s.", SubAgentOutcomeReason.NoSubstantiveOutputTimeout));
                 return;
             }
 
@@ -719,7 +714,7 @@ public sealed class SubAgentActor : ReceiveActor, IWithTimers
                 _log.Warning(
                     "SubAgent [{AgentName}] timed out: one model call streamed only thinking for {Budget:F0}s after {Iterations} tool iterations",
                     _definition.Name, cap, _turnState.ToolIterationCount);
-                Complete(false, $"Subagent timed out: one model call streamed only thinking for {cap:F0}s, with no text and no tool call.", SubAgentRunOutcome.Failed, SubAgentOutcomeReason.ThinkingOnlyTimeout);
+                Complete(new ChildEnd.Failed($"Subagent timed out: one model call streamed only thinking for {cap:F0}s, with no text and no tool call.", SubAgentOutcomeReason.ThinkingOnlyTimeout));
                 return;
             }
 
@@ -732,7 +727,7 @@ public sealed class SubAgentActor : ReceiveActor, IWithTimers
                 "SubAgent [{AgentName}] timed out: no activity for {Budget}s ({Phase}) after {Iterations} tool iterations",
                 _definition.Name, activeBudget.TotalSeconds,
                 _anyContentStreamed ? "inter-delta" : "prefill", _turnState.ToolIterationCount);
-            Complete(false, $"Subagent timed out: no activity for {activeBudget.TotalSeconds:F0}s.", SubAgentRunOutcome.Failed, SubAgentOutcomeReason.NoActivityTimeout);
+            Complete(new ChildEnd.Failed($"Subagent timed out: no activity for {activeBudget.TotalSeconds:F0}s.", SubAgentOutcomeReason.NoActivityTimeout));
         });
 
         // Liveness ping from a streaming LLM call — progress, even before the
@@ -808,8 +803,7 @@ public sealed class SubAgentActor : ReceiveActor, IWithTimers
         {
             // The child ignored the escalated nudge (Aaron, 18 Oct 2026). The run ends with no dispatch and no
             // model request. It is a successful partial run, so the parent gets the child text and no error.
-            Complete(true, LastChildText(assistantMessage), SubAgentRunOutcome.Partial,
-                SubAgentOutcomeReason.ToolCycleStopped);
+            Complete(new ChildEnd.Partial(LastChildText(assistantMessage), SubAgentOutcomeReason.ToolCycleStopped));
             return;
         }
 
@@ -817,8 +811,7 @@ public sealed class SubAgentActor : ReceiveActor, IWithTimers
         // the run ends as a partial run, the same way an ignored escalation does.
         if (cycleDecision.Progress == RefusedRepeatAction.EndTurn)
         {
-            Complete(true, LastChildText(assistantMessage), SubAgentRunOutcome.Partial,
-                SubAgentOutcomeReason.ToolCycleStopped);
+            Complete(new ChildEnd.Partial(LastChildText(assistantMessage), SubAgentOutcomeReason.ToolCycleStopped));
             return;
         }
 
@@ -903,7 +896,7 @@ public sealed class SubAgentActor : ReceiveActor, IWithTimers
                 // parked call runs.
                 var damage = $"The resume has {resume.Answers.Count} answer(s) that do not match the {parkedCalls.Count} parked call(s) of the park.";
                 _log.Error("SubAgent [{AgentName}] cannot resume: {Damage}", _definition.Name, damage);
-                Complete(false, damage, SubAgentRunOutcome.Failed, SubAgentOutcomeReason.ParkDamaged);
+                Complete(new ChildEnd.Failed(damage, SubAgentOutcomeReason.ParkDamaged));
                 return;
         }
         _toolRegistry.CanonicalizeToolCalls(parkedCalls);
@@ -1066,11 +1059,18 @@ public sealed class SubAgentActor : ReceiveActor, IWithTimers
 
     private bool _completed;
 
-    private void Complete(
-        bool success,
-        string output,
-        SubAgentRunOutcome? outcome = null,
-        SubAgentOutcomeReason? outcomeReason = null)
+    /// <summary>
+    /// How this actor ends a run. A partial end and a failed end always carry a reason, and a completed end
+    /// carries none. No caller can pair a success with a failed outcome, or omit the reason of a failure.
+    /// </summary>
+    private closed record ChildEnd
+    {
+        public sealed record Completed(string Output) : ChildEnd;
+        public sealed record Partial(string Output, SubAgentOutcomeReason Reason) : ChildEnd;
+        public sealed record Failed(string Output, SubAgentOutcomeReason Reason) : ChildEnd;
+    }
+
+    private void Complete(ChildEnd end)
     {
         // Idempotent guard: a stale ProcessingWatchdogExpired or other handler can
         // land after Complete has already run (Tell from a thread-pool finally
@@ -1080,7 +1080,15 @@ public sealed class SubAgentActor : ReceiveActor, IWithTimers
         if (!EndRun())
             return;
 
-        var resolvedOutcome = outcome ?? (success ? SubAgentRunOutcome.Completed : SubAgentRunOutcome.Failed);
+        var (output, resolvedOutcome, outcomeReason) = end switch
+        {
+            ChildEnd.Completed completed => (completed.Output, SubAgentRunOutcome.Completed, (SubAgentOutcomeReason?)null),
+            ChildEnd.Partial partial => (partial.Output, SubAgentRunOutcome.Partial, partial.Reason),
+            ChildEnd.Failed failed => (failed.Output, SubAgentRunOutcome.Failed, failed.Reason),
+        };
+
+        // A partial end is a success for the parent. The parent gets the findings and the file activity.
+        var success = end is not ChildEnd.Failed;
 
         _log.Info("SubAgent [{AgentName}] completed (success={Success}, outcome={Outcome}, reason={Reason}, output={OutputLength} chars, iterations={Iterations})",
             _definition.Name, success, resolvedOutcome, outcomeReason?.Value ?? "-", output.Length, _turnState.ToolIterationCount);
@@ -1102,7 +1110,7 @@ public sealed class SubAgentActor : ReceiveActor, IWithTimers
             ? BuildFindings(output, resolvedOutcome, outcomeReason)
             : [];
 
-        var workingContextResult = BuildWorkingContextResult(success);
+        var workingContextResult = success ? _fileActivity.BuildResult() : null;
         var result = new SubAgentResult
         {
             Completion = ChildRunCompletion.FromReportedOutcome(resolvedOutcome, outcomeReason, workingContextResult),
@@ -1292,14 +1300,6 @@ public sealed class SubAgentActor : ReceiveActor, IWithTimers
             "\n\n",
             new[] { workingContext, sessionContext }
                 .Where(part => !string.IsNullOrWhiteSpace(part)));
-    }
-
-    private WorkingContextDelta? BuildWorkingContextResult(bool success)
-    {
-        if (!success)
-            return null;
-
-        return _fileActivity.BuildResult();
     }
 
     private void TryApplyProjectDirectory(string? toolName, ToolInvocationReceipt? receipt)
