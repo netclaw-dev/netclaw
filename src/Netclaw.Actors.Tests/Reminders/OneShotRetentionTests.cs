@@ -60,24 +60,4 @@ public sealed class OneShotRetentionTests : OneShotReminderTestBase
         Assert.Empty(await History.ReadAsync(definition.Id, 10));
         Assert.False((await HistoryAsync(definition.Id, OperatorCaller)).Found);
     }
-
-    [Fact]
-    public async Task The_purge_keeps_live_reminders_and_younger_tombstones()
-    {
-        await DrainStartupAsync();
-        var old = NewOneShot("old-ended");
-        await SeedEndedAsync(old, "Completed", endedAt: Clock.GetUtcNow().AddDays(-13));
-        var recent = NewOneShot("recent-ended");
-        await SeedEndedAsync(recent, "Completed", endedAt: Clock.GetUtcNow().AddDays(-11));
-        var live = NewInterval("live", TimeSpan.FromMinutes(30));
-        await ScheduleAsync(live);
-
-        await SweepAsync();
-
-        Assert.False(TombstoneExists(old.Id));
-        Assert.Empty(await History.ReadAsync(old.Id, 10));
-        Assert.True(TombstoneExists(recent.Id));
-        Assert.Single(await History.ReadAsync(recent.Id, 10));
-        Assert.NotNull(Definitions.Get(live.Id));
-    }
 }

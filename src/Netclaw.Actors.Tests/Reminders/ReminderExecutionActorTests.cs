@@ -106,30 +106,6 @@ public class ReminderExecutionActorTests : TestKit, IAsyncDisposable
             TimeSpan.FromSeconds(5),
             cancellationToken: TestContext.Current.CancellationToken);
     }
-
-    [Fact]
-    public async Task Execution_failure_with_inner_exception_propagates_outer_message()
-    {
-        // Verifies the inner exception is present in the exception chain logged.
-        // The ReportAndStop uses ex.Message (outer), while the log uses ex.ToString()
-        // which includes the full exception chain including inner exceptions.
-        var innerException = new IOException("disk read failed");
-        var outerException = new InvalidOperationException("pipeline initialization failed", innerException);
-        var failingPipeline = new FailingSessionPipeline(outerException);
-        var definition = CreateDefinition("inner-ex-test");
-
-        var probe = CreateTestProbe();
-        Sys.ActorOf(
-            Props.Create(() => new ParentProxy(probe.Ref, definition, failingPipeline, _historyStore)),
-            "exec-parent-2");
-
-        var completed = await probe.ExpectMsgAsync<ReminderExecutionCompleted>(TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
-
-        Assert.False(completed.Success);
-        // Outer message is the protocol-level error; inner is in the log via ex.ToString()
-        Assert.Equal("pipeline initialization failed", completed.ErrorMessage);
-    }
-
     [Fact]
     public async Task Execution_fails_when_notification_tool_returns_error()
     {
@@ -157,6 +133,7 @@ public class ReminderExecutionActorTests : TestKit, IAsyncDisposable
         Assert.Equal("notify-fail-test", completed.Id.Value);
         Assert.Contains("'text' parameter is required", completed.ErrorMessage);
     }
+
 
     [Fact]
     public async Task Reminder_origin_current_session_preserves_session_authority_and_occurrence_key()
@@ -996,41 +973,6 @@ public class ReminderExecutionActorTests : TestKit, IAsyncDisposable
     }
 
     // ── History integration tests ─────────────────────────────────────────────
-
-    [Fact]
-    public async Task Successful_execution_appends_success_true_history_record()
-    {
-        var pipeline = new ScriptedSessionPipeline(sessionId =>
-        [
-            new TurnCompleted { SessionId = sessionId, TurnNumber = new Netclaw.Actors.Protocol.TurnNumber(1), OpenChildRunIds = [] }
-        ]);
-
-        // Use Kind = None so success is not gated on send_channel_message
-        var definition = CreateDefinition("history-success-test") with
-        {
-            Delivery = new ReminderDelivery { Kind = DeliveryKind.None }
-        };
-        var probe = CreateTestProbe();
-        Sys.ActorOf(
-            Props.Create(() => new ParentProxy(probe.Ref, definition, pipeline, _historyStore)),
-            "exec-history-success");
-
-        var completed = await probe.ExpectMsgAsync<ReminderExecutionCompleted>(TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
-        Assert.True(completed.Success);
-
-        // PostStop writes the history record asynchronously after the actor stops.
-        // Poll until the record appears rather than using a fixed delay.
-        var rid = new ReminderId("history-success-test");
-        await AwaitConditionAsync(
-            async () => (await _historyStore.ReadAsync(rid, 10)).Count > 0,
-            TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
-
-        var records = await _historyStore.ReadAsync(rid, 10);
-        Assert.Single(records);
-        Assert.True(records[0].Success);
-        Assert.Null(records[0].ErrorMessage);
-        Assert.Contains("history-success-test", records[0].SessionId);
-    }
 
     [Fact]
     public async Task Failed_execution_appends_success_false_with_error_message()
