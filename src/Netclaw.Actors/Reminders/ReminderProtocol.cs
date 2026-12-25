@@ -474,10 +474,7 @@ public static partial class ReminderProtocol
         /// <summary>The manager stored the definition. <paramref name="NextFire"/> is null when the reminder is disabled.</summary>
         public sealed record Saved(ReminderId Id, string Title, DateTimeOffset? NextFire) : ReminderSavedResponse(Id, Title);
 
-        /// <summary>
-        /// The manager did not store the definition. A schedule failure can leave an existing reminder without its
-        /// schedule, because the manager cancels the old schedule first.
-        /// </summary>
+        /// <summary>The manager did not store the definition.</summary>
         public sealed record Rejected(ReminderId Id, string Title, ReminderSaveError Error, string Reason) : ReminderSavedResponse(Id, Title);
     }
 
