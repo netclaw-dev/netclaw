@@ -449,7 +449,7 @@ public sealed class OneShotCrashRecoveryTests : OneShotReminderTestBase
             }
         };
         var saved = await SaveAsync(rearmed);
-        Assert.True(saved.Success, saved.ErrorMessage);
+        Assert.IsType<ReminderSavedResponse.Saved>(saved);
         Assert.True(denied.FiredAt < rearmed.Schedule.FireAt, "The denied row must be older than the re-armed fire time.");
 
         // The new occurrence is acknowledged, and no history row is written for it.

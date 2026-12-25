@@ -181,16 +181,15 @@ public sealed class OneShotReadSurfaceTests : OneShotReminderTestBase
     {
         var definition = await SeedAsync("ended-toggle");
 
-        var enable = await Manager.Ask<ReminderStateResponse>(
+        var enable = await Manager.Ask<EnableReminderResponse>(
             new EnableReminderCommand(definition.Id), AskTimeout, TestContext.Current.CancellationToken);
-        var disable = await Manager.Ask<ReminderStateResponse>(
+        var disable = await Manager.Ask<DisableReminderResponse>(
             new DisableReminderCommand(definition.Id), AskTimeout, TestContext.Current.CancellationToken);
 
-        foreach (var response in new[] { enable, disable })
-        {
-            Assert.False(response.Found);
-            Assert.Contains("ended", response.ErrorMessage, StringComparison.OrdinalIgnoreCase);
-        }
+        var enableReason = Assert.IsType<EnableReminderResponse.NotFound>(enable).Reason;
+        var disableReason = Assert.IsType<DisableReminderResponse.NotFound>(disable).Reason;
+        foreach (var reason in new[] { enableReason, disableReason })
+            Assert.Contains("ended", reason, StringComparison.OrdinalIgnoreCase);
 
         Assert.Null(Definitions.Get(definition.Id));
         Assert.True(TombstoneExists(definition.Id));

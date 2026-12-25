@@ -276,7 +276,7 @@ public sealed class ReminderManagerProductionRetryTests : TestKit, IAsyncDisposa
                 Authorization: new ReminderAudienceAuthorizationContext(TrustAudience.Team, "test")),
             TimeSpan.FromSeconds(5),
             TestContext.Current.CancellationToken);
-        Assert.True(saved.Success, saved.ErrorMessage);
+        Assert.IsType<ReminderSavedResponse.Saved>(saved);
         return definition.Id;
     }
 
@@ -314,7 +314,7 @@ public sealed class ReminderManagerProductionRetryTests : TestKit, IAsyncDisposa
                 Authorization: new ReminderAudienceAuthorizationContext(TrustAudience.Team, "test")),
             TimeSpan.FromSeconds(5),
             TestContext.Current.CancellationToken);
-        Assert.True(saved.Success, saved.ErrorMessage);
+        Assert.IsType<ReminderSavedResponse.Saved>(saved);
         return definition.Id;
     }
 
