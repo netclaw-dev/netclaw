@@ -465,7 +465,7 @@ public sealed class MemoryRedesignedEvalSuiteTests : IAsyncDisposable
             TestToolExecutionContext.CreateBound("slack/thread-3", null, TrustAudience.Personal),
             CancellationToken.None);
 
-        Assert.Equal("No memories found.", normal);
+        Assert.StartsWith("No memories found.", normal);
         Assert.Contains("Old venue note", debug);
         Assert.Contains("stale=true", debug);
     }

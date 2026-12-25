@@ -209,7 +209,10 @@ public sealed class SqliteMemoryToolsTests : IAsyncDisposable
             TestToolExecutionContext.CreateBound("slack/thread-1", sessionDirectory: null, TrustAudience.Personal),
             CancellationToken.None);
 
-        Assert.Equal("No memories found.", normal);
+        Assert.StartsWith("No memories found.", normal);
+        Assert.Contains("ask for context", normal);
+        Assert.Contains("Use another source if the user requested it", normal);
+        Assert.DoesNotContain("ask for context", debug);
         Assert.Contains("Old venue note", debug);
         Assert.Contains("stale=true", debug);
     }
@@ -390,7 +393,7 @@ public sealed class SqliteMemoryToolsTests : IAsyncDisposable
             CancellationToken.None);
 
         Assert.Contains("tombstoned", result);
-        Assert.Equal("No memories found.", search);
+        Assert.StartsWith("No memories found.", search);
     }
 
     [Fact]
