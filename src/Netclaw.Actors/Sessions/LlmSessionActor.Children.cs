@@ -822,24 +822,15 @@ public sealed partial class LlmSessionActor
     private void QueueInputsHeldByThePause()
     {
         var selected = _input.SelectedInputs.Ids;
+        var (held, _, damaged) = ChildConsentPause.Split(
+            _state.GetExecutablePendingInputs().Where(input => !selected.Contains(input.InputId)));
+        foreach (var input in damaged)
+            _log.Error("Pending input {InputId} has a damaged authority", input.InputId);
         var queued = _input.RestoreWaitingInputs(
-            SplitByThePause(_state.GetExecutablePendingInputs().Where(input => !selected.Contains(input.InputId))).Held
-                .Where(input => !SessionInputFlow.IsContinuation(input) || _authorizedContinuations.Contains(input.InputId)).ToArray(),
+            held.Where(input => !SessionInputFlow.IsContinuation(input) || _authorizedContinuations.Contains(input.InputId)).ToArray(),
             _sessionId);
         if (queued > 0)
             _log.Info("Queued {HeldCount} input(s) that the child consent pause held before the restart", queued);
-    }
-
-    // The one pause filter of the recovery queue and the restart resume. The pause holds automated input and child
-    // result notices (ChildConsentPause, design D5). A damaged record gets its log line and stays pending in neither list.
-    private (InputAdmitted[] Held, InputAdmitted[] Free) SplitByThePause(IEnumerable<InputAdmitted> inputs)
-    {
-        var (valid, damaged) = SessionInputFlow.SplitByAuthority(inputs);
-        foreach (var input in damaged)
-            _log.Error("Pending input {InputId} has a damaged authority", input.InputId);
-        var held = valid.ToLookup(static pair => ChildConsentPause.Holds(pair.Authority, isChildNotice: pair.Input.ChildNotice is not null),
-            static pair => pair.Input);
-        return ([.. held[true]], [.. held[false]]);
     }
 
     private sealed record StartHeldInputs : INoSerializationVerificationNeeded;

@@ -524,7 +524,7 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
 
             if (IsRestartResume(cmd))
             {
-                QueueRestartResume(cmd);
+                ResumeAfterRestart(cmd, turnRuns: true);
                 return;
             }
 
@@ -973,7 +973,7 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
 
             if (IsRestartResume(cmd))
             {
-                QueueRestartResume(cmd);
+                ResumeAfterRestart(cmd, turnRuns: true);
                 return;
             }
 
@@ -2229,8 +2229,14 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
             return;
         }
 
-        if (TryCloseExpiredRestartWork(cmd) || TryResumeInterruptedInput(cmd))
+        if (TryCloseExpiredRestartWork(cmd))
             return;
+
+        if (IsRestartResume(cmd))
+        {
+            ResumeAfterRestart(cmd, turnRuns: false);
+            return;
+        }
 
         if (TryRejectIncompatibleInput(cmd.MediaReferences, cmd.Source))
             return;
@@ -2578,34 +2584,6 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
         TransitionTo(SessionPhase.Processing);
     }
 
-    // The restart reminder arrives while a turn runs, for example the turn of an orphan notice that recovery started.
-    // The one resume path then queues each pending input that no turn selected, and the normal drain runs them after
-    // the running turn, in admission order. The queue keeps one copy of an input that recovery queued already.
-    // No turn of this message runs: each queued input runs later under its own recorded source. So the reply is
-    // RestartResumeNotNeeded, and a caller on the Reminder-origin route (#2491) settles at once. This message resumes
-    // no leading input, so a damaged pending input gets no nack. The session logs it and keeps it pending (#2576).
-    private void QueueRestartResume(SendUserMessage cmd)
-    {
-        var selected = _input.SelectedInputs.Ids;
-        var queued = QueueValidWaitingInputs(
-            cmd, _state.GetExecutablePendingInputs().Where(input => !selected.Contains(input.InputId)));
-        if (queued > 0)
-            _execution.ClearRestartReminderEligibility();
-        _log.Info("restart_resume_queued count={QueuedCount} phase={Phase}", queued, _phase.Current);
-        ReplyRestartResumeNotNeeded();
-    }
-
-    // RestoreWaitingInputs throws for a damaged authority record. A damaged input never runs, so the session logs it,
-    // keeps it pending in the journal, and queues only the valid inputs (#2576).
-    private int QueueValidWaitingInputs(SendUserMessage cmd, IEnumerable<InputAdmitted> waiting)
-    {
-        var (valid, damaged) = SessionInputFlow.SplitByAuthority(waiting);
-        foreach (var input in damaged)
-            _log.Error("Restart reminder {ReminderId}: pending input {InputId} has a damaged authority",
-                cmd.Source?.ReminderId, input.InputId);
-        return _input.RestoreWaitingInputs(valid.Select(static pair => pair.Input).ToArray(), _sessionId);
-    }
-
     // The restart reminder is not an input. It only resumes inputs that the journal already holds.
     private static bool IsRestartResume(SendUserMessage cmd)
         => IsRestartReminder(cmd, SessionExecutionLifetime.RestartReminderInstruction);
@@ -2681,71 +2659,76 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
         Sender.Tell(new RestartResumeNotNeeded(_sessionId));
     }
 
-    private bool TryResumeInterruptedInput(SendUserMessage cmd)
+    // RestartResume.Decide owns the rule. This method collects the actor-local facts and executes the decision.
+    // Only StartsTurn runs a turn for this message. Each other ack is RestartResumeNotNeeded, so a caller on the
+    // Reminder-origin route (#2491) settles at once.
+    private void ResumeAfterRestart(SendUserMessage cmd, bool turnRuns)
     {
-        if (!IsRestartResume(cmd))
-            return false;
-
-        // The approval check comes before the resume. An open approval owns the next turn: the answer ends the wait,
-        // and the inputs that wait behind it are queued already (RestoreWaitingInputs). A resume now would start a
-        // model turn while the tool batch is parked. No turn runs for this message.
-        if (_toolWorkflow.HasParkedApprovals())
+        var paused = _toolWorkflow.IsChildConsentPaused;
+        var decision = RestartResume.Decide(_state, new ResumeAfterRestart(
+            _sessionId, turnRuns, _toolWorkflow.HasParkedApprovals(), paused,
+            _input.SelectedInputs.Ids, _authorizedContinuations, NowMs()));
+        foreach (var input in decision.Damaged)
         {
-            AckRestartResumeNoOp(cmd);
-            return true;
+            if (paused && !turnRuns)
+                _log.Error("Pending input {InputId} has a damaged authority", input.InputId);
+            else
+                _log.Error("Restart reminder {ReminderId}: pending input {InputId} has a damaged authority",
+                    cmd.Source?.ReminderId, input.InputId);
         }
 
-        var pending = _state.GetExecutablePendingInputs();
-        // N1 (durable-child-park-recovery): an open parked request holds automated input and child notices, also the
-        // continuation of an automation turn. The reminder starts no turn for them. They run after the last answer.
-        // Recovery leaves a held continuation out of the queue, so this fresh reminder queues it (#2659 design D3), and
-        // the journal keeps that authority for a recovery after a passivation.
-        if (_toolWorkflow.IsChildConsentPaused)
+        // The queue keeps one copy of an input that recovery queued already.
+        var queued = _input.RestoreWaitingInputs(decision.Queue, _sessionId);
+        if (decision.Events.Count > 0)
+            PersistAll(decision.Events, committed => _authorizedContinuations.Add(committed.InputId));
+
+        switch (decision.Outcome)
         {
-            var (held, free) = SplitByThePause(pending);
-            AuthorizeHeldContinuations(held);
-            pending = free;
-        }
-        if (pending.Count == 0)
-        {
-            AckRestartResumeNoOp(cmd);
-            return true;
+            case RestartResumeOutcome.WaitsForTurn:
+                if (queued > 0)
+                    _execution.ClearRestartReminderEligibility();
+                _log.Info("restart_resume_queued count={QueuedCount} phase={Phase}", queued, _phase.Current);
+                ReplyRestartResumeNotNeeded();
+                return;
+            case RestartResumeOutcome.NothingToResume:
+                AckRestartResumeNoOp(cmd);
+                return;
+            case RestartResumeOutcome.Refused refused:
+                _log.Warning(
+                    "Restart reminder {ReminderId} cannot restore session {SessionId}: {Reason}.",
+                    cmd.Source!.ReminderId,
+                    _sessionId.Value,
+                    refused.Reason);
+                TryReplyNack("The interrupted input authority is invalid.");
+                return;
+            case RestartResumeOutcome.StartsTurn turn:
+                StartResumedTurn(cmd, turn);
+                return;
         }
 
-        // One turn serves one requester. The resume takes the leading inputs of the first requester. The other inputs
-        // wait in the queue and run in their own turns, in admission order.
-        var restartContext = _execution.ValidateRestartResume(pending);
-        if (restartContext.Context is not { } firstContext)
-        {
-            _log.Warning(
-                "Restart reminder {ReminderId} cannot restore session {SessionId}: {Reason}.",
-                cmd.Source!.ReminderId,
-                _sessionId.Value,
-                restartContext.Reason ?? "invalid stored authority");
-            TryReplyNack("The interrupted input authority is invalid.");
-            return true;
-        }
+        throw new InvalidOperationException("Unknown restart resume outcome.");
+    }
 
-        var waiting = pending.Skip(restartContext.ResumeCount).ToArray();
-        pending = pending.Take(restartContext.ResumeCount).ToArray();
+    private void StartResumedTurn(SendUserMessage cmd, RestartResumeOutcome.StartsTurn turn)
+    {
         _execution.ClearRestartReminderEligibility();
-        _input.ActivateRecoveredInput(cmd.Source, firstContext, _trustContextDeriver);
+        _input.ActivateRecoveredInput(cmd.Source, turn.Authority, _trustContextDeriver);
         UpdateCrashContext();
         _toolWorkflow.StartTurn();
         SetSystemPrompt();
         PrepareFreshTurnState();
 
-        if (TryResumeSlashCommand(pending))
+        if (TryResumeSlashCommand(turn.Leading))
         {
             // A rejected slash command keeps the session in Ready. The close of its input then starts the queue
             // (RejectSlashCommand), so the other requesters are queued in each phase (#2587).
-            QueueValidWaitingInputs(cmd, waiting);
-            return true;
+            _input.RestoreWaitingInputs(turn.Behind, _sessionId);
+            return;
         }
 
-        foreach (var message in _input.ResumePendingInputs(pending))
+        foreach (var message in _input.ResumePendingInputs(turn.Leading))
             _state = _state with { History = _state.History.Add(message) };
-        QueueValidWaitingInputs(cmd, waiting);
+        _input.RestoreWaitingInputs(turn.Behind, _sessionId);
 
         _modelContext.ResetForNewTurn();
         _input.ResetOverflowRetry();
@@ -2753,22 +2736,9 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
         TryReplyAck();
         var recallQuery = string.Join(
             '\n',
-            pending.Select(static item => item.ExecutableText ?? item.UserMessage.Content ?? string.Empty));
+            turn.Leading.Select(static item => item.ExecutableText ?? item.UserMessage.Content ?? string.Empty));
         FireInitialTurnLlmCall(recallQuery);
         TransitionTo(SessionPhase.Processing);
-        return true;
-    }
-
-    private void AuthorizeHeldContinuations(IReadOnlyList<InputAdmitted> held)
-    {
-        var selected = _input.SelectedInputs.Ids;
-        var continuations = held.Where(input => SessionInputFlow.IsContinuation(input) && !selected.Contains(input.InputId)).ToArray();
-        _input.RestoreWaitingInputs(continuations, _sessionId);
-        var authorized = continuations.Where(input => !_authorizedContinuations.Contains(input.InputId))
-            .Select(input => new ContinuationAuthorized { SessionId = _sessionId, InputId = input.InputId, AuthorizedAtMs = NowMs() })
-            .ToArray();
-        if (authorized.Length > 0)
-            PersistAll(authorized, committed => _authorizedContinuations.Add(committed.InputId));
     }
 
     private bool TryResumeSlashCommand(IReadOnlyList<InputAdmitted> pending)

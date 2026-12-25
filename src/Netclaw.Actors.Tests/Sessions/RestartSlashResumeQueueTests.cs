@@ -269,21 +269,13 @@ public sealed class RestartSlashResumeQueueTests : ApprovalWaitTestBase
     /// <item>The session does not throw. An actor restart logs an Error event with a cause.</item>
     /// </list>
     /// A layout gives the pending inputs in admission order. A, B and C are Alice, Bob and Carol. The "!" prefix marks
-    /// a damaged input.
+    /// a damaged input. <c>RestartResumeTests</c> proves the rule for each layout. These rows prove each path in the actor.
     /// </summary>
     [Theory]
-    [InlineData(ResumePath.Ready, "A !A", false)]
-    [InlineData(ResumePath.Ready, "A B !C", false)]
     [InlineData(ResumePath.Ready, "A !C B", false)]
     [InlineData(ResumePath.Ready, "!A B", true)]
-    [InlineData(ResumePath.Slash, "A !A", false)]
-    [InlineData(ResumePath.Slash, "A B !C", false)]
     [InlineData(ResumePath.Slash, "A !C B", false)]
-    [InlineData(ResumePath.Slash, "!A B", true)]
-    [InlineData(ResumePath.Processing, "A !A", false)]
-    [InlineData(ResumePath.Processing, "A B !C", false)]
     [InlineData(ResumePath.Processing, "A !C B", false)]
-    [InlineData(ResumePath.Processing, "!A B", false)]
     public async Task A_damaged_pending_input_stays_pending_and_the_valid_inputs_run(ResumePath path, string layout, bool nack)
     {
         // Arrange
