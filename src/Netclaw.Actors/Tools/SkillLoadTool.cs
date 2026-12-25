@@ -128,29 +128,29 @@ public sealed partial class SkillLoadTool : NetclawTool<SkillLoadTool.Params>
             return $"Skill '{name}' has an unsupported content source.";
 
         var decision = SkillActivationRouter.Resolve(skill);
-        if (decision.IsError)
-            return decision.ErrorMessage!;
+        if (decision is SkillActivationDecision.Invalid invalid)
+            return invalid.Reason;
 
-        if (decision.Path == SkillActivationPath.Routed)
+        if (decision is SkillActivationDecision.Routed routed)
         {
             if (_subAgentRegistry is null || _subAgentSpawner is null)
             {
-                return $"Skill '{name}' routes to subagent '{decision.RoutedSubagent}', but routed skill execution is unavailable in this runtime.";
+                return $"Skill '{name}' routes to subagent '{routed.Subagent}', but routed skill execution is unavailable in this runtime.";
             }
 
             _subAgentLoader?.SyncInto(_subAgentRegistry);
 
             if (string.IsNullOrWhiteSpace(args.Task))
             {
-                return $"Skill '{name}' routes to subagent '{decision.RoutedSubagent}'. Provide a non-empty task when invoking skill_load for this skill.";
+                return $"Skill '{name}' routes to subagent '{routed.Subagent}'. Provide a non-empty task when invoking skill_load for this skill.";
             }
 
-            var profile = _subAgentRegistry.TryGetByName(decision.RoutedSubagent!);
+            var profile = _subAgentRegistry.TryGetByName(routed.Subagent);
             if (profile is null)
-                return SkillActivationRouter.UnknownTargetError(skill.Name, decision.RoutedSubagent!);
+                return SkillActivationRouter.UnknownTargetError(skill.Name, routed.Subagent);
 
             if (profile.Visibility != SubAgentVisibility.UserFacing)
-                return SkillActivationRouter.InternalTargetError(skill.Name, decision.RoutedSubagent!);
+                return SkillActivationRouter.InternalTargetError(skill.Name, routed.Subagent);
 
             string routedContent;
             string routedBody;
