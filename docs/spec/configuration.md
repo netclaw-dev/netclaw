@@ -289,7 +289,11 @@ Configuration for first-party tool execution.
 `netclaw init` writes only the posture: `Security.DeploymentPosture`,
 `Security.ShellExecutionMode`, `Security.StrictDefaults`, and `Tools.ShellMode`. It does not
 write `Tools.AudienceProfiles` or any other default list. A second `netclaw init` replaces the
-`Tools` section, so it deletes stored profiles; it does not write the defaults again.
+`Tools` section, so it deletes stored profiles; it does not write the defaults again. The posture
+and audience resets in `netclaw config` also delete stored profiles.
+
+The `Tools` and `Security` sections are optional. Without `Security`, the daemon uses the strictest
+defaults: the Public posture with the shell off. `netclaw doctor` reports that as a warning.
 
 The daemon computes each value in `Tools` in this order (`PolicyConfiguration.Bind`, at
 startup; the result is process-wide):
@@ -483,7 +487,6 @@ Slack Socket Mode channel configuration.
 {
   "Slack": {
     "Enabled": true,
-    "SocketMode": true,
     "MentionOnly": true,
     "DefaultChannelName": "openclaw"
   }
@@ -496,7 +499,7 @@ Slack Socket Mode channel configuration.
 | `SocketMode` | bool | `true` | Slack transport mode. MVP supports Socket Mode only. |
 | `BotToken` | string? | `null` | Slack bot token (`xoxb-...`). Store in `secrets.json`. |
 | `AppToken` | string? | `null` | Slack app-level token (`xapp-...`). Required for Socket Mode. Store in `secrets.json`. |
-| `DefaultChannelId` | string? | `null` | Optional fixed channel ID filter. |
+| `DefaultChannelId` | string? | `null` | Optional extra allowed channel ID, beside `AllowedChannelIds`. The setup wizard and the channel editor do not write it. |
 | `DefaultChannelName` | string? | `null` | Optional channel name resolved to channel ID at startup. |
 | `MentionOnly` | bool | `true` | If true, plain `message` events are ignored unless the bot is mentioned. |
 | `AllowDirectMessages` | bool | `false` | If true, DM messages do not require mention. |

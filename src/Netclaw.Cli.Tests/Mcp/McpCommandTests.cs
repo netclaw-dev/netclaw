@@ -802,6 +802,47 @@ public sealed class McpCommandTests : IDisposable
         Assert.False(servers["memorizer"].Enabled);
     }
 
+    [Theory]
+    [InlineData("stdio", "npx", "Command")]
+    [InlineData("http", "https://mcp.example.test/mcp", "Url")]
+    public async Task Add_WritesNoNullFields(string transport, string target, string targetKey)
+    {
+        Assert.Equal(0, await McpCommand.RunAsync(
+            ["mcp", "add", "--transport", transport, "memorizer", target], _paths, output: _output));
+
+        using var config = JsonDocument.Parse(File.ReadAllText(_paths.NetclawConfigPath));
+        var entry = config.RootElement.GetProperty("McpServers").GetProperty("memorizer");
+        Assert.Equal(["Transport", targetKey, "Enabled"], entry.EnumerateObject().Select(static property => property.Name));
+    }
+
+    // A toggle keeps each other key, also in the spelling of a hand-written entry. It writes the exact
+    // name "Enabled", because a later `mcp add` reads that name to keep a disabled server disabled.
+    [Fact]
+    public async Task Toggle_ChangesOnlyTheEnabledKey()
+    {
+        File.WriteAllText(_paths.NetclawConfigPath,
+            """
+            {
+              "configVersion": 1,
+              "McpServers": { "memorizer": { "transport": "http", "url": "https://mcp.example.test/mcp", "enabled": true } }
+            }
+            """);
+
+        Assert.Equal(0, await McpCommand.RunAsync(["mcp", "disable", "memorizer"], _paths, output: _output));
+
+        using (var config = JsonDocument.Parse(File.ReadAllText(_paths.NetclawConfigPath)))
+        {
+            var entry = config.RootElement.GetProperty("McpServers").GetProperty("memorizer");
+            Assert.Equal(["Enabled", "transport", "url"], entry.EnumerateObject().Select(static property => property.Name).Order(StringComparer.Ordinal));
+            Assert.Equal("http", entry.GetProperty("transport").GetString());
+            Assert.Equal("https://mcp.example.test/mcp", entry.GetProperty("url").GetString());
+        }
+
+        Assert.Equal(0, await McpCommand.RunAsync(
+            ["mcp", "add", "--transport", "http", "memorizer", "https://other.example.test/mcp"], _paths, output: _output));
+        Assert.False(McpCommand.LoadMcpServers(_paths)["memorizer"].Enabled);
+    }
+
     [Fact]
     public async Task Enable_TogglesEnabled()
     {

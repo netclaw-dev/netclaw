@@ -57,6 +57,19 @@ public sealed class SkillCommandTests : IDisposable
     private Task<int> RunSyncAsync(DaemonApi? daemonApi)
         => SkillCommand.RunAsync(["skill", "sync"], _paths, daemonApi, output: _output);
 
+    [Fact]
+    public async Task Source_add_writes_no_null_fields()
+    {
+        var skills = Path.Combine(_dir.Path, "team-skills");
+        Directory.CreateDirectory(skills);
+
+        Assert.Equal(0, await SkillCommand.RunAsync(["skill", "source", "add", "team", "--path", skills], _paths, daemonApi: null, output: _output));
+
+        var saved = File.ReadAllText(_paths.NetclawConfigPath);
+        Assert.Contains("team-skills", saved, StringComparison.Ordinal);
+        Assert.DoesNotContain("null", saved, StringComparison.Ordinal);
+    }
+
     // ── Success paths ─────────────────────────────────────────────────
 
     [Fact]
