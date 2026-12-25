@@ -7,6 +7,7 @@ using System.Text;
 using System.Net;
 using System.Text.Json;
 using Microsoft.Extensions.Configuration;
+using Netclaw.Cli.Config;
 using Netclaw.Cli.Daemon;
 using Netclaw.Cli.Mcp;
 using Netclaw.Configuration;
@@ -1175,6 +1176,32 @@ public sealed class McpCommandTests : IDisposable
         var overrides = doc.RootElement.GetProperty("Tools").GetProperty("AudienceProfiles")
             .GetProperty("Personal").GetProperty("ApprovalPolicy").GetProperty("ToolOverrides");
         Assert.Equal("Approval", overrides.GetProperty("dropbox/copy").GetString());
+    }
+
+    [Theory]
+    [InlineData("--audience", "team")]
+    [InlineData]
+    public async Task Tools_Snapshot_KeepsTheGrantsOfOtherServers(params string[] audience)
+    {
+        File.WriteAllText(_paths.NetclawConfigPath, """
+        {
+          "configVersion": 1,
+          "Tools": { "AudienceProfiles": { "Team": {
+            "McpServersMode": "Allowlist",
+            "AllowedMcpServers": [ "dropbox", "github" ],
+            "McpServerToolGrants": { "github": [ "read_issue" ], "Dropbox": [ "old" ] }
+          } } }
+        }
+        """);
+        var daemonApi = ToolsDaemonApi("dropbox", "copy", "delete");
+
+        var exitCode = await McpCommand.RunAsync(["mcp", "tools", "dropbox", "--snapshot", .. audience], _paths, daemonApi, _output);
+
+        Assert.Equal(0, exitCode);
+        // The daemon permits each tool of an allowed server that has no grant entry.
+        var grants = ConfigFileHelper.LoadToolConfig(_paths).AudienceProfiles.Team.McpServerToolGrants!;
+        Assert.Equal(["dropbox: copy, delete", "github: read_issue"], grants
+            .Select(static grant => $"{grant.Key.ToLowerInvariant()}: {string.Join(", ", grant.Value)}").Order(StringComparer.Ordinal));
     }
 
     [Fact]
