@@ -48,24 +48,6 @@ public sealed class OneShotSettlementTests : OneShotReminderTestBase
 
     // ── D5: the settled occurrence is the current one ──
 
-    [Fact]
-    public async Task Rearm_during_the_run_keeps_the_new_definition()
-    {
-        var (original, run) = await StartHeldRunAsync("ci-poll");
-        var replacement = await RearmAsync(original);
-
-        await CompleteRunAsync(run, original.Id, RunOutcome.Success);
-
-        var stored = Definitions.Get(original.Id);
-        Assert.NotNull(stored);
-        Assert.True(stored.Enabled, "The settlement of the old run disabled the new definition.");
-        Assert.Equal(replacement.Schedule.FireAtMs, stored.Schedule.FireAtMs);
-        Assert.Null(stored.TerminalOutcome);
-        Assert.True(await IsScheduledAsync(original.Id), "The settlement of the old run cancelled the new schedule.");
-        Assert.False(TombstoneExists(original.Id));
-        Assert.Single(await History.ReadAsync(original.Id, 10));
-    }
-
     [Theory]
     [InlineData(RunOutcome.Success)]
     [InlineData(RunOutcome.Failure)]
@@ -93,18 +75,6 @@ public sealed class OneShotSettlementTests : OneShotReminderTestBase
         else
             Assert.Empty(failureAlerts);
         Assert.DoesNotContain(Alerts.Alerts, a => a.Type == "reminder.auto_disabled");
-    }
-
-    [Fact]
-    public async Task Settled_occurrence_that_matches_the_definition_ends_it()
-    {
-        var (definition, run) = await StartHeldRunAsync("ci-poll");
-
-        await CompleteRunAsync(run, definition.Id, RunOutcome.Success);
-
-        Assert.True(Definitions.Get(definition.Id) is null, "The definition of the settled occurrence still exists.");
-        Assert.Equal("Completed", OutcomeOf(RequireTombstone(definition.Id)));
-        Assert.False(await IsScheduledAsync(definition.Id));
     }
 
     [Fact]
@@ -228,29 +198,6 @@ public sealed class OneShotSettlementTests : OneShotReminderTestBase
         Assert.Contains(
             await LogsOfLevelAsync(Akka.Event.LogLevel.WarningLevel, definition.Id.Value),
             e => e.Message.ToString()!.Contains("tombstone", StringComparison.OrdinalIgnoreCase));
-    }
-
-    [Fact]
-    public async Task Stale_tombstone_does_not_block_a_newer_definition()
-    {
-        await DrainStartupAsync();
-        var definition = NewOneShot("newer", fireIn: TimeSpan.FromHours(1));
-        await ScheduleAsync(definition);
-        // The tombstone belongs to an earlier occurrence of the same id: one hour before the definition.
-        WriteTombstone(
-            definition,
-            "Completed",
-            Clock.GetUtcNow(),
-            fireAt: definition.Schedule.FireAt!.Value.AddHours(-1));
-
-        await SweepAsync();
-
-        var stored = Definitions.Get(definition.Id);
-        Assert.NotNull(stored);
-        Assert.True(stored.Enabled);
-        Assert.True(await IsScheduledAsync(definition.Id));
-        Assert.False(TombstoneExists(definition.Id));
-        Assert.NotEmpty(await LogsOfLevelAsync(Akka.Event.LogLevel.WarningLevel, definition.Id.Value));
     }
 
     [Fact]

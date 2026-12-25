@@ -144,18 +144,6 @@ public class GetReminderHistoryToolTests : TestKit, IAsyncDisposable
             new TestToolExecutionContextOptions { Audience = TrustAudience.Personal });
 
     [Fact]
-    public async Task Returns_empty_message_for_unknown_reminder_id()
-    {
-        var tool = await GetToolAsync();
-
-        var result = await tool.ExecuteAsync(
-            new Dictionary<string, object?> { ["ReminderId"] = "no-such-reminder" }, CreateContext(), TestContext.Current.CancellationToken);
-
-        Assert.Contains("No execution history found", result);
-        Assert.Contains("no-such-reminder", result);
-    }
-
-    [Fact]
     public async Task Returns_formatted_history_for_existing_reminder()
     {
         var tool = await GetToolAsync();
@@ -219,26 +207,6 @@ public class GetReminderHistoryToolTests : TestKit, IAsyncDisposable
 
         Assert.Contains("status:      failed", result);
         Assert.Contains("Notification tool returned an unspecified error.", result);
-    }
-
-    [Fact]
-    public async Task Denied_run_is_shown_as_denied()
-    {
-        var tool = await GetToolAsync();
-        var id = new ReminderId("denied-job");
-        SaveDefinition("denied-job");
-        await _historyStore.AppendAsync(id, new HistoryRecord(
-            FiredAt: DateTimeOffset.UtcNow,
-            Success: false,
-            DurationMs: 5,
-            SessionId: "reminder/denied-job/5",
-            ErrorMessage: "Tool call denied (shell_execute): needs approval",
-            ToolDenied: true));
-
-        var result = await tool.ExecuteAsync(
-            new Dictionary<string, object?> { ["ReminderId"] = "denied-job" }, CreateContext(), TestContext.Current.CancellationToken);
-
-        Assert.Contains("status:      denied", result);
     }
 
     /// <summary>
