@@ -5,6 +5,8 @@
 // -----------------------------------------------------------------------
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Netclaw.Actors.Channels;
+using Netclaw.Cli.Tests.Tui.Config;
 using Netclaw.Cli.Tui;
 using Netclaw.Cli.Tui.Sections;
 using Netclaw.Cli.Tui.Wizard;
@@ -111,11 +113,34 @@ public sealed class WizardConfigBuilderTests : WizardStepTestBase
 
         var slack = (Dictionary<string, object>)config["Slack"];
         Assert.Equal(true, slack["Enabled"]);
-        Assert.Equal(true, slack["SocketMode"]);
         Assert.Equal(true, slack["AllowDirectMessages"]);
         Assert.Equal("C123", ((string[])slack["AllowedChannelIds"])[0]);
-        Assert.Equal("C123", slack["DefaultChannelId"]);
         Assert.Equal("U789", ((string[])slack["AllowedUserIds"])[0]);
+    }
+
+    // The daemon must admit each listed channel without the copies of defaults that init wrote before.
+    [Fact]
+    public void Channel_sections_hold_no_default_copies_and_the_daemon_admits_each_listed_channel()
+    {
+        new WizardConfigBuilder(Context.Paths)
+        {
+            Slack = new SlackConfigSection { Enabled = true, AllowedChannelIds = ["C1", "C2"] },
+            Discord = new DiscordConfigSection { Enabled = true, AllowedChannelIds = ["D1", "D2"] },
+            Mattermost = new MattermostConfigSection { Enabled = true, AllowedChannelIds = ["M1", "M2"] }
+        }.WriteConfigFile();
+
+        var text = File.ReadAllText(Context.Paths.NetclawConfigPath);
+        Assert.DoesNotContain("DefaultChannelId", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("SocketMode", text, StringComparison.Ordinal);
+
+        var access = DaemonChannelAccess.Load(Context.Paths);
+        Assert.True(access.Slack.SocketMode);
+        Assert.All((string[])["C1", "C2"], id => Assert.True(access.Allows(ChannelType.Slack, id)));
+        Assert.All((string[])["D1", "D2"], id => Assert.True(access.Allows(ChannelType.Discord, id)));
+        Assert.All((string[])["M1", "M2"], id => Assert.True(access.Allows(ChannelType.Mattermost, id)));
+        Assert.All(
+            (ChannelType[])[ChannelType.Slack, ChannelType.Discord, ChannelType.Mattermost],
+            type => Assert.False(access.Allows(type, "not-listed")));
     }
 
     [Fact]
@@ -139,7 +164,6 @@ public sealed class WizardConfigBuilderTests : WizardStepTestBase
             Discord = new DiscordConfigSection
             {
                 Enabled = true,
-                DefaultChannelId = "129847561203948576",
                 AllowedChannelIds = ["129847561203948576"],
                 AllowDirectMessages = true,
                 AllowedUserIds = ["130111223344556677"],
@@ -151,7 +175,6 @@ public sealed class WizardConfigBuilderTests : WizardStepTestBase
 
         var discord = (Dictionary<string, object>)config["Discord"];
         Assert.Equal(true, discord["Enabled"]);
-        Assert.Equal("129847561203948576", discord["DefaultChannelId"]);
         Assert.Equal(true, discord["AllowDirectMessages"]);
         Assert.Equal("129847561203948576", ((string[])discord["AllowedChannelIds"])[0]);
         Assert.Equal("130111223344556677", ((string[])discord["AllowedUserIds"])[0]);
@@ -180,7 +203,6 @@ public sealed class WizardConfigBuilderTests : WizardStepTestBase
                 Enabled = true,
                 ServerUrl = "https://mm.example.com",
                 CallbackUrl = "http://netclaw-host:5199/api/mattermost/actions",
-                DefaultChannelId = "4xp9p3onpins8",
                 AllowedChannelIds = ["4xp9p3onpins8"],
                 AllowDirectMessages = true,
                 AllowedUserIds = ["9rp7q1abcdef"],
@@ -194,7 +216,6 @@ public sealed class WizardConfigBuilderTests : WizardStepTestBase
         Assert.Equal(true, mattermost["Enabled"]);
         Assert.Equal("https://mm.example.com", mattermost["ServerUrl"]);
         Assert.Equal("http://netclaw-host:5199/api/mattermost/actions", mattermost["CallbackUrl"]);
-        Assert.Equal("4xp9p3onpins8", mattermost["DefaultChannelId"]);
         Assert.Equal(true, mattermost["AllowDirectMessages"]);
         Assert.Equal("4xp9p3onpins8", ((string[])mattermost["AllowedChannelIds"])[0]);
         Assert.Equal("9rp7q1abcdef", ((string[])mattermost["AllowedUserIds"])[0]);

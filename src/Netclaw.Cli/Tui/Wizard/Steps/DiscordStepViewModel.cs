@@ -198,7 +198,6 @@ public sealed class DiscordStepViewModel : IWizardStepViewModel, IChannelAdapter
         builder.Discord = new DiscordConfigSection
         {
             Enabled = true,
-            DefaultChannelId = resolvedChannelIds.FirstOrDefault(),
             AllowedChannelIds = resolvedChannelIds.Count > 0 ? resolvedChannelIds : null,
             AllowDirectMessages = AllowDirectMessages,
             AllowedUserIds = userIds.Count > 0 ? userIds : null,

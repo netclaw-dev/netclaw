@@ -239,7 +239,6 @@ public sealed class MattermostStepViewModel : IWizardStepViewModel, IChannelAdap
             Enabled = true,
             ServerUrl = string.IsNullOrWhiteSpace(ServerUrl) ? null : ServerUrl.Trim(),
             CallbackUrl = string.IsNullOrWhiteSpace(CallbackUrl) ? null : CallbackUrl.Trim(),
-            DefaultChannelId = resolvedChannelIds.FirstOrDefault(),
             AllowedChannelIds = resolvedChannelIds.Count > 0 ? resolvedChannelIds : null,
             AllowDirectMessages = AllowDirectMessages,
             AllowedUserIds = userIds.Count > 0 ? userIds : null,

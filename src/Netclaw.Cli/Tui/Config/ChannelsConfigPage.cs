@@ -12,6 +12,7 @@ using R3;
 using Termina.Extensions;
 using Termina.Input;
 using Termina.Layout;
+using Termina.Pages;
 using Termina.Reactive;
 using Termina.Rendering;
 using Termina.Terminal;
@@ -20,6 +21,10 @@ namespace Netclaw.Cli.Tui.Config;
 
 public sealed class ChannelsConfigPage : ReactivePage<ChannelsConfigViewModel>
 {
+    // One editor for the session. With a new editor for each visit, a lookup of the old one would write its
+    // own list and undo an edit of the new one.
+    internal const NavigationBehavior RouteBehavior = NavigationBehavior.PreserveState;
+
     private DynamicLayoutNode? _contentNode;
     private DynamicLayoutNode? _helpTextNode;
     private DynamicLayoutNode? _keyBindingsNode;
@@ -30,9 +35,11 @@ public sealed class ChannelsConfigPage : ReactivePage<ChannelsConfigViewModel>
     private ChannelType? _credentialInputAdapter;
     private readonly CompositeDisposable _stepSubs = [];
 
-    protected override void OnBound()
+    // The route keeps this page. Termina binds it only once and ends its subscriptions when the operator
+    // leaves, so each visit must subscribe again.
+    public override void OnNavigatedTo()
     {
-        base.OnBound();
+        base.OnNavigatedTo();
 
         ViewModel.Input.OfType<IInputEvent, KeyPressed>()
             .Subscribe(HandleKeyPress)
@@ -528,8 +535,7 @@ public sealed class ChannelsConfigPage : ReactivePage<ChannelsConfigViewModel>
         if (keyInfo.Key == ConsoleKey.Enter)
         {
             StageSingleInput();
-            // Fire-and-forget: the add resolves channels against the platform API, so it runs async
-            // off the loop (ViewModel serializes the write). Blocking here would freeze the TUI.
+            // Fire-and-forget: the add is saved here, and the lookup of the names then runs off the loop.
             _ = ViewModel.AddChannelFromInputAsync();
             return;
         }
@@ -612,9 +618,7 @@ public sealed class ChannelsConfigPage : ReactivePage<ChannelsConfigViewModel>
                 ViewModel.MoveResetConfirmation(1);
                 break;
             case ConsoleKey.Enter:
-                // Fire-and-forget: the reset cancels-and-awaits any in-flight label refresh before
-                // writing, so it runs async off the loop (ViewModel serializes the write).
-                _ = ViewModel.ResetConfirmationFromInputAsync();
+                ViewModel.ApplyResetConfirmation();
                 break;
         }
     }

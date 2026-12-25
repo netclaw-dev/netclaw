@@ -191,6 +191,24 @@ public sealed class ConfigEditorSessionTests : IDisposable
         Assert.Equal("stored-slack-token", ConfigFileHelper.DecryptIfEncrypted(_paths, slackToken?.ToString()));
     }
 
+    // netclaw.json has the access rules. After a failure the screen says "not saved", so no rule may be in the file.
+    [Fact]
+    public void Save_that_cannot_write_the_secrets_leaves_the_config_unchanged()
+    {
+        const string config = """{ "configVersion": 1 }""";
+        File.WriteAllText(_paths.NetclawConfigPath, config);
+        File.WriteAllText(_paths.SecretsPath, """{ "configVersion": 1 }""");
+        var session = new ConfigEditorSession(_paths);
+        session.Apply(new SectionContribution(
+            [new SectionFieldAction("Slack.Enabled", SectionFieldActionKind.Set, true)],
+            [new SectionSecretAction("Slack.BotToken", SectionSecretActionKind.Set, new SensitiveString("made-up"))]));
+        File.WriteAllText(_paths.SecretsPath, "{ broken");
+
+        Assert.ThrowsAny<Exception>(session.Save);
+
+        Assert.Equal(config, File.ReadAllText(_paths.NetclawConfigPath));
+    }
+
     [Fact]
     public void Save_ReplaysSecretActionsAgainstLatestFileAndPreservesMcpTokenRefresh()
     {
@@ -302,6 +320,65 @@ public sealed class ConfigEditorSessionTests : IDisposable
             [
                 new SectionSecretAction("Search.BraveApiKey", SectionSecretActionKind.Set, new SensitiveString("new-brave-key"))
             ])));
+    }
+
+    // The screen says "not saved", so secrets.json must not have the new token.
+    [Theory]
+    [InlineData(null)]
+    [InlineData("""{ "configVersion": 1, "Slack": { "BotToken": "old" } }""")]
+    public void Save_that_cannot_write_the_config_file_restores_the_secrets(string? secrets)
+    {
+        File.WriteAllText(_paths.NetclawConfigPath, """{ "configVersion": 1 }""");
+        if (secrets is not null)
+            File.WriteAllText(_paths.SecretsPath, secrets);
+        var session = SessionWithNewToken();
+
+        using (BlockWritesOfTheConfigFileOnly())
+            Assert.True(Record.Exception(session.Save) is IOException or UnauthorizedAccessException);
+
+        Assert.Equal(secrets, File.Exists(_paths.SecretsPath) ? File.ReadAllText(_paths.SecretsPath) : null);
+        if (secrets is not null && !OperatingSystem.IsWindows())
+            Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(_paths.SecretsPath));
+    }
+
+    [Fact]
+    public void Save_keeps_the_changes_that_another_process_made_after_the_read()
+    {
+        const string changedConfig = """{ "configVersion": 1, "Slack": { "AllowedChannelIds": ["C111"] } }""";
+        const string changedSecrets = """{ "configVersion": 1, "Slack": { "BotToken": "newer" } }""";
+        File.WriteAllText(_paths.NetclawConfigPath, """{ "configVersion": 1, "Slack": { "AllowedChannelIds": ["C111", "C222"] } }""");
+        File.WriteAllText(_paths.SecretsPath, """{ "configVersion": 1, "Slack": { "BotToken": "old" } }""");
+        var session = SessionWithNewToken();
+        File.WriteAllText(_paths.NetclawConfigPath, changedConfig);
+        File.WriteAllText(_paths.SecretsPath, changedSecrets);
+
+        var failure = Assert.Throws<IOException>(session.Save);
+
+        Assert.Equal("netclaw.json changed during the save. Repeat the edit.", failure.Message);
+        Assert.Equal(changedConfig, File.ReadAllText(_paths.NetclawConfigPath));
+        Assert.Equal(changedSecrets, File.ReadAllText(_paths.SecretsPath));
+    }
+
+    private ConfigEditorSession SessionWithNewToken()
+    {
+        var session = new ConfigEditorSession(_paths);
+        session.Apply(new SectionContribution(
+            FieldActions: [new SectionFieldAction("Slack.Enabled", SectionFieldActionKind.Set, true)],
+            SecretActions: [new SectionSecretAction("Slack.BotToken", SectionSecretActionKind.Set, new SensitiveString("new"))]));
+        return session;
+    }
+
+    // The file can be read, and secrets.json beside it can be written. On Unix, the name of the link target is so
+    // long that a temporary file beside it is not possible.
+    private IDisposable BlockWritesOfTheConfigFileOnly()
+    {
+        if (OperatingSystem.IsWindows())
+            return new FileStream(_paths.NetclawConfigPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+
+        var target = Path.Combine(Directory.CreateDirectory(Path.Combine(_dir.Path, "elsewhere")).FullName, new string('n', 250));
+        File.Move(_paths.NetclawConfigPath, target);
+        File.CreateSymbolicLink(_paths.NetclawConfigPath, target);
+        return R3.Disposable.Empty;
     }
 
     [Fact]

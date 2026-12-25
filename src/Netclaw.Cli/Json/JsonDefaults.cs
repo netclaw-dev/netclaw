@@ -40,6 +40,15 @@ internal static class JsonDefaults
     };
 
     /// <summary>
+    /// Typed entries in netclaw.json. An unset field must not add a line.
+    /// </summary>
+    internal static readonly JsonSerializerOptions IndentedOmitNull = new()
+    {
+        WriteIndented = true,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+    };
+
+    /// <summary>
     /// Config and secrets file serialization: pretty-printed with enum values as strings.
     /// </summary>
     internal static readonly JsonSerializerOptions ConfigFile = new()

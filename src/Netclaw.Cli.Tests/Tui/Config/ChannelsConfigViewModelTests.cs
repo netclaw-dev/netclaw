@@ -3,6 +3,7 @@
 //      Copyright (C) 2026 - 2026 Petabridge, LLC <https://petabridge.com>
 // </copyright>
 // -----------------------------------------------------------------------
+using System.Net;
 using System.Text.Json;
 using Netclaw.Actors.Channels;
 using Netclaw.Channels.Slack;
@@ -107,7 +108,7 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
         Assert.True(vm.Step.IsAdapterEnabled(ChannelType.Mattermost));
         Assert.Equal("3 channels, 2 users", vm.Step.GetAdapterSummary(0));
         Assert.Equal("disabled, saved setup", vm.Step.GetAdapterSummary(1));
-        Assert.Equal("1 channel", vm.Step.GetAdapterSummary(2));
+        Assert.Equal("1 channel (1 without an ID)", vm.Step.GetAdapterSummary(2));
         Assert.True(slack.HasPersistedBotToken);
         Assert.True(slack.HasPersistedAppToken);
         Assert.Equal("C01, C02, C03", slack.ChannelNamesInput);
@@ -131,8 +132,7 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
         var config = ConfigFileHelper.LoadJsonDict(_paths.NetclawConfigPath);
         Assert.True(ConfigFileHelper.TryGetPathValue(config, "Slack.AllowedChannelIds", out var channelsRaw));
         Assert.Equal(["C09"], ToStringArray(channelsRaw));
-        Assert.True(ConfigFileHelper.TryGetPathValue(config, "Slack.DefaultChannelId", out var defaultChannel));
-        Assert.Equal("C09", defaultChannel);
+        Assert.False(ConfigFileHelper.TryGetPathValue(config, "Slack.DefaultChannelId", out _));
         Assert.True(ConfigFileHelper.TryGetPathValue(config, "Slack.AllowedUserIds", out var usersRaw));
         Assert.Equal(["U09"], ToStringArray(usersRaw));
 
@@ -141,6 +141,1885 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
         Assert.Equal("xoxb-test", ConfigFileHelper.DecryptIfEncrypted(_paths, botToken?.ToString()));
         Assert.True(ConfigFileHelper.TryGetPathValue(secrets, "Slack.AppToken", out var appToken));
         Assert.Equal("xapp-test", ConfigFileHelper.DecryptIfEncrypted(_paths, appToken?.ToString()));
+    }
+
+    // Older versions saved a copy of the first allowed channel as DefaultChannelId, and the runtime
+    // admits that channel too. The removal of the channel in the editor must close its access.
+    [Theory]
+    [MemberData(nameof(ChannelTypes))]
+    public async Task Removed_channel_loses_access_when_the_file_has_an_old_DefaultChannelId_copy(ChannelType type)
+    {
+        var removed = ChannelIdFor(type, "111");
+        var kept = ChannelIdFor(type, "222");
+        WriteOneChannelConfig(type, allowed: [removed, kept], defaultId: removed);
+        WriteAllChannelSecrets();
+        Assert.True(DaemonChannelAccess.Load(_paths).Allows(type, removed));
+        using var vm = CreateViewModel();
+        SetChannels(vm, type, kept);
+
+        Assert.True(await vm.SaveAsync(TestContext.Current.CancellationToken));
+
+        var access = DaemonChannelAccess.Load(_paths);
+        Assert.False(access.Allows(type, removed));
+        Assert.True(access.Allows(type, kept));
+    }
+
+    // An operator can set DefaultChannelId by hand to a channel that AllowedChannelIds does not list.
+    [Theory]
+    [MemberData(nameof(ChannelTypes))]
+    public async Task Hand_set_DefaultChannelId_keeps_its_access_after_a_save(ChannelType type)
+    {
+        var listed = ChannelIdFor(type, "111");
+        var handSet = ChannelIdFor(type, "999");
+        WriteOneChannelConfig(type, allowed: [listed], defaultId: handSet);
+        WriteAllChannelSecrets();
+        using var vm = CreateViewModel();
+
+        Assert.True(await vm.SaveAsync(TestContext.Current.CancellationToken));
+
+        var access = DaemonChannelAccess.Load(_paths);
+        Assert.True(access.Allows(type, listed));
+        Assert.True(access.Allows(type, handSet));
+    }
+
+    // The operator can edit the saved setup of a disabled channel. The editor reports a save, so the
+    // edit must reach the file. Here the removed channel must stay closed after a later enable.
+    [Theory]
+    [MemberData(nameof(ChannelTypes))]
+    public void Channel_removed_while_the_adapter_is_disabled_stays_removed_after_enable(ChannelType type)
+    {
+        var removed = ChannelIdFor(type, "111");
+        var kept = ChannelIdFor(type, "222");
+        WriteOneChannelConfig(type, allowed: [removed, kept], defaultId: removed, enabled: false);
+        WriteAllChannelSecrets();
+        using var vm = CreateViewModel();
+        vm.OpenAdapterManagement(type);
+        Assert.Equal(removed, vm.GetChannelRows()[vm.ChannelRowIndex].Id);
+
+        vm.RemoveSelectedChannel();
+        Assert.False(StoredEnabled(type));
+        ActivateMenuAction(vm, type, ChannelsManagementAction.ToggleEnabled);
+
+        Assert.True(StoredEnabled(type));
+        var access = DaemonChannelAccess.Load(_paths);
+        Assert.False(access.Allows(type, removed));
+        Assert.True(access.Allows(type, kept));
+    }
+
+    // A save of one channel type, or a plain toggle, must not rewrite the saved setup of a disabled type.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Disabled_adapter_without_an_edit_keeps_its_stored_section(bool disableSlackFirst)
+    {
+        const string storedDiscord = """{"Enabled":false,"AllowedChannelIds":["111"],"DefaultChannelId":"999","AllowDirectMessages":true}""";
+        File.WriteAllText(_paths.NetclawConfigPath,
+            $$"""
+            { "configVersion": 1, "Slack": { "Enabled": true, "AllowedChannelIds": ["C01", "C02"] }, "Discord": {{storedDiscord}} }
+            """);
+        WriteAllChannelSecrets();
+        using var vm = CreateViewModel();
+
+        if (disableSlackFirst)
+        {
+            ActivateMenuAction(vm, ChannelType.Slack, ChannelsManagementAction.ToggleEnabled);
+        }
+
+        vm.OpenAdapterManagement(ChannelType.Slack);
+        vm.RemoveSelectedChannel();
+
+        using var config = JsonDocument.Parse(File.ReadAllText(_paths.NetclawConfigPath));
+        Assert.Equal(storedDiscord, JsonSerializer.Serialize(config.RootElement.GetProperty("Discord")));
+        Assert.Equal("C02", Assert.Single(config.RootElement.GetProperty("Slack").GetProperty("AllowedChannelIds").EnumerateArray()).GetString());
+    }
+
+    public static TheoryData<ChannelType, string, string[], string[]> UserListEdits()
+    {
+        var cases = new TheoryData<ChannelType, string, string[], string[]>();
+        foreach (var type in new[] { ChannelType.Slack, ChannelType.Discord, ChannelType.Mattermost })
+            foreach (var posture in new[] { "Personal", "Team", "Public" })
+                foreach (var (before, after) in new (string[], string[])[] { ([], []), (["U1"], ["U1"]), (["U1"], []), ([], ["U1"]), (["U1"], ["U1", "U2"]) })
+                    cases.Add(type, posture, before, after);
+        return cases;
+    }
+
+    // A hand-written file can lack audiences. The daemon then derives one for each conversation, from the
+    // sender and the allow lists. A save must not freeze a derived value: the daemon must give what it
+    // gives for the same file with only the user list changed. The screen must show the same value.
+    [Theory]
+    [MemberData(nameof(UserListEdits))]
+    public void Edit_of_the_users_leaves_missing_audiences_to_the_daemon(ChannelType type, string posture, string[] usersBefore, string[] usersAfter)
+    {
+        var listed = ChannelIdFor(type, "111");
+        var defaultOnly = ChannelIdFor(type, "999");
+        WriteOneChannelConfig(type, allowed: [listed], defaultId: defaultOnly, posture: posture, users: usersAfter, allowDirectMessages: true);
+        var expected = Audiences();
+        WriteOneChannelConfig(type, allowed: [listed], defaultId: defaultOnly, posture: posture, users: usersBefore, allowDirectMessages: true);
+        WriteAllChannelSecrets();
+        using var vm = CreateViewModel();
+        vm.OpenAdapterManagement(type);
+
+        vm.BeginAllowedUsers();
+        vm.AllowedUsersInput = string.Join(", ", usersAfter);
+        vm.ApplyAllowedUsers();
+
+        Assert.Equal(ConfigStatusTone.Success, vm.Status.Value.Tone);
+        Assert.Equal(expected, Audiences());
+        var shown = vm.GetChannelRows(includeAddAction: false).ToDictionary(static row => row.Id, static row => row.Audience);
+        Assert.Equal((expected.Listed, expected.DefaultOnly, expected.DirectMessage), (shown[listed], shown[defaultOnly], shown["dm"]));
+
+        // The history of a thread can hold messages from people who are not allowed users.
+        (TrustAudience Listed, TrustAudience DefaultOnly, TrustAudience DirectMessage, TrustAudience OtherSender) Audiences()
+        {
+            var access = DaemonChannelAccess.Load(_paths);
+            var sender = usersAfter.FirstOrDefault() ?? "U-other";
+            return (access.AudienceOf(type, listed, sender, isDirectMessage: false),
+                access.AudienceOf(type, defaultOnly, sender, isDirectMessage: false),
+                access.AudienceOf(type, "D0123", sender, isDirectMessage: true),
+                access.HistoryAudienceOfOtherSender(type, defaultOnly));
+        }
+    }
+
+    // The init wizard writes "dm": "personal" for one allowed user. A second user must not get it.
+    [Theory]
+    [InlineData("Team", "", TrustAudience.Team)]
+    [InlineData("Team", "U1, U2", TrustAudience.Team)]
+    [InlineData("Public", "", TrustAudience.Public)]
+    [InlineData("Public", "U1, U2", TrustAudience.Public)]
+    [InlineData("Personal", "", TrustAudience.Personal)]
+    [InlineData("Team", "U2", TrustAudience.Personal)]
+    public void Personal_direct_messages_of_a_single_user_follow_the_user_list(string posture, string users, TrustAudience expected)
+    {
+        WriteOneChannelConfig(ChannelType.Slack, allowed: ["C111"], posture: posture, users: ["U1"], allowDirectMessages: true, audiences: """{"C111":"team","dm":"personal"}""");
+        WriteAllChannelSecrets();
+        using var vm = CreateViewModel();
+        vm.OpenAdapterManagement(ChannelType.Slack);
+
+        vm.BeginAllowedUsers();
+        vm.AllowedUsersInput = users;
+        vm.ApplyAllowedUsers();
+
+        var sender = users.Split(", ")[^1] is { Length: > 0 } last ? last : "U-other";
+        Assert.Equal(expected, DaemonChannelAccess.Load(_paths).AudienceOf(ChannelType.Slack, "D0123", sender, isDirectMessage: true));
+        Assert.Equal(expected != TrustAudience.Personal, vm.Status.Value.Text.Contains($"Direct messages changed from Personal to {expected}", StringComparison.Ordinal));
+    }
+
+    // The operator chose Personal for more than one user. An edit of that list is not a reason to change it.
+    [Fact]
+    public void Personal_direct_messages_that_the_operator_chose_for_two_users_stay()
+    {
+        WriteOneChannelConfig(ChannelType.Slack, allowed: ["C111"], posture: "Team", users: ["U1", "U2"], allowDirectMessages: true, audiences: """{"dm":"personal"}""");
+        WriteAllChannelSecrets();
+        using var vm = CreateViewModel();
+        vm.OpenAdapterManagement(ChannelType.Slack);
+
+        vm.BeginAllowedUsers();
+        vm.AllowedUsersInput = "U1, U2, U3";
+        vm.ApplyAllowedUsers();
+
+        Assert.Equal(TrustAudience.Personal, DaemonChannelAccess.Load(_paths).AudienceOf(ChannelType.Slack, "D0123", "U3", isDirectMessage: true));
+    }
+
+    // The runtime matches channel IDs only, so a name must resolve before the editor reports it as added.
+    [Theory]
+    [MemberData(nameof(ChannelTypes))]
+    public async Task Name_added_to_a_disabled_adapter_is_saved_as_its_ID(ChannelType type)
+    {
+        var stored = ChannelIdFor(type, "11111111111111111");
+        var resolved = ChannelIdFor(type, "222");
+        WriteOneChannelConfig(type, allowed: [stored], enabled: false);
+        WriteAllChannelSecrets();
+        using var vm = ViewModelResolving(type, "general", resolved);
+
+        await AddChannel(vm, type, "general");
+
+        Assert.False(StoredEnabled(type));
+        Assert.Contains(resolved, PersistedChannels(type));
+        Assert.DoesNotContain("general", PersistedChannels(type));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Name_that_does_not_resolve_is_not_added_to_a_disabled_adapter(bool hasCredentials)
+    {
+        WriteOneChannelConfig(ChannelType.Slack, allowed: ["C111"], enabled: false);
+        if (hasCredentials)
+            WriteAllChannelSecrets();
+        using var vm = ViewModelUnresolved(ChannelType.Slack, "no-such-channel");
+
+        await AddChannel(vm, ChannelType.Slack, "no-such-channel");
+
+        Assert.Equal(["C111"], PersistedChannels(ChannelType.Slack));
+        Assert.Equal(ConfigStatusTone.Warning, vm.Status.Value.Tone);
+        Assert.Contains("no-such-channel", vm.Status.Value.Text, StringComparison.Ordinal);
+    }
+
+    // The daemon uses DefaultChannelName only when there is no DefaultChannelId.
+    [Fact]
+    public void Removed_default_channel_does_not_open_the_stored_default_name()
+    {
+        WriteOneChannelConfig(ChannelType.Slack, allowed: ["C111"], defaultId: "C999", defaultName: "general");
+        WriteAllChannelSecrets();
+        using var vm = CreateViewModel();
+        vm.OpenAdapterManagement(ChannelType.Slack);
+        Assert.Equal(["C111", "C999"], vm.GetChannelRows(includeAddAction: false).Select(static row => row.Id));
+
+        vm.MoveChannelRow(1);
+        vm.RemoveSelectedChannel();
+
+        var slack = DaemonChannelAccess.Load(_paths).Slack;
+        Assert.Null(slack.DefaultChannelId);
+        Assert.Null(slack.DefaultChannelName);
+        Assert.Equal(["C111"], slack.AllowedChannelIds);
+    }
+
+    // The ID keeps the role of the name: a default channel gives Team only to an allowed user.
+    [Theory]
+    [InlineData("[]", null, TrustAudience.Public)]
+    [InlineData("[\"C999\"]", null, TrustAudience.Team)]
+    [InlineData("[]", """{"C999":"personal"}""", TrustAudience.Personal)]
+    public async Task Default_channel_name_becomes_its_ID_with_the_same_access(string allowed, string? audiences, TrustAudience expected)
+    {
+        WriteOneChannelConfig(ChannelType.Slack, allowed: JsonSerializer.Deserialize<string[]>(allowed)!, defaultName: "general", audiences: audiences);
+        WriteAllChannelSecrets();
+        using var vm = ViewModelResolving(ChannelType.Slack, "general", "C999");
+
+        await vm.StartChannelLookup(ChannelType.Slack, namesMustResolve: true);
+
+        var access = DaemonChannelAccess.Load(_paths);
+        Assert.Null(access.Slack.DefaultChannelName);
+        Assert.True(access.Allows(ChannelType.Slack, "C999"));
+        Assert.Equal(expected, access.AudienceOf(ChannelType.Slack, "C999", "U-other", isDirectMessage: false));
+    }
+
+    // The daemon looks up DefaultChannelName itself. A failed lookup in the editor does not show that the
+    // name is wrong, so the name must stay when the operator adds a different channel.
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task Stored_default_channel_name_stays_when_the_lookup_fails(bool enabled, bool hasCredentials)
+    {
+        WriteOneChannelConfig(ChannelType.Slack, allowed: ["C111"], enabled: enabled, defaultName: "general");
+        if (hasCredentials)
+            WriteAllChannelSecrets();
+        using var vm = CreateViewModel(slackProbe: new FakeSlackProbe
+        {
+            NextResolutionResult = new SlackChannelResolutionResult(false, "token_revoked", [], [])
+        });
+
+        await AddChannel(vm, ChannelType.Slack, "C222, typed-name");
+
+        var slack = DaemonChannelAccess.Load(_paths).Slack;
+        Assert.Equal("general", slack.DefaultChannelName);
+        Assert.Equal(["C111", "C222"], slack.AllowedChannelIds);
+        Assert.Contains("Dropped #typed-name", vm.Status.Value.Text, StringComparison.Ordinal);
+    }
+
+    // The editor has no row for one direct message, and it does not show an empty user ID. An edit of
+    // another field must not change either: an empty ID in the list denies every sender.
+    [Fact]
+    public void Edit_keeps_the_stored_values_that_the_editor_does_not_show()
+    {
+        const string stored = """{"D0123":"public","C111":"team","dm":"personal"}""";
+        WriteOneChannelConfig(ChannelType.Slack, allowed: ["C111", "C222"], users: [""], allowDirectMessages: true, audiences: stored);
+        WriteAllChannelSecrets();
+        using var vm = CreateViewModel();
+        vm.OpenAdapterManagement(ChannelType.Slack);
+
+        vm.RemoveSelectedChannel();
+
+        var slack = DaemonChannelAccess.Load(_paths).Slack;
+        Assert.Equal(["C222"], slack.AllowedChannelIds);
+        Assert.Equal([""], slack.AllowedUserIds);
+        Assert.Equal(["D0123", "dm"], slack.ChannelAudiences.Keys.Order(StringComparer.Ordinal));
+    }
+
+    // An explicit false stops the Slack channel, so an edit of Slack repairs it. The edit adds no
+    // SocketMode key, and it does not touch an existing true.
+    [Theory]
+    [InlineData("", false)]
+    [InlineData("\"SocketMode\": true,", true)]
+    [InlineData("\"SocketMode\": false,", false)]
+    [InlineData("\"socketMode\": false,", false)]
+    public async Task Slack_edit_gives_socket_mode_without_a_new_key(string storedSocketMode, bool keyRemains)
+    {
+        File.WriteAllText(_paths.NetclawConfigPath,
+            $$"""
+            { "configVersion": 1, "Slack": { "Enabled": true, {{storedSocketMode}} "AllowedChannelIds": ["C01"] } }
+            """);
+        WriteChannelSecrets();
+        using var vm = CreateViewModel();
+        SetChannels(vm, ChannelType.Slack, "C02");
+
+        Assert.True(await vm.SaveAsync(TestContext.Current.CancellationToken));
+
+        Assert.True(DaemonChannelAccess.Load(_paths).Slack.SocketMode);
+        Assert.Equal(keyRemains, File.ReadAllText(_paths.NetclawConfigPath).Contains("socketMode", StringComparison.OrdinalIgnoreCase));
+    }
+
+    // The daemon applies the rules of the ID, and the file has one already. An audience on the name row
+    // has no effect, so the editor must not report it as saved.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Rule_on_an_unresolved_default_name_is_refused(bool enabled)
+    {
+        WriteOneChannelConfig(ChannelType.Slack, allowed: [], enabled: enabled, posture: "Team", defaultName: "general", audiences: """{"C999":"personal"}""");
+        WriteAllChannelSecrets();
+        var before = File.ReadAllText(_paths.NetclawConfigPath);
+        using var vm = CreateViewModel();
+        vm.OpenAdapterManagement(ChannelType.Slack);
+        Assert.Equal("general", vm.GetChannelRows()[vm.ChannelRowIndex].Id);
+
+        vm.ChangeSelectedChannelAudience(1);
+        Assert.Equal(ConfigStatusTone.Error, vm.Status.Value.Tone);
+        vm.ToggleSelectedChannelMentionRequired();
+
+        Assert.Equal(ConfigStatusTone.Error, vm.Status.Value.Tone);
+        Assert.Equal(before, File.ReadAllText(_paths.NetclawConfigPath));
+    }
+
+    // The file can still have the audience of a channel that the operator removed by hand.
+    [Fact]
+    public async Task Channel_added_by_name_gets_the_audience_that_the_editor_shows()
+    {
+        WriteOneChannelConfig(ChannelType.Slack, allowed: ["C111"], posture: "Public", audiences: """{"C222":"personal"}""");
+        WriteAllChannelSecrets();
+        using var vm = ViewModelResolving(ChannelType.Slack, "general", "C222");
+
+        await AddChannel(vm, ChannelType.Slack, "general");
+
+        var shown = vm.GetChannelRows().Single(static row => row.Id == "C222").Audience;
+        Assert.Equal(TrustAudience.Public, shown);
+        Assert.Equal(shown, DaemonChannelAccess.Load(_paths).AudienceOf(ChannelType.Slack, "C222", "U1", isDirectMessage: false));
+    }
+
+    // The lookup of the display names can end after the operator removed a channel.
+    [Theory]
+    [InlineData("C111", null, null, "C111")]
+    [InlineData("C222", "C111", null, "C111")]
+    [InlineData("C222", null, "general", "general")]
+    public async Task Channel_removed_during_a_lookup_stays_removed(string allowed, string? defaultId, string? defaultName, string removed)
+    {
+        WriteOneChannelConfig(ChannelType.Slack, allowed: [allowed, "typed"], defaultId: defaultId, defaultName: defaultName);
+        WriteAllChannelSecrets();
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var probe = new FakeSlackProbe
+        {
+            ReleaseResolve = release.Task,
+            ResolveByName = new Dictionary<string, string> { ["C111"] = "C111", ["C222"] = "C222", ["general"] = "C111", ["typed"] = "C333" }
+        };
+        using var vm = CreateViewModel(slackProbe: probe);
+        vm.OpenAdapterManagement(ChannelType.Slack);
+        ActivateMenuAction(vm, ChannelType.Slack, ChannelsManagementAction.ManageChannels);
+        await probe.ResolveEntered;
+
+        var row = vm.GetChannelRows().Select(static row => row.Id).ToList().IndexOf(removed);
+        vm.MoveChannelRow(row - vm.ChannelRowIndex);
+        vm.RemoveSelectedChannel();
+        release.SetResult();
+        await SettleBackgroundLabelRefreshAsync(vm);
+
+        var access = DaemonChannelAccess.Load(_paths);
+        Assert.False(access.Allows(ChannelType.Slack, "C111"));
+        Assert.Null(access.Slack.DefaultChannelName);
+        Assert.True(access.Allows(ChannelType.Slack, "C333"));
+    }
+
+    // A lookup can take 30 s, and the operator does not wait for it. Each edit in that time must reach the
+    // file, for the type that was open.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Edits_during_a_lookup_are_saved_for_the_type_that_is_open(bool reset)
+    {
+        File.WriteAllText(_paths.NetclawConfigPath,
+            """
+            { "configVersion": 1, "Slack": { "Enabled": true, "AllowedChannelIds": ["C111"] }, "Discord": { "Enabled": true, "AllowedChannelIds": ["11111111111111111", "22222222222222222"] } }
+            """);
+        WriteAllChannelSecrets();
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var probe = new FakeSlackProbe { ReleaseResolve = release.Task, ResolveByName = new Dictionary<string, string>() };
+        using var vm = CreateViewModel(slackProbe: probe);
+        var firstLookup = AddChannel(vm, ChannelType.Slack, "C222");
+
+        if (reset)
+            ConfirmReset(vm, ChannelType.Slack);
+        else
+            _ = AddChannel(vm, ChannelType.Slack, "C333");
+        ActivateMenuAction(vm, ChannelType.Discord, ChannelsManagementAction.ManageChannels);
+        vm.RemoveSelectedChannel();
+        release.SetResult();
+        await firstLookup;
+        await vm.PendingLookups;
+
+        Assert.Equal(["22222222222222222"], PersistedChannels(ChannelType.Discord));
+        Assert.Equal(reset ? [] : ["C111", "C222", "C333"], PersistedChannels(ChannelType.Slack));
+        Assert.Equal("Discord", vm.ActiveAdapterName);
+    }
+
+    // The daemon derives the audience of direct messages from the users. A confirmation without a change
+    // must not store it: with an empty list everyone can send them.
+    [Theory]
+    [InlineData(null)]
+    [InlineData("""{"dm":"team"}""")]
+    public void Direct_messages_open_to_everyone_get_the_default_of_the_posture(string? audiences)
+    {
+        WriteOneChannelConfig(ChannelType.Slack, allowed: ["C111"], posture: "Public", users: ["U1", "U2"], allowDirectMessages: true, audiences: audiences);
+        WriteAllChannelSecrets();
+        using var vm = CreateViewModel();
+        vm.OpenAdapterManagement(ChannelType.Slack);
+
+        vm.BeginDirectMessages();
+        vm.ApplyDirectMessages();
+        vm.BeginAllowedUsers();
+        vm.AllowedUsersInput = "";
+        vm.ApplyAllowedUsers();
+
+        Assert.Equal(TrustAudience.Public, DaemonChannelAccess.Load(_paths).AudienceOf(ChannelType.Slack, "D0123", "U-other", isDirectMessage: true));
+    }
+
+    // A listed channel can also be the default channel, in a form that the daemon does not match.
+    [Theory]
+    [InlineData("#C111", null)]
+    [InlineData(null, "C111")]
+    public async Task Listed_channel_that_is_also_the_default_stays_editable(string? defaultId, string? defaultName)
+    {
+        WriteOneChannelConfig(ChannelType.Slack, allowed: ["C111"], posture: "Team", defaultId: defaultId, defaultName: defaultName, audiences: """{"C111":"public"}""");
+        WriteAllChannelSecrets();
+        using var vm = CreateViewModel();
+
+        await AddChannel(vm, ChannelType.Slack, "C222");
+
+        Assert.Equal(["C111", "C222"], PersistedChannels(ChannelType.Slack));
+        vm.MoveChannelRow(-1);
+        Assert.Equal(("C111", TrustAudience.Public), (vm.GetChannelRows()[vm.ChannelRowIndex].Id, vm.GetChannelRows()[vm.ChannelRowIndex].Audience));
+
+        vm.ChangeSelectedChannelAudience(-1);
+
+        Assert.Equal(TrustAudience.Team, DaemonChannelAccess.Load(_paths).AudienceOf(ChannelType.Slack, "C111", "U1", isDirectMessage: false));
+    }
+
+    // The daemon reads "DM" and "dm" as one key, and it refuses a file that has both.
+    [Fact]
+    public void Direct_message_audience_replaces_another_letter_case()
+    {
+        WriteOneChannelConfig(ChannelType.Slack, allowed: ["C111"], posture: "Team", users: ["U1", "U2"], allowDirectMessages: true, audiences: """{"DM":"personal"}""");
+        WriteAllChannelSecrets();
+        using var vm = CreateViewModel();
+        vm.OpenAdapterManagement(ChannelType.Slack);
+
+        vm.BeginDirectMessages();
+        vm.ChangeDirectMessageAudience(1);
+        vm.ApplyDirectMessages();
+
+        var shown = vm.GetChannelRows().Single(static row => row.IsDirectMessage).Audience;
+        Assert.Equal(shown, DaemonChannelAccess.Load(_paths).AudienceOf(ChannelType.Slack, "D0123", "U1", isDirectMessage: true));
+        Assert.Equal(["dm"], DaemonChannelAccess.Load(_paths).Slack.ChannelAudiences.Keys.Where(static key => key.Equals("dm", StringComparison.OrdinalIgnoreCase)));
+    }
+
+    // The editor shows " U1" as "U1", but the daemon does not match it. A confirmation must store the value that
+    // the screen shows. The daemon admits nobody for [""], and the editor shows an empty page for it.
+    [Theory]
+    [InlineData(" U1", "U1", ConfigStatusTone.Success)]
+    [InlineData("", "", ConfigStatusTone.Error)]
+    internal void Confirmed_users_without_an_edit(string stored, string expected, ConfigStatusTone tone)
+    {
+        WriteOneChannelConfig(ChannelType.Slack, allowed: ["C111"], users: [stored]);
+        WriteAllChannelSecrets();
+        using var vm = CreateViewModel();
+        vm.OpenAdapterManagement(ChannelType.Slack);
+
+        vm.BeginAllowedUsers();
+        vm.ApplyAllowedUsers();
+
+        Assert.Equal([expected], DaemonChannelAccess.Load(_paths).Slack.AllowedUserIds);
+        Assert.Equal(tone, vm.Status.Value.Tone);
+    }
+
+    [Fact]
+    public void Cleared_user_list_leaves_no_stored_form_of_the_ID()
+    {
+        WriteOneChannelConfig(ChannelType.Slack, allowed: ["C111"], users: ["#U1", "U2 , U3"]);
+        WriteAllChannelSecrets();
+        using var vm = CreateViewModel();
+        ActivateMenuAction(vm, ChannelType.Slack, ChannelsManagementAction.ManageUsers);
+
+        vm.AllowedUsersInput = "U3";
+        vm.ApplyAllowedUsers();
+        Assert.Equal(["U3"], DaemonChannelAccess.Load(_paths).Slack.AllowedUserIds);
+
+        vm.AllowedUsersInput = "";
+        vm.ApplyAllowedUsers();
+        Assert.Empty(DaemonChannelAccess.Load(_paths).Slack.AllowedUserIds);
+    }
+
+    // One stored text can have two channels. The daemon ignores the text, and the editor has a row for each channel.
+    [Fact]
+    public async Task Edit_of_one_channel_keeps_the_other_channel_of_the_same_text()
+    {
+        WriteOneChannelConfig(ChannelType.Slack, allowed: ["C111, C222", "general, C444"], audiences: """{ "C222": "public" }""");
+        WriteAllChannelSecrets();
+        using var vm = ViewModelResolving(ChannelType.Slack, "general", "C333");
+        vm.OpenAdapterManagement(ChannelType.Slack);
+        vm.Screen.Value = ChannelsConfigScreen.ChannelPermissions;
+
+        vm.RemoveSelectedChannel();
+        Assert.Equal(["general, C444", "C222"], PersistedChannels(ChannelType.Slack));
+        Assert.Equal(TrustAudience.Public, DaemonChannelAccess.Load(_paths).AudienceOf(ChannelType.Slack, "C222", "U1", isDirectMessage: false));
+
+        await vm.StartChannelLookup(ChannelType.Slack, namesMustResolve: true);
+        Assert.Equal(["C222", "C333", "C444"], PersistedChannels(ChannelType.Slack).Order());
+        Assert.Equal(["C222", "C333", "C444"], vm.GetChannelRows(includeAddAction: false).Select(static row => row.Id).Order());
+    }
+
+    // The list shows C111 for each of these texts, and the daemon admits no channel for them.
+    [Theory]
+    [InlineData("#C111", "C111")]
+    [InlineData(" C111", "general")]
+    [InlineData("c111", "C111")]
+    public async Task Added_channel_replaces_a_stored_text_that_the_daemon_ignores(string stored, string typed)
+    {
+        WriteOneChannelConfig(ChannelType.Slack, allowed: [stored], posture: "Public", audiences: $$"""{ "{{stored.Trim(' ', '#')}}": "public" }""");
+        WriteAllChannelSecrets();
+        using var vm = ViewModelResolving(ChannelType.Slack, "general", "C111");
+
+        await AddChannel(vm, ChannelType.Slack, typed);
+
+        Assert.Equal(["C111"], PersistedChannels(ChannelType.Slack));
+        Assert.Equal(TrustAudience.Public, DaemonChannelAccess.Load(_paths).AudienceOf(ChannelType.Slack, "C111", "U1", isDirectMessage: false));
+    }
+
+    // The daemon ignores the letter case of a rule key. A rule for "c111" would replace the one of C111.
+    [Theory]
+    [InlineData("C111", "c111")]
+    [InlineData("C222", "c111")]
+    [InlineData("C111", "c111, C222")]
+    public async Task ID_in_lower_case_does_not_replace_the_rules_of_the_channel(string allowed, string typed)
+    {
+        File.WriteAllText(_paths.NetclawConfigPath,
+            $$"""
+            {
+              "configVersion": 1,
+              "Slack": {
+                "Enabled": true, "AllowedChannelIds": ["{{allowed}}"],
+                "ChannelAudiences": { "C111": "public" }, "MentionRequiredInThreadByChannel": { "C111": true }
+              }
+            }
+            """);
+        WriteAllChannelSecrets();
+        using var vm = ViewModelUnresolved(ChannelType.Slack, "c111");
+
+        await AddChannel(vm, ChannelType.Slack, typed);
+
+        var access = DaemonChannelAccess.Load(_paths);
+        Assert.Equal(TrustAudience.Public, access.AudienceOf(ChannelType.Slack, "C111", "U1", isDirectMessage: false));
+        Assert.True(access.Slack.MentionRequiredInThreadFor("C111"));
+    }
+
+    [Fact]
+    public void Misspelled_copy_of_a_listed_ID_has_no_row()
+    {
+        WriteOneChannelConfig(ChannelType.Slack, allowed: ["c111", "C111"], audiences: """{ "C111": "public" }""");
+        WriteAllChannelSecrets();
+        using var vm = CreateViewModel();
+
+        Assert.Equal(["C111"], RowsOf(vm, ChannelType.Slack));
+
+        vm.Screen.Value = ChannelsConfigScreen.ChannelPermissions;
+        vm.RemoveSelectedChannel();
+        Assert.Empty(PersistedChannels(ChannelType.Slack));
+    }
+
+    // The default channel is Public without an entry in the list. An exact entry would make it Team.
+    [Fact]
+    public async Task Added_name_of_the_default_channel_keeps_its_audience()
+    {
+        WriteOneChannelConfig(ChannelType.Slack, allowed: ["C111", "#C999"], defaultId: "C999");
+        WriteAllChannelSecrets();
+        using var vm = ViewModelResolving(ChannelType.Slack, "general", "C999");
+
+        await AddChannel(vm, ChannelType.Slack, "general");
+
+        Assert.Equal(TrustAudience.Public, DaemonChannelAccess.Load(_paths).AudienceOf(ChannelType.Slack, "C999", "U1", isDirectMessage: false));
+    }
+
+    // The editor has no row for C999 before the lookup, so the operator sees only the audience of the name.
+    [Fact]
+    public async Task Lookup_does_not_give_more_than_the_row_of_the_name_showed()
+    {
+        WriteOneChannelConfig(ChannelType.Slack, allowed: ["general"], posture: "Public", audiences: """{ "general": "public", "C999": "personal" }""");
+        WriteAllChannelSecrets();
+        using var vm = ViewModelResolving(ChannelType.Slack, "general", "C999");
+
+        await vm.StartChannelLookup(ChannelType.Slack, namesMustResolve: true);
+
+        Assert.True(DaemonChannelAccess.Load(_paths).Allows(ChannelType.Slack, "C999"));
+        Assert.Equal(TrustAudience.Public, DaemonChannelAccess.Load(_paths).AudienceOf(ChannelType.Slack, "C999", "U1", isDirectMessage: false));
+    }
+
+    // An explicit false stops Slack. The lookup runs when the operator only opens the list.
+    [Fact]
+    public async Task Lookup_does_not_start_a_stopped_Slack()
+    {
+        File.WriteAllText(_paths.NetclawConfigPath,
+            """
+            { "configVersion": 1, "Slack": { "Enabled": true, "SocketMode": false, "AllowedChannelIds": ["general"] } }
+            """);
+        WriteAllChannelSecrets();
+        using var vm = ViewModelResolving(ChannelType.Slack, "general", "C111");
+
+        await vm.StartChannelLookup(ChannelType.Slack, namesMustResolve: true);
+
+        Assert.Equal(["C111"], PersistedChannels(ChannelType.Slack));
+        Assert.False(DaemonChannelAccess.Load(_paths).Slack.SocketMode);
+    }
+
+    // The daemon reads null as no value.
+    [Fact]
+    public void Editor_opens_with_null_values()
+    {
+        File.WriteAllText(_paths.NetclawConfigPath,
+            """
+            {
+              "configVersion": 1,
+              "Slack": {
+                "Enabled": true, "AllowedChannelIds": ["C111"], "AllowedUserIds": null, "AllowDirectMessages": null, "DefaultChannelId": null
+              },
+              "Discord": { "Enabled": true, "AllowedChannelIds": null }
+            }
+            """);
+        WriteAllChannelSecrets();
+        using var vm = CreateViewModel();
+
+        Assert.Equal(["C111"], RowsOf(vm, ChannelType.Slack));
+        Assert.Empty(RowsOf(vm, ChannelType.Discord));
+    }
+
+    // Another process can turn a type on or off while the editor is open.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Edit_of_one_type_does_not_turn_another_type_on_or_off(bool discordEnabled)
+    {
+        WriteSlackAndDiscord(!discordEnabled);
+        WriteAllChannelSecrets();
+        using var vm = CreateViewModel();
+        WriteSlackAndDiscord(discordEnabled);
+
+        await AddChannel(vm, ChannelType.Slack, "C222");
+
+        Assert.Equal(discordEnabled, StoredEnabled(ChannelType.Discord));
+
+        void WriteSlackAndDiscord(bool enabled) => File.WriteAllText(_paths.NetclawConfigPath,
+            $$"""
+            { "configVersion": 1, "Slack": { "Enabled": true, "AllowedChannelIds": ["C111"] }, "Discord": { "Enabled": {{JsonSerializer.Serialize(enabled)}}, "AllowedChannelIds": ["11111111111111111"] } }
+            """);
+    }
+
+    // The daemon applies the mention rule of the ID to a default channel that the file gives by name.
+    [Fact]
+    public async Task Add_keeps_the_mention_rule_of_a_default_channel_that_is_stored_by_name()
+    {
+        File.WriteAllText(_paths.NetclawConfigPath,
+            """
+            { "configVersion": 1, "Slack": { "Enabled": true, "DefaultChannelName": "general", "AllowedChannelIds": ["C111"], "MentionRequiredInThreadByChannel": { "C999": true } } }
+            """);
+        WriteAllChannelSecrets();
+        using var vm = CreateViewModel(slackProbe: new FakeSlackProbe
+        {
+            NextResolutionResult = new SlackChannelResolutionResult(false, "token_revoked", [], [])
+        });
+
+        await AddChannel(vm, ChannelType.Slack, "C222");
+
+        Assert.True(DaemonChannelAccess.Load(_paths).Slack.MentionRequiredInThreadFor("C999"));
+    }
+
+    // The setup saves itself at its end, and the lookup of the typed names has just started.
+    [Fact]
+    public async Task First_connection_by_channel_name_gets_access()
+    {
+        WriteFreshConfig();
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var vm = CreateViewModel(slackProbe: new FakeSlackProbe
+        {
+            ReleaseResolve = release.Task,
+            ResolveByName = new Dictionary<string, string> { ["general"] = "C111" }
+        });
+        StartFirstSetup(vm, ChannelType.Slack);
+        var slack = vm.Step.GetAdapterViewModel<SlackStepViewModel>(ChannelType.Slack);
+        slack.BotToken = "xoxb-test";
+        slack.AppToken = "xapp-test";
+        slack.ChannelNamesInput = "general";
+
+        for (var i = 0; i < 10 && vm.Step.IsInSubFlow; i++)
+            vm.GoNext();
+        release.SetResult();
+        await SettleBackgroundLabelRefreshAsync(vm);
+
+        Assert.Equal(["C111"], PersistedChannels(ChannelType.Slack));
+    }
+
+    // The operator can still cancel this setup. The result of the other type waits until then.
+    [Fact]
+    public async Task Lookup_that_ends_during_a_first_setup_applies_after_the_setup()
+    {
+        WriteOneChannelConfig(ChannelType.Slack, allowed: ["general"]);
+        WriteChannelSecrets();
+        using var vm = ViewModelResolving(ChannelType.Slack, "general", "C111");
+        StartFirstSetup(vm, ChannelType.Discord);
+        vm.Step.GetAdapterViewModel<DiscordStepViewModel>(ChannelType.Discord).ChannelIdsInput = "11111111111111111";
+
+        await vm.StartChannelLookup(ChannelType.Slack, namesMustResolve: true);
+        Assert.Equal(["general"], PersistedChannels(ChannelType.Slack));
+        Assert.True(vm.Step.IsInSubFlow);
+        vm.GoBack();
+
+        Assert.False(vm.Step.IsInSubFlow);
+        Assert.Equal(["C111"], PersistedChannels(ChannelType.Slack));
+        using var config = JsonDocument.Parse(File.ReadAllText(_paths.NetclawConfigPath));
+        Assert.False(config.RootElement.TryGetProperty("Discord", out _));
+    }
+
+    // The daemon keeps the rules of direct messages under "dm".
+    [Fact]
+    public async Task Channel_named_dm_does_not_change_the_direct_messages()
+    {
+        WriteOneChannelConfig(ChannelType.Slack, allowed: ["C111"], posture: "Team", users: ["U1"], allowDirectMessages: true, audiences: """{"dm":"personal"}""");
+        WriteAllChannelSecrets();
+        var before = File.ReadAllText(_paths.NetclawConfigPath);
+        using var vm = ViewModelResolving(ChannelType.Slack, "dm", "C222");
+
+        await AddChannel(vm, ChannelType.Slack, "#dm");
+
+        Assert.Equal(ConfigStatusTone.Error, vm.Status.Value.Tone);
+        Assert.Equal(before, File.ReadAllText(_paths.NetclawConfigPath));
+    }
+
+    // The daemon compares the exact text, so these stored values admit no channel. The editor must not
+    // open one, or raise its audience, when it finds the ID.
+    [Theory]
+    [InlineData("#general", null)]
+    [InlineData("general", """{"general":"personal"}""")]
+    public async Task Default_name_gets_no_access_that_the_daemon_does_not_give(string defaultName, string? audiences)
+    {
+        WriteOneChannelConfig(ChannelType.Slack, allowed: ["C111"], posture: "Public", defaultName: defaultName, audiences: audiences);
+        WriteAllChannelSecrets();
+        using var vm = ViewModelResolving(ChannelType.Slack, "general", "C999");
+
+        await vm.StartChannelLookup(ChannelType.Slack, namesMustResolve: true);
+
+        var access = DaemonChannelAccess.Load(_paths);
+        if (audiences is null)
+            Assert.False(access.Allows(ChannelType.Slack, "C999"));
+        else
+            Assert.Equal(TrustAudience.Public, access.AudienceOf(ChannelType.Slack, "C999", "U-other", isDirectMessage: false));
+    }
+
+    // A lookup can throw. The typed name can never match a channel in the daemon.
+    [Fact]
+    public async Task Name_is_not_added_when_the_lookup_throws()
+    {
+        WriteOneChannelConfig(ChannelType.Slack, allowed: ["C111"]);
+        WriteAllChannelSecrets();
+        using var vm = CreateViewModel(slackProbe: new FakeSlackProbe { ResolutionException = new InvalidOperationException("boom") });
+
+        await AddChannel(vm, ChannelType.Slack, "general");
+
+        Assert.Equal(["C111"], PersistedChannels(ChannelType.Slack));
+        Assert.Equal(ConfigStatusTone.Warning, vm.Status.Value.Tone);
+        Assert.Contains("boom", vm.Status.Value.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Name_of_a_listed_channel_keeps_its_rules()
+    {
+        WriteOneChannelConfig(ChannelType.Slack, allowed: ["C111"], posture: "Team", audiences: """{"C111":"public"}""");
+        WriteAllChannelSecrets();
+        using var vm = ViewModelResolving(ChannelType.Slack, "general", "C111");
+
+        await AddChannel(vm, ChannelType.Slack, "general");
+
+        var slack = DaemonChannelAccess.Load(_paths).Slack;
+        Assert.Equal(["C111"], slack.AllowedChannelIds);
+        Assert.Equal("public", slack.ChannelAudiences["C111"]);
+        Assert.Empty(slack.MentionRequiredInThreadByChannel);
+    }
+
+    // The daemon also matches the normalized name of Slack, so the editor must not drop this default channel.
+    [Fact]
+    public async Task Default_name_that_matches_the_normalized_name_becomes_its_ID()
+    {
+        WriteOneChannelConfig(ChannelType.Slack, allowed: ["C111"], defaultName: "cafe");
+        WriteAllChannelSecrets();
+        using var http = new HttpClient(new SlackChannelList("""{"ok":true,"channels":[{"id":"C999","name":"café","name_normalized":"cafe"}]}"""));
+        using var vm = new ChannelsConfigViewModel(_paths, new SlackProbe(http), new FakeDiscordProbe(), new FakeMattermostProbe());
+
+        await vm.StartChannelLookup(ChannelType.Slack, namesMustResolve: true);
+
+        Assert.True(DaemonChannelAccess.Load(_paths).Allows(ChannelType.Slack, "C999"));
+    }
+
+    private sealed class SlackChannelList(string json) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json) });
+    }
+
+    // The setup of Discord is not complete, so its missing token must not stop the save of Slack.
+    [Fact]
+    public async Task Removal_during_a_lookup_is_saved_before_the_first_setup_of_another_type()
+    {
+        WriteOneChannelConfig(ChannelType.Slack, allowed: ["C111"]);
+        WriteChannelSecrets();
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var vm = CreateViewModel(slackProbe: new FakeSlackProbe
+        {
+            ReleaseResolve = release.Task,
+            ResolveByName = new Dictionary<string, string> { ["C111"] = "C111", ["general"] = "C222" }
+        });
+        var lookup = AddChannel(vm, ChannelType.Slack, "general");
+
+        vm.MoveChannelRow(-1);
+        vm.RemoveSelectedChannel();
+        vm.GoBack();
+        vm.GoBack();
+        StartFirstSetup(vm, ChannelType.Discord);
+        release.SetResult();
+        await lookup;
+        vm.GoBack();
+
+        Assert.Equal(["C222"], PersistedChannels(ChannelType.Slack));
+        Assert.False(vm.Step.IsAdapterEnabled(ChannelType.Discord));
+    }
+
+    [Fact]
+    public async Task Lookup_of_one_type_continues_when_the_operator_opens_another_type()
+    {
+        File.WriteAllText(_paths.NetclawConfigPath,
+            """
+            { "configVersion": 1, "Slack": { "Enabled": true, "AllowedChannelIds": ["general"] }, "Discord": { "Enabled": true, "AllowedChannelIds": ["11111111111111111"] } }
+            """);
+        WriteAllChannelSecrets();
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var vm = CreateViewModel(slackProbe: new FakeSlackProbe
+        {
+            ReleaseResolve = release.Task,
+            ResolveByName = new Dictionary<string, string> { ["general"] = "C111" }
+        });
+
+        ActivateMenuAction(vm, ChannelType.Slack, ChannelsManagementAction.ManageChannels);
+        ActivateMenuAction(vm, ChannelType.Discord, ChannelsManagementAction.ManageChannels);
+        release.SetResult();
+        await vm.PendingLookups;
+
+        Assert.Equal(["C111"], PersistedChannels(ChannelType.Slack));
+    }
+
+    // The next key changes the audience of the selected row, so the selection must stay on its channel.
+    [Fact]
+    public async Task Selection_stays_on_its_channel_when_a_lookup_changes_the_rows()
+    {
+        WriteOneChannelConfig(ChannelType.Slack, allowed: ["ghost", "general", "C222"]);
+        WriteAllChannelSecrets();
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var vm = CreateViewModel(slackProbe: new FakeSlackProbe
+        {
+            ReleaseResolve = release.Task,
+            ResolveByName = new Dictionary<string, string> { ["general"] = "C111", ["C222"] = "C222" }
+        });
+        ActivateMenuAction(vm, ChannelType.Slack, ChannelsManagementAction.ManageChannels);
+        vm.MoveChannelRow(1);
+
+        release.SetResult();
+        await vm.PendingLookups;
+
+        Assert.Equal("C111", vm.GetChannelRows()[vm.ChannelRowIndex].Id);
+    }
+
+    // Right or Left on the row that takes the place of a dropped channel would change its audience.
+    [Fact]
+    public async Task Selection_leaves_the_conversations_when_a_lookup_drops_the_selected_channel()
+    {
+        File.WriteAllText(_paths.NetclawConfigPath,
+            """
+            { "configVersion": 1, "Slack": { "Enabled": true, "AllowDirectMessages": true, "AllowedChannelIds": ["C111"], "ChannelAudiences": { "dm": "public" } } }
+            """);
+        WriteAllChannelSecrets();
+        using var vm = ViewModelResolving(ChannelType.Slack, "C111", "C111");
+
+        await AddChannel(vm, ChannelType.Slack, "ghost");
+        vm.ChangeSelectedChannelAudience(1);
+
+        Assert.True(vm.GetChannelRows()[vm.ChannelRowIndex].IsAddAction);
+        Assert.Equal(
+            TrustAudience.Public,
+            DaemonChannelAccess.Load(_paths).AudienceOf(ChannelType.Slack, "D0123", "U-any", isDirectMessage: true));
+    }
+
+    // Another page can change the file after the operator left, so a late result starts from the file.
+    [Fact]
+    public async Task Lookup_that_ends_after_the_operator_left_keeps_a_later_change_of_the_file()
+    {
+        WriteOneChannelConfig(ChannelType.Slack, allowed: ["C111", "general"]);
+        WriteAllChannelSecrets();
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var vm = CreateViewModel(slackProbe: new FakeSlackProbe
+        {
+            ReleaseResolve = release.Task,
+            ResolveByName = new Dictionary<string, string> { ["C111"] = "C111", ["general"] = "C222" }
+        });
+        ActivateMenuAction(vm, ChannelType.Slack, ChannelsManagementAction.ManageChannels);
+
+        vm.OnDeactivating();
+        WriteOneChannelConfig(ChannelType.Slack, allowed: ["general"]);
+        release.SetResult();
+        await vm.PendingLookups;
+
+        Assert.Equal(["C222"], PersistedChannels(ChannelType.Slack));
+    }
+
+    [Fact]
+    public async Task Second_visit_starts_in_the_picker_with_the_posture_of_the_file()
+    {
+        WriteOneChannelConfig(ChannelType.Slack, allowed: ["C111"]);
+        WriteAllChannelSecrets();
+        using var vm = CreateViewModel();
+        ActivateMenuAction(vm, ChannelType.Slack, ChannelsManagementAction.ManageUsers);
+
+        vm.OnDeactivating();
+        File.WriteAllText(_paths.NetclawConfigPath,
+            """
+            { "configVersion": 1, "Security": { "DeploymentPosture": "Public" }, "Slack": { "Enabled": true, "AllowedChannelIds": ["C111", "C222"] } }
+            """);
+        vm.OnActivated();
+
+        Assert.Equal(ChannelsConfigScreen.Picker, vm.Screen.Value);
+        Assert.Equal("2 channels", vm.Step.GetAdapterSummary(GetAdapterIndex(vm, ChannelType.Slack)));
+
+        await AddChannel(vm, ChannelType.Slack, "C333");
+        Assert.Equal("public", DaemonChannelAccess.Load(_paths).Slack.ChannelAudiences["C333"]);
+    }
+
+    // The operator can quit before the lookup ends. The daemon then ignores the channel.
+    [Fact]
+    public async Task Picker_shows_a_name_that_has_no_ID()
+    {
+        WriteOneChannelConfig(ChannelType.Slack, allowed: ["C111"]);
+        WriteAllChannelSecrets();
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var vm = CreateViewModel(slackProbe: new FakeSlackProbe
+        {
+            ReleaseResolve = release.Task,
+            ResolveByName = new Dictionary<string, string> { ["C111"] = "C111", ["general"] = "C222" }
+        });
+        var lookup = AddChannel(vm, ChannelType.Slack, "general");
+        Assert.EndsWith("saved. Looking up the channel ID...", vm.Status.Value.Text, StringComparison.Ordinal);
+        vm.Dispose();
+        release.SetResult();
+        await lookup;
+
+        using var reopened = ViewModelResolving(ChannelType.Slack, "general", "C222");
+        var slack = GetAdapterIndex(reopened, ChannelType.Slack);
+        Assert.Equal("2 channels (1 without an ID)", reopened.Step.GetAdapterSummary(slack));
+        ActivateMenuAction(reopened, ChannelType.Slack, ChannelsManagementAction.ManageChannels);
+        await reopened.PendingLookups;
+
+        Assert.Equal(["C111", "C222"], PersistedChannels(ChannelType.Slack));
+        Assert.Equal("2 channels", reopened.Step.GetAdapterSummary(slack));
+    }
+
+    // Mattermost shows the display name, so the operator types that one.
+    [Theory]
+    [InlineData("town-square")]
+    [InlineData("Town Square")]
+    public async Task Mattermost_channel_is_added_by_each_of_its_names(string typed)
+    {
+        const string id = "abcdefghijklmnopqrstuvwxyz";
+        WriteOneChannelConfig(ChannelType.Mattermost, allowed: []);
+        WriteAllChannelSecrets();
+        using var vm = CreateViewModel(mattermostProbe: new FakeMattermostProbe
+        {
+            NextResolutionResult = new MattermostChannelResolutionResult(
+                true, null, [new ResolvedMattermostChannel(id, "town-square", "Town Square")], [])
+        });
+
+        await AddChannel(vm, ChannelType.Mattermost, typed);
+
+        Assert.Equal([id], PersistedChannels(ChannelType.Mattermost));
+    }
+
+    // Slack has no token here, and the editor needs one to enable it.
+    [Fact]
+    public async Task Refused_edit_is_neither_shown_as_done_nor_saved_later()
+    {
+        File.WriteAllText(_paths.NetclawConfigPath,
+            """
+            { "configVersion": 1, "Slack": { "Enabled": false, "AllowedChannelIds": ["C111"] }, "Discord": { "Enabled": true, "AllowedChannelIds": ["ops"] } }
+            """);
+        File.WriteAllText(_paths.SecretsPath, """{ "configVersion": 1, "Discord": { "BotToken": "discord-token" } }""");
+        using var vm = ViewModelResolving(ChannelType.Discord, "ops", "11111111111111111");
+
+        ActivateMenuAction(vm, ChannelType.Slack, ChannelsManagementAction.ToggleEnabled);
+        Assert.Equal(ChannelsEditorValidationMessages.SlackBotTokenRequired, vm.Status.Value.Text);
+        Assert.False(vm.Step.IsAdapterEnabled(ChannelType.Slack));
+        await vm.StartChannelLookup(ChannelType.Discord, namesMustResolve: true);
+
+        Assert.Equal(["11111111111111111"], PersistedChannels(ChannelType.Discord));
+        Assert.False(DaemonChannelAccess.Load(_paths).Slack.Enabled);
+    }
+
+    // The daemon can read the token of Discord from the environment. The editor does not see it there.
+    [Fact]
+    public void Missing_token_of_one_type_does_not_stop_an_edit_of_another_type()
+    {
+        File.WriteAllText(_paths.NetclawConfigPath,
+            """
+            { "configVersion": 1, "Slack": { "Enabled": true, "AllowedChannelIds": ["C111", "C222"] }, "Discord": { "Enabled": true, "AllowedChannelIds": ["11111111111111111"] } }
+            """);
+        File.WriteAllText(_paths.SecretsPath, """{ "configVersion": 1, "Slack": { "BotToken": "xoxb-test", "AppToken": "xapp-test" } }""");
+        using var vm = CreateViewModel();
+
+        ActivateMenuAction(vm, ChannelType.Slack, ChannelsManagementAction.ManageChannels);
+        vm.RemoveSelectedChannel();
+
+        Assert.Equal(["C222"], PersistedChannels(ChannelType.Slack));
+        Assert.True(DaemonChannelAccess.Load(_paths).Discord.Enabled);
+    }
+
+    [Fact]
+    public async Task Edit_and_lookup_whose_write_failed_are_not_shown_as_done()
+    {
+        WriteOneChannelConfig(ChannelType.Slack, allowed: ["C111", "general"]);
+        WriteAllChannelSecrets();
+        using var vm = CreateViewModel(slackProbe: new FakeSlackProbe
+        {
+            ResolveByName = new Dictionary<string, string> { ["C111"] = "C111", ["general"] = "C222" }
+        });
+        using (BlockWritesOfTheConfigFile())
+        {
+            ActivateMenuAction(vm, ChannelType.Slack, ChannelsManagementAction.ManageChannels);
+            await vm.PendingLookups;
+            Assert.StartsWith("Channel settings save failed", vm.Status.Value.Text, StringComparison.Ordinal);
+            vm.RemoveSelectedChannel();
+            Assert.StartsWith("Channel settings save failed", vm.Status.Value.Text, StringComparison.Ordinal);
+            Assert.Equal(["C111", "general"], vm.GetChannelRows(includeAddAction: false).Select(static row => row.Id));
+        }
+
+        await vm.StartChannelLookup(ChannelType.Slack, namesMustResolve: true);
+        Assert.Equal(["C111", "C222"], PersistedChannels(ChannelType.Slack));
+    }
+
+    // The operator still sees the error and can correct this setup. An edit of another type must not drop it.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void First_setup_whose_write_failed_stays_after_an_edit_of_another_type(bool editFailsToo)
+    {
+        WriteOneChannelConfig(ChannelType.Slack, allowed: ["C111", "C222"]);
+        File.WriteAllText(_paths.SecretsPath, """{ "configVersion": 1, "Slack": { "BotToken": "xoxb-test", "AppToken": "xapp-test" } }""");
+        using var vm = CreateViewModel();
+        var writes = BlockWritesOfTheConfigFile();
+        CompleteDiscordSetup(vm);
+        Assert.StartsWith("Channel settings save failed", vm.Status.Value.Text, StringComparison.Ordinal);
+        if (!editFailsToo)
+            writes.Dispose();
+
+        ActivateMenuAction(vm, ChannelType.Slack, ChannelsManagementAction.ManageChannels);
+        vm.RemoveSelectedChannel();
+        writes.Dispose();
+
+        Assert.Equal(editFailsToo ? ["C111", "C222"] : ["C222"], PersistedChannels(ChannelType.Slack));
+        Assert.True(vm.Step.IsAdapterEnabled(ChannelType.Discord));
+        Assert.Equal("discord-token", vm.Step.GetAdapterViewModel<DiscordStepViewModel>(ChannelType.Discord).BotToken);
+    }
+
+    [Fact]
+    public async Task Waiting_lookup_keeps_the_error_of_a_first_setup_whose_write_failed()
+    {
+        WriteOneChannelConfig(ChannelType.Slack, allowed: ["general"]);
+        File.WriteAllText(_paths.SecretsPath, """{ "configVersion": 1, "Slack": { "BotToken": "xoxb-test", "AppToken": "xapp-test" } }""");
+        using var vm = ViewModelResolving(ChannelType.Slack, "general", "C111");
+        StartFirstSetup(vm, ChannelType.Discord);
+        await vm.StartChannelLookup(ChannelType.Slack, namesMustResolve: true);
+
+        using (BlockWritesOfTheConfigFile())
+            CompleteDiscordSetup(vm);
+
+        Assert.StartsWith("Channel settings save failed", vm.Status.Value.Text, StringComparison.Ordinal);
+        Assert.Equal("11111111111111111", vm.GetChannelRows()[0].Id);
+    }
+
+    private static void CompleteDiscordSetup(ChannelsConfigViewModel vm)
+    {
+        if (!vm.Step.IsInSubFlow)
+            StartFirstSetup(vm, ChannelType.Discord);
+        var discord = vm.Step.GetAdapterViewModel<DiscordStepViewModel>(ChannelType.Discord);
+        discord.BotToken = "discord-token";
+        discord.ChannelIdsInput = "11111111111111111";
+        for (var i = 0; i < 10 && vm.Step.IsInSubFlow; i++)
+            vm.GoNext();
+        Assert.False(vm.Step.IsInSubFlow);
+    }
+
+    // The save reads the list again, and the default channel then comes after the added one.
+    [Theory]
+    [InlineData("C222")]
+    [InlineData("general")]
+    public async Task Selection_stays_on_the_added_channel_beside_a_default_channel(string typed)
+    {
+        File.WriteAllText(_paths.NetclawConfigPath,
+            """
+            { "configVersion": 1, "Security": { "DeploymentPosture": "Personal" }, "Slack": { "Enabled": true, "DefaultChannelId": "C999", "AllowedChannelIds": ["C111"], "ChannelAudiences": { "C999": "public" } } }
+            """);
+        WriteAllChannelSecrets();
+        using var vm = CreateViewModel(slackProbe: new FakeSlackProbe
+        {
+            ResolveByName = new Dictionary<string, string> { ["C111"] = "C111", ["C999"] = "C999", ["C222"] = "C222", ["general"] = "C222" }
+        });
+
+        await AddChannel(vm, ChannelType.Slack, typed);
+
+        Assert.Equal("C222", vm.GetChannelRows()[vm.ChannelRowIndex].Id);
+        vm.ChangeSelectedChannelAudience(1);
+        Assert.Equal(
+            TrustAudience.Public,
+            DaemonChannelAccess.Load(_paths).AudienceOf(ChannelType.Slack, "C999", "U-any", isDirectMessage: false));
+    }
+
+    // The added row, or the dropped one, is not in the list after the editor read the file again.
+    [Theory]
+    [InlineData("C222")]
+    [InlineData("ghost")]
+    public async Task Selection_leaves_the_conversations_when_the_write_failed(string typed)
+    {
+        File.WriteAllText(_paths.NetclawConfigPath,
+            """
+            { "configVersion": 1, "Slack": { "Enabled": true, "AllowDirectMessages": true, "AllowedChannelIds": ["C111"], "ChannelAudiences": { "dm": "public" } } }
+            """);
+        WriteAllChannelSecrets();
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var vm = CreateViewModel(slackProbe: new FakeSlackProbe
+        {
+            ReleaseResolve = release.Task,
+            ResolveByName = new Dictionary<string, string> { ["C111"] = "C111", ["C222"] = "C222" }
+        });
+        Task lookup;
+        if (typed == "ghost")
+        {
+            lookup = AddChannel(vm, ChannelType.Slack, typed);
+            using (BlockWritesOfTheConfigFile())
+            {
+                release.SetResult();
+                await lookup;
+            }
+        }
+        else
+        {
+            using (BlockWritesOfTheConfigFile())
+                lookup = AddChannel(vm, ChannelType.Slack, typed);
+            release.SetResult();
+            await lookup;
+        }
+
+        vm.ChangeSelectedChannelAudience(1);
+
+        Assert.True(vm.GetChannelRows()[vm.ChannelRowIndex].IsAddAction);
+        Assert.Equal(
+            TrustAudience.Public,
+            DaemonChannelAccess.Load(_paths).AudienceOf(ChannelType.Slack, "D0123", "U-any", isDirectMessage: true));
+    }
+
+    // The next key must not act on the row below: here that would be the direct messages, open to everyone.
+    [Fact]
+    public void Selection_stays_on_a_channel_whose_removal_failed()
+    {
+        File.WriteAllText(_paths.NetclawConfigPath,
+            """
+            { "configVersion": 1, "Slack": { "Enabled": true, "AllowDirectMessages": true, "AllowedChannelIds": ["C111"], "ChannelAudiences": { "C111": "team", "dm": "public" } } }
+            """);
+        WriteAllChannelSecrets();
+        using var vm = CreateViewModel();
+        ActivateMenuAction(vm, ChannelType.Slack, ChannelsManagementAction.ManageChannels);
+        using (BlockWritesOfTheConfigFile())
+            vm.RemoveSelectedChannel();
+
+        Assert.StartsWith("Channel settings save failed", vm.Status.Value.Text, StringComparison.Ordinal);
+        Assert.Equal("C111", vm.GetChannelRows()[vm.ChannelRowIndex].Id);
+    }
+
+    // The screen is older than the file. An edit of the old state could give back the access that another process
+    // removed, or show a removal that did not remove the access. Thus the editor writes nothing.
+    [Theory]
+    [InlineData("remove a channel")]
+    [InlineData("audience")]
+    [InlineData("mention rule")]
+    [InlineData("add a channel")]
+    [InlineData("add a user")]
+    [InlineData("users without an edit")]
+    [InlineData("direct messages")]
+    [InlineData("disable")]
+    public async Task Edit_of_an_older_state_writes_nothing_and_shows_the_file(string edit)
+    {
+        WriteOneChannelConfig(ChannelType.Slack, allowed: ["C111", "C222"], users: ["U1", "U2"], allowDirectMessages: true, audiences: """{ "C222": "personal", "dm": "public" }""");
+        WriteAllChannelSecrets();
+        using var vm = CreateViewModel();
+        vm.OpenAdapterManagement(ChannelType.Slack);
+        WriteOneChannelConfig(ChannelType.Slack, allowed: ["C111"], defaultId: "C222", users: ["U1"], allowDirectMessages: true, audiences: """{ "dm": "personal" }""");
+        var file = File.ReadAllText(_paths.NetclawConfigPath);
+
+        await EditAsync();
+
+        Assert.Equal(file, File.ReadAllText(_paths.NetclawConfigPath));
+        Assert.Equal(ConfigStatusTone.Error, vm.Status.Value.Tone);
+        Assert.Equal("U1", vm.Step.GetAdapterViewModel<SlackStepViewModel>(ChannelType.Slack).AllowedUserIdsInput);
+        Assert.Equal(TrustAudience.Personal, vm.GetChannelRows().Single(static row => row.IsDirectMessage).Audience);
+
+        // The screen now has the settings of the file, so the same edit works.
+        await EditAsync();
+        Assert.Equal(ConfigStatusTone.Success, vm.Status.Value.Tone);
+        var slack = DaemonChannelAccess.Load(_paths).Slack;
+        Assert.DoesNotContain("U2", slack.AllowedUserIds);
+        Assert.Equal(edit != "disable", slack.Enabled);
+
+        async Task EditAsync()
+        {
+            switch (edit)
+            {
+                case "remove a channel": vm.RemoveSelectedChannel(); break;
+                case "audience": vm.ChangeSelectedChannelAudience(1); break;
+                case "mention rule": vm.ToggleSelectedChannelMentionRequired(); break;
+                case "add a channel":
+                    vm.BeginAddChannel();
+                    vm.AddChannelInput = "C333";
+                    await vm.AddChannelFromInputAsync();
+                    break;
+                case "add a user":
+                    vm.BeginAllowedUsers();
+                    vm.AllowedUsersInput += ", U3";
+                    vm.ApplyAllowedUsers();
+                    break;
+                case "users without an edit":
+                    vm.BeginAllowedUsers();
+                    vm.ApplyAllowedUsers();
+                    break;
+                case "direct messages":
+                    vm.BeginDirectMessages();
+                    vm.ToggleDirectMessages();
+                    vm.ApplyDirectMessages();
+                    break;
+                case "disable":
+                    ActivateMenuAction(vm, ChannelType.Slack, ChannelsManagementAction.ToggleEnabled);
+                    break;
+                default: throw new ArgumentOutOfRangeException(nameof(edit), edit, null);
+            }
+        }
+    }
+
+    // The save of one type does not read the setup of the others.
+    [Fact]
+    public async Task Saved_edit_is_not_shown_as_failed_when_another_type_has_a_value_that_the_editor_cannot_read()
+    {
+        WriteOneChannelConfig(ChannelType.Slack, allowed: ["C111"]);
+        WriteAllChannelSecrets();
+        using var vm = CreateViewModel();
+        vm.OpenAdapterManagement(ChannelType.Slack);
+        File.WriteAllText(_paths.NetclawConfigPath, File.ReadAllText(_paths.NetclawConfigPath).TrimEnd()[..^1] + """, "Discord": { "Enabled": "true" } }""");
+
+        await AddChannel(vm, ChannelType.Slack, "C222");
+
+        Assert.Equal(["C111", "C222"], PersistedChannels(ChannelType.Slack));
+        Assert.Equal(ConfigStatusTone.Success, vm.Status.Value.Tone);
+    }
+
+    // AllowedChannelIds also has the name of the default channel. A name that stays there would admit the channel
+    // again at the next lookup, and with a higher audience than a default channel has.
+    [Theory]
+    [InlineData("general", null, "general")]
+    [InlineData("#general", null, "general")]
+    [InlineData("#C111", "C111", null)]
+    public async Task Removed_default_channel_does_not_return_with_the_next_lookup(string listed, string? defaultId, string? defaultName)
+    {
+        WriteOneChannelConfig(ChannelType.Slack, allowed: [listed, "C222"], defaultId: defaultId, defaultName: defaultName, audiences: """{ "general": "personal" }""");
+        WriteAllChannelSecrets();
+        using var vm = ViewModelResolving(ChannelType.Slack, defaultName ?? "C111", "C111");
+        await vm.StartChannelLookup(ChannelType.Slack, namesMustResolve: true);
+        ActivateMenuAction(vm, ChannelType.Slack, ChannelsManagementAction.ManageChannels);
+        vm.MoveChannelRow(vm.GetChannelRows().ToList().FindIndex(static row => row.Id == "C111") - vm.ChannelRowIndex);
+
+        vm.RemoveSelectedChannel();
+        await vm.StartChannelLookup(ChannelType.Slack, namesMustResolve: true);
+
+        Assert.False(DaemonChannelAccess.Load(_paths).Allows(ChannelType.Slack, "C111"));
+        Assert.Equal(["C222"], PersistedChannels(ChannelType.Slack));
+    }
+
+    // The operator does nothing here: the lookup itself writes the list.
+    [Theory]
+    [InlineData("general", null)]
+    [InlineData("C222", "general")]
+    public async Task Lookup_does_not_admit_a_channel_that_another_process_removed(string allowed, string? defaultName)
+    {
+        WriteOneChannelConfig(ChannelType.Slack, allowed: [allowed], defaultName: defaultName);
+        WriteAllChannelSecrets();
+        using var vm = ViewModelResolving(ChannelType.Slack, "general", "C111");
+        WriteOneChannelConfig(ChannelType.Slack, allowed: ["C222"]);
+        var file = File.ReadAllText(_paths.NetclawConfigPath);
+
+        await vm.StartChannelLookup(ChannelType.Slack, namesMustResolve: true);
+
+        Assert.Equal(file, File.ReadAllText(_paths.NetclawConfigPath));
+        Assert.Equal(ConfigStatusTone.Warning, vm.Status.Value.Tone);
+    }
+
+    // The edit failed, and the file was not readable at that time. The lookup must not write the edit later.
+    [Fact]
+    public async Task Lookup_does_not_write_an_edit_that_failed()
+    {
+        WriteOneChannelConfig(ChannelType.Slack, allowed: ["C222", "general"], users: ["U1"]);
+        WriteAllChannelSecrets();
+        var file = File.ReadAllText(_paths.NetclawConfigPath);
+        using var vm = ViewModelResolving(ChannelType.Slack, "general", "C111");
+        vm.OpenAdapterManagement(ChannelType.Slack);
+        File.WriteAllText(_paths.NetclawConfigPath, "{ broken");
+        vm.BeginAllowedUsers();
+        vm.AllowedUsersInput = string.Empty;
+        vm.ApplyAllowedUsers();
+        var failure = vm.Status.Value.Text;
+        File.WriteAllText(_paths.NetclawConfigPath, file);
+
+        await vm.StartChannelLookup(ChannelType.Slack, namesMustResolve: true);
+
+        Assert.Equal(file, File.ReadAllText(_paths.NetclawConfigPath));
+        Assert.EndsWith(failure, vm.Status.Value.Text, StringComparison.Ordinal);
+        Assert.Equal(ConfigStatusTone.Error, vm.Status.Value.Tone);
+    }
+
+    [Fact]
+    public async Task Lookup_that_throws_does_not_hide_an_edit_that_failed()
+    {
+        WriteOneChannelConfig(ChannelType.Slack, allowed: ["C222", "general"]);
+        WriteAllChannelSecrets();
+        using var vm = CreateViewModel(slackProbe: new FakeSlackProbe { ResolutionException = new JsonException("bad answer") });
+        vm.OpenAdapterManagement(ChannelType.Slack);
+        using (BlockWritesOfTheConfigFile())
+            vm.ChangeSelectedChannelAudience(1);
+        var failure = vm.Status.Value;
+        Assert.Equal(ConfigStatusTone.Error, failure.Tone);
+
+        await vm.StartChannelLookup(ChannelType.Slack, namesMustResolve: true);
+
+        Assert.EndsWith(failure.Text, vm.Status.Value.Text, StringComparison.Ordinal);
+        Assert.Equal(ConfigStatusTone.Error, vm.Status.Value.Tone);
+    }
+
+    // The daemon matches the exact text, so "#C111" admits no channel. The editor shows it as C111.
+    [Fact]
+    public async Task Added_channel_does_not_admit_a_stored_value_that_the_daemon_ignores()
+    {
+        WriteOneChannelConfig(ChannelType.Slack, allowed: ["#C111", "C333"]);
+        WriteAllChannelSecrets();
+        using var vm = ViewModelResolving(ChannelType.Slack, "C222", "C222");
+
+        await AddChannel(vm, ChannelType.Slack, "C222");
+        Assert.Equal(["#C111", "C333", "C222"], PersistedChannels(ChannelType.Slack));
+
+        ActivateMenuAction(vm, ChannelType.Slack, ChannelsManagementAction.ManageChannels);
+        vm.RemoveSelectedChannel();
+        Assert.Equal(["C333", "C222"], PersistedChannels(ChannelType.Slack));
+    }
+
+    [Fact]
+    public void Edit_that_failed_with_an_unreadable_file_is_not_in_the_next_save()
+    {
+        WriteOneChannelConfig(ChannelType.Slack, allowed: ["C111", "C222"]);
+        WriteAllChannelSecrets();
+        var file = File.ReadAllText(_paths.NetclawConfigPath);
+        using var vm = CreateViewModel();
+        ActivateMenuAction(vm, ChannelType.Slack, ChannelsManagementAction.ManageChannels);
+        File.WriteAllText(_paths.NetclawConfigPath, "{ broken");
+        vm.ChangeSelectedChannelAudience(-1);
+        File.WriteAllText(_paths.NetclawConfigPath, file);
+
+        vm.ToggleSelectedChannelMentionRequired();
+
+        Assert.EndsWith("Repeat the edit.", vm.Status.Value.Text, StringComparison.Ordinal);
+        Assert.Equal(file, File.ReadAllText(_paths.NetclawConfigPath));
+        Assert.Equal(["C111", "C222"], vm.GetChannelRows(includeAddAction: false).Select(static row => row.Id));
+    }
+
+    [Fact]
+    public void User_list_without_an_ID_does_not_admit_everyone()
+    {
+        File.WriteAllText(_paths.NetclawConfigPath,
+            """
+            { "configVersion": 1, "Slack": { "Enabled": true, "AllowedChannelIds": ["C111"], "AllowedUserIds": ["U1"] } }
+            """);
+        WriteAllChannelSecrets();
+        using var vm = CreateViewModel();
+        ActivateMenuAction(vm, ChannelType.Slack, ChannelsManagementAction.ManageUsers);
+        vm.AllowedUsersInput = " , ";
+        vm.ApplyAllowedUsers();
+
+        Assert.StartsWith("Not saved", vm.Status.Value.Text, StringComparison.Ordinal);
+        Assert.Equal(["U1"], DaemonChannelAccess.Load(_paths).Slack.AllowedUserIds);
+    }
+
+    // The operator can correct the setup and save it again, so a lookup must not delete it from the screen.
+    [Fact]
+    public async Task First_setup_whose_write_failed_stays_after_a_lookup()
+    {
+        WriteFreshConfig();
+        File.WriteAllText(_paths.SecretsPath, """{ "configVersion": 1 }""");
+        using var vm = ViewModelResolving(ChannelType.Discord, "general", "11111111111111112");
+        using (BlockWritesOfTheConfigFile())
+        {
+            CompleteDiscordSetup(vm);
+            Assert.Equal("not saved", vm.Step.GetAdapterSummary(GetAdapterIndex(vm, ChannelType.Discord)));
+            vm.Step.GetAdapterViewModel<DiscordStepViewModel>(ChannelType.Discord).ChannelIdsInput = "general";
+            await vm.StartChannelLookup(ChannelType.Discord, namesMustResolve: true);
+        }
+
+        Assert.StartsWith("Channel settings save failed", vm.Status.Value.Text, StringComparison.Ordinal);
+        Assert.Equal("discord-token", vm.Step.GetAdapterViewModel<DiscordStepViewModel>(ChannelType.Discord).BotToken);
+
+        vm.Step.GetAdapterViewModel<DiscordStepViewModel>(ChannelType.Discord).ChannelIdsInput = "general";
+        await vm.StartChannelLookup(ChannelType.Discord, namesMustResolve: true);
+
+        Assert.Equal(["11111111111111112"], PersistedChannels(ChannelType.Discord));
+        Assert.Equal("1 channel", vm.Step.GetAdapterSummary(GetAdapterIndex(vm, ChannelType.Discord)));
+    }
+
+    // Another process can change the settings of another area while the operator types the first setup.
+    [Fact]
+    public void First_setup_is_saved_after_a_change_of_the_posture()
+    {
+        WriteFreshConfig();
+        File.WriteAllText(_paths.SecretsPath, """{ "configVersion": 1 }""");
+        using var vm = CreateViewModel();
+        File.WriteAllText(_paths.NetclawConfigPath, """{ "configVersion": 1, "Security": { "DeploymentPosture": "Public" } }""");
+
+        CompleteDiscordSetup(vm);
+
+        Assert.Equal(ConfigStatusTone.Success, vm.Status.Value.Tone);
+        var channel = Assert.Single(PersistedChannels(ChannelType.Discord));
+        Assert.Equal(TrustAudience.Public, DaemonChannelAccess.Load(_paths).AudienceOf(ChannelType.Discord, channel, "1", isDirectMessage: false));
+        Assert.Equal(TrustAudience.Public, vm.GetChannelRows().First(row => row.Id == channel).Audience);
+    }
+
+    [Fact]
+    public void Done_after_a_failed_first_setup_does_not_say_saved()
+    {
+        WriteFreshConfig();
+        File.WriteAllText(_paths.SecretsPath, """{ "configVersion": 1 }""");
+        using var vm = CreateViewModel();
+        using (BlockWritesOfTheConfigFile())
+            CompleteDiscordSetup(vm);
+
+        vm.FinishChannelPermissions();
+
+        Assert.Equal(new ConfigStatusMessage("The Discord setup is not saved.", ConfigStatusTone.Error), vm.Status.Value);
+    }
+
+    private static IEnumerable<string> RowsOf(ChannelsConfigViewModel vm, ChannelType type)
+    {
+        vm.OpenAdapterManagement(type);
+        return vm.GetChannelRows(includeAddAction: false).Where(static row => !row.IsDirectMessage).Select(static row => row.Id!);
+    }
+
+    // The editor can still read the file, as with a full disk or a missing permission.
+    private IDisposable BlockWritesOfTheConfigFile()
+    {
+        if (OperatingSystem.IsWindows())
+            return new FileStream(_paths.NetclawConfigPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+
+        var folder = Path.GetDirectoryName(_paths.NetclawConfigPath)!;
+        var mode = File.GetUnixFileMode(folder);
+        File.SetUnixFileMode(folder, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+        return R3.Disposable.Create(() =>
+        {
+            if (!OperatingSystem.IsWindows())
+                File.SetUnixFileMode(folder, mode);
+        });
+    }
+
+    public static TheoryData<string, string, bool, TrustAudience> StoredAccess() => new()
+    {
+        // "dm" in the channel list has the same key as the rule of the direct messages.
+        { """ "AllowedChannelIds": ["C111", "dm"], "AllowDirectMessages": true, "ChannelAudiences": { "dm": "public" } """, "D0123", true, TrustAudience.Public },
+        // The name in AllowedChannelIds admits nothing, so C999 has only the access of a default channel.
+        { """ "AllowedChannelIds": ["general"], "DefaultChannelName": "general" """, "C999", false, TrustAudience.Public },
+        // The name has no rule, so the stored rule of its ID stays.
+        { """ "AllowedChannelIds": ["general"], "ChannelAudiences": { "C999": "public" } """, "C999", false, TrustAudience.Public },
+        // The name of a channel can look like a channel ID. The daemon finds the name in each letter case.
+        { """ "AllowedChannelIds": ["C111"], "DefaultChannelName": "GENERAL" """, "C999", false, TrustAudience.Public },
+        // The daemon admits no channel for a name in DefaultChannelId. The row of the name shows Team, as for a listed channel.
+        { """ "AllowedChannelIds": ["general"], "DefaultChannelId": "general", "ChannelAudiences": { "C999": "personal" } """, "C999", false, TrustAudience.Team },
+        // The daemon ignores "#C999" and "C999, C333", so C999 has only the access of a default channel.
+        { """ "AllowedChannelIds": ["C111", "#C999"], "DefaultChannelName": "general" """, "C999", false, TrustAudience.Public },
+        { """ "AllowedChannelIds": ["C111", "C999, C333"], "DefaultChannelName": "general" """, "C999", false, TrustAudience.Public }
+    };
+
+    // The daemon compares the whole entry, so "C999, C222" admits nothing. A later save must not make C999 effective.
+    [Theory]
+    [InlineData(""" "AllowedChannelIds": ["C333", "C999", "C999, C222"], "ChannelAudiences": { "C999": "public" } """, "C999")]
+    [InlineData(""" "AllowedChannelIds": ["C333", "C999", "C999, C222", "general"] """, "C999")]
+    [InlineData(""" "AllowedChannelIds": ["C333", "general", "general, C222"] """, "general")]
+    [InlineData(""" "AllowedChannelIds": ["C333", "general, C222"], "DefaultChannelName": "general" """, "general")]
+    [InlineData(""" "AllowedChannelIds": ["C333", "C999, C222"], "DefaultChannelId": "C999" """, "C999")]
+    [InlineData(""" "AllowedChannelIds": ["C333", "c999"], "DefaultChannelId": "C999" """, "C999")]
+    public async Task Removed_channel_does_not_return_from_an_entry_with_two_channels(string slack, string row)
+    {
+        WriteSlack(slack);
+        using var vm = ViewModelResolving(ChannelType.Slack, "general", row == "general" ? "C999" : "C444");
+        vm.OpenAdapterManagement(ChannelType.Slack);
+        vm.Screen.Value = ChannelsConfigScreen.ChannelPermissions;
+        vm.MoveChannelRow(vm.GetChannelRows().ToList().FindIndex(item => item.Id == row));
+
+        vm.RemoveSelectedChannel();
+        Assert.DoesNotContain(vm.GetChannelRows(), item => item.Id.Equals(row, StringComparison.OrdinalIgnoreCase));
+
+        ActivateMenuAction(vm, ChannelType.Slack, ChannelsManagementAction.ManageChannels);
+        await vm.PendingLookups;
+        await AddChannel(vm, ChannelType.Slack, "C555");
+
+        var access = DaemonChannelAccess.Load(_paths);
+        Assert.False(access.Allows(ChannelType.Slack, "C999"));
+        Assert.True(access.Allows(ChannelType.Slack, "C333"));
+        Assert.DoesNotContain("999", string.Join(' ', PersistedChannels(ChannelType.Slack)), StringComparison.Ordinal);
+    }
+
+    // The key of the rule is the same for both spellings, so an edit of a row "c111" would change the rule of C111.
+    [Fact]
+    public void Misspelled_default_channel_has_no_row()
+    {
+        WriteSlack(""" "AllowedChannelIds": ["c111"], "DefaultChannelId": "C111", "ChannelAudiences": { "C111": "public" } """);
+        using var vm = CreateViewModel();
+
+        Assert.Equal(["C111"], RowsOf(vm, ChannelType.Slack));
+    }
+
+    // Each name in capitals has the form of an ID. As DefaultChannelId, it would admit no channel.
+    [Theory]
+    [InlineData("general")]
+    [InlineData("gpu4")]
+    [InlineData("deploys2026")]
+    public async Task Typed_name_in_capitals_keeps_the_default_name(string name)
+    {
+        WriteSlack($$""" "AllowedChannelIds": ["C111"], "DefaultChannelName": "{{name}}" """);
+        using var vm = CreateViewModel();
+
+        await AddChannel(vm, ChannelType.Slack, name.ToUpperInvariant());
+
+        Assert.Equal("Those channels are already configured.", vm.Status.Value.Text);
+        Assert.Equal((name, null), (DaemonChannelAccess.Load(_paths).Slack.DefaultChannelName, DaemonChannelAccess.Load(_paths).Slack.DefaultChannelId));
+    }
+
+    [Theory]
+    [InlineData("c111, C111")]
+    [InlineData("C111, c111")]
+    public async Task Both_spellings_in_one_add_are_one_channel(string typed)
+    {
+        WriteSlack(""" "AllowedChannelIds": ["C222"] """, posture: "Public");
+        using var vm = CreateViewModel();
+
+        await AddChannel(vm, ChannelType.Slack, typed);
+
+        Assert.Equal(["C222", "C111"], PersistedChannels(ChannelType.Slack));
+        Assert.Equal(TrustAudience.Public, DaemonChannelAccess.Load(_paths).AudienceOf(ChannelType.Slack, "C111", "U-other", isDirectMessage: false));
+    }
+
+    // Without its own rule, this conversation gets the audience of "dm", which is higher here.
+    [Theory]
+    [InlineData(""" "AllowedChannelIds": ["C111", "D024BE91L"] """)]
+    [InlineData(""" "AllowedChannelIds": ["C111", "#D024BE91L"] """)]
+    [InlineData(""" "AllowedChannelIds": ["C111, D024BE91L"] """)]
+    [InlineData(""" "AllowedChannelIds": ["C111"], "DefaultChannelId": "D024BE91L" """)]
+    public async Task ID_of_a_direct_message_in_the_channel_list_keeps_its_rule(string channels)
+    {
+        WriteSlack($$""" "AllowDirectMessages": true, "AllowedUserIds": ["U1"], {{channels}}, "ChannelAudiences": { "dm": "personal", "D024BE91L": "public" } """);
+        using var vm = CreateViewModel();
+
+        ActivateMenuAction(vm, ChannelType.Slack, ChannelsManagementAction.ManageChannels);
+        await vm.PendingLookups;
+        await AddChannel(vm, ChannelType.Slack, "C222");
+
+        Assert.Equal(TrustAudience.Public, DaemonChannelAccess.Load(_paths).AudienceOf(ChannelType.Slack, "D024BE91L", "U1", isDirectMessage: true));
+        Assert.Equal(TrustAudience.Public, vm.GetChannelRows().Single(static row => row.Id == "D024BE91L").Audience);
+    }
+
+    [Theory]
+    [InlineData("personal", TrustAudience.Public)]
+    [InlineData("public", TrustAudience.Public)]
+    public void Removed_row_of_a_direct_message_does_not_raise_its_audience(string all, TrustAudience expected)
+    {
+        WriteSlack($$""" "AllowDirectMessages": true, "AllowedUserIds": ["U1"], "AllowedChannelIds": ["D024BE91L"], "ChannelAudiences": { "dm": "{{all}}", "D024BE91L": "public" } """);
+        using var vm = CreateViewModel();
+        vm.OpenAdapterManagement(ChannelType.Slack);
+        vm.Screen.Value = ChannelsConfigScreen.ChannelPermissions;
+
+        vm.RemoveSelectedChannel();
+
+        Assert.Equal(all == "personal", vm.GetChannelRows().Any(static row => row.Id == "D024BE91L"));
+        Assert.Equal(expected, DaemonChannelAccess.Load(_paths).AudienceOf(ChannelType.Slack, "D024BE91L", "U1", isDirectMessage: true));
+    }
+
+    // Without its own rule, the daemon uses the one of "dm".
+    [Fact]
+    public void Row_of_a_direct_message_shows_the_audience_of_the_daemon()
+    {
+        WriteSlack(""" "AllowDirectMessages": true, "AllowedUserIds": ["U1"], "AllowedChannelIds": ["D024BE91L"], "ChannelAudiences": { "dm": "personal" } """);
+        using var vm = CreateViewModel();
+        vm.OpenAdapterManagement(ChannelType.Slack);
+
+        Assert.Equal(
+            DaemonChannelAccess.Load(_paths).AudienceOf(ChannelType.Slack, "D024BE91L", "U1", isDirectMessage: true),
+            vm.GetChannelRows().Single(static row => row.Id == "D024BE91L").Audience);
+    }
+
+    // "DEV2" starts as the ID of a direct message does, but it is the name of a channel.
+    [Fact]
+    public async Task Typed_name_in_capitals_with_a_digit_gets_its_channel_ID()
+    {
+        WriteSlack(""" "AllowedChannelIds": ["C111"] """);
+        using var vm = ViewModelResolving(ChannelType.Slack, "DEV2", "C999");
+
+        await AddChannel(vm, ChannelType.Slack, "DEV2");
+
+        Assert.Equal(["C111", "C999"], PersistedChannels(ChannelType.Slack));
+    }
+
+    // The lookup gives the name its ID first. The other entry must get the ID too, or it keeps the removed channel.
+    [Theory]
+    [InlineData(""" "AllowedChannelIds": ["C333", "general", "general, C222"] """)]
+    [InlineData(""" "AllowedChannelIds": ["C333", "general, C222"], "DefaultChannelName": "general" """)]
+    public async Task Channel_that_is_removed_after_its_lookup_does_not_return(string slack)
+    {
+        WriteSlack(slack);
+        using var vm = ViewModelResolving(ChannelType.Slack, "general", "C999");
+        ActivateMenuAction(vm, ChannelType.Slack, ChannelsManagementAction.ManageChannels);
+        await vm.PendingLookups;
+        vm.MoveChannelRow(vm.GetChannelRows().ToList().FindIndex(static row => row.Id == "C999"));
+
+        vm.RemoveSelectedChannel();
+        ActivateMenuAction(vm, ChannelType.Slack, ChannelsManagementAction.ManageChannels);
+        await vm.PendingLookups;
+
+        Assert.False(DaemonChannelAccess.Load(_paths).Allows(ChannelType.Slack, "C999"));
+        Assert.Equal(["C333", "C222"], RowsOf(vm, ChannelType.Slack));
+    }
+
+    // An explicit false stops Slack. A confirmation without an edit must not start it.
+    [Theory]
+    [InlineData("U1", false)]
+    [InlineData("U1, U2", true)]
+    public void Only_an_edit_of_the_users_removes_the_stop_of_Slack(string users, bool starts)
+    {
+        WriteSlack(""" "SocketMode": false, "AllowedChannelIds": ["C111"], "AllowedUserIds": ["U1"] """);
+        using var vm = CreateViewModel();
+        ActivateMenuAction(vm, ChannelType.Slack, ChannelsManagementAction.ManageUsers);
+
+        vm.AllowedUsersInput = users;
+        vm.ApplyAllowedUsers();
+
+        Assert.Equal(starts, DaemonChannelAccess.Load(_paths).Slack.SocketMode);
+    }
+
+    // Each list admits one user or nobody, and "dm" has the audience for one user.
+    [Theory]
+    [InlineData(""" "" """)]
+    [InlineData(""" "U1,U2" """)]
+    [InlineData(""" "U1", "U1" """)]
+    public void Two_users_do_not_get_the_audience_of_one_user(string stored)
+    {
+        WriteSlack($$""" "AllowDirectMessages": true, "AllowedChannelIds": ["C111"], "AllowedUserIds": [{{stored}}], "ChannelAudiences": { "dm": "personal" } """, posture: "Team");
+        using var vm = CreateViewModel();
+        ActivateMenuAction(vm, ChannelType.Slack, ChannelsManagementAction.ManageUsers);
+
+        vm.AllowedUsersInput = "U1, U2";
+        vm.ApplyAllowedUsers();
+
+        Assert.Equal(TrustAudience.Team, DaemonChannelAccess.Load(_paths).AudienceOf(ChannelType.Slack, "D01", "U1", isDirectMessage: true));
+    }
+
+    // The check refused the token, so the setup is not in the file. A lookup is no reason to write it. The names stay
+    // on the screen for the corrected setup.
+    [Theory]
+    [InlineData("general")]
+    [InlineData("other")]
+    public async Task Lookup_does_not_save_a_first_setup_that_the_check_refused(string channel)
+    {
+        WriteFreshConfig();
+        using var vm = ViewModelResolving(ChannelType.Slack, "general", "C999");
+        vm.Step.LoadAdapterState(ChannelType.Slack, enabled: true, summary: "configured", adapter =>
+        {
+            var slack = (SlackStepViewModel)adapter;
+            slack.SlackEnabled = true;
+            slack.BotToken = "wrong-prefix";
+            slack.AppToken = "xapp-test";
+            slack.ChannelNamesInput = channel;
+        });
+        vm.Status.Value = new ConfigStatusMessage("Discord was not saved.", ConfigStatusTone.Error);
+
+        await vm.StartChannelLookup(ChannelType.Slack, namesMustResolve: true);
+
+        Assert.Contains("Discord was not saved.", vm.Status.Value.Text, StringComparison.Ordinal);
+        Assert.Equal([channel], RowsOf(vm, ChannelType.Slack));
+        Assert.DoesNotContain("Slack", File.ReadAllText(_paths.NetclawConfigPath), StringComparison.Ordinal);
+        Assert.False(File.Exists(_paths.SecretsPath) && File.ReadAllText(_paths.SecretsPath).Contains("Slack", StringComparison.Ordinal));
+    }
+
+    private void WriteSlack(string slack, string posture = "Personal")
+    {
+        File.WriteAllText(_paths.NetclawConfigPath,
+            $$"""
+            { "configVersion": 1, "Security": { "DeploymentPosture": "{{posture}}" }, "Slack": { "Enabled": true, {{slack}} } }
+            """);
+        WriteAllChannelSecrets();
+    }
+
+    // The operator only opens the channel list. The lookup must not give more access than the file.
+    [Theory]
+    [MemberData(nameof(StoredAccess))]
+    public async Task Lookup_keeps_the_access_of_the_file(string slack, string channel, bool isDirectMessage, TrustAudience expected)
+    {
+        File.WriteAllText(_paths.NetclawConfigPath,
+            $$"""
+            { "configVersion": 1, "Security": { "DeploymentPosture": "Personal" }, "Slack": { "Enabled": true, {{slack}} } }
+            """);
+        WriteAllChannelSecrets();
+        using var vm = ViewModelResolving(ChannelType.Slack, "general", "C999");
+
+        ActivateMenuAction(vm, ChannelType.Slack, ChannelsManagementAction.ManageChannels);
+        await vm.PendingLookups;
+
+        Assert.Equal(expected, DaemonChannelAccess.Load(_paths).AudienceOf(ChannelType.Slack, channel, "U-other", isDirectMessage));
+        Assert.Equal(expected, vm.GetChannelRows().Single(row => row.Id == (isDirectMessage ? "dm" : channel)).Audience);
+    }
+
+    [Fact]
+    public async Task Lookup_keeps_the_mention_rule_of_the_ID_of_a_stored_name()
+    {
+        File.WriteAllText(_paths.NetclawConfigPath,
+            """
+            { "configVersion": 1, "Slack": { "Enabled": true, "AllowedChannelIds": ["general"], "MentionRequiredInThreadByChannel": { "C999": true } } }
+            """);
+        WriteAllChannelSecrets();
+        using var vm = ViewModelResolving(ChannelType.Slack, "general", "C999");
+
+        await vm.StartChannelLookup(ChannelType.Slack, namesMustResolve: true);
+
+        Assert.True(DaemonChannelAccess.Load(_paths).Slack.MentionRequiredInThreadFor("C999"));
+    }
+
+    // The daemon compares DefaultChannelId with channel IDs, so a name there admits no channel.
+    [Fact]
+    public async Task Name_in_DefaultChannelId_opens_no_channel()
+    {
+        WriteOneChannelConfig(ChannelType.Slack, allowed: ["C111"], defaultId: "general");
+        WriteAllChannelSecrets();
+        using var vm = CreateViewModel(slackProbe: new FakeSlackProbe
+        {
+            ResolveByName = new Dictionary<string, string> { ["C111"] = "C111", ["general"] = "C999" }
+        });
+
+        await vm.StartChannelLookup(ChannelType.Slack, namesMustResolve: true);
+
+        Assert.False(DaemonChannelAccess.Load(_paths).Allows(ChannelType.Slack, "C999"));
+        Assert.Contains("Dropped #general", vm.Status.Value.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void New_credentials_repair_the_socket_mode()
+    {
+        File.WriteAllText(_paths.NetclawConfigPath,
+            """
+            { "configVersion": 1, "Slack": { "Enabled": true, "SocketMode": false, "AllowedChannelIds": ["C111"] } }
+            """);
+        WriteAllChannelSecrets();
+        using var vm = CreateViewModel();
+        ActivateMenuAction(vm, ChannelType.Slack, ChannelsManagementAction.RotateCredentials);
+
+        vm.BotTokenInput = "xoxb-new";
+        vm.ApplyCredentials();
+
+        Assert.True(DaemonChannelAccess.Load(_paths).Slack.SocketMode);
+    }
+
+    private static void StartFirstSetup(ChannelsConfigViewModel vm, ChannelType type)
+    {
+        vm.Step.CursorIndex = GetAdapterIndex(vm, type);
+        Assert.True(vm.TryToggleSelectedAdapterFromPicker());
+        Assert.True(vm.Step.IsInSubFlow);
+    }
+
+    // The editor accepts a Slack ID only with its letter prefix. A Discord ID has digits only.
+    private static string ChannelIdFor(ChannelType type, string digits)
+        => type == ChannelType.Slack ? $"C{digits}" : digits;
+
+    private bool StoredEnabled(ChannelType type)
+    {
+        using var config = JsonDocument.Parse(File.ReadAllText(_paths.NetclawConfigPath));
+        return config.RootElement.GetProperty(type.ToString()).GetProperty("Enabled").GetBoolean();
+    }
+
+    private static void ActivateMenuAction(ChannelsConfigViewModel vm, ChannelType type, ChannelsManagementAction action)
+    {
+        vm.OpenAdapterManagement(type);
+        var index = vm.GetManagementMenuItems().Select(static item => item.Action).ToList().IndexOf(action);
+        vm.MoveManagementMenu(index);
+        vm.ActivateManagementMenuItem();
+    }
+
+    private static async Task AddChannel(ChannelsConfigViewModel vm, ChannelType type, string reference)
+    {
+        vm.OpenAdapterManagement(type);
+        vm.BeginAddChannel();
+        vm.AddChannelInput = reference;
+        await vm.AddChannelFromInputAsync();
+    }
+
+    private void WriteOneChannelConfig(
+        ChannelType type,
+        string[] allowed,
+        string? defaultId = null,
+        bool enabled = true,
+        string posture = "Personal",
+        string[]? users = null,
+        bool allowDirectMessages = false,
+        string? defaultName = null,
+        string? audiences = null)
+    {
+        var server = type == ChannelType.Mattermost ? "\"ServerUrl\": \"https://mattermost.example.com\"," : "";
+        File.WriteAllText(_paths.NetclawConfigPath,
+            $$"""
+            {
+              "configVersion": 1,
+              "Security": { "DeploymentPosture": "{{posture}}" },
+              "{{type}}": {
+                "Enabled": {{JsonSerializer.Serialize(enabled)}}, {{server}}
+                "AllowDirectMessages": {{JsonSerializer.Serialize(allowDirectMessages)}},
+                "AllowedUserIds": {{JsonSerializer.Serialize(users ?? [])}},
+                {{(audiences is null ? "" : $"\"ChannelAudiences\": {audiences},")}}
+                {{(defaultId is null ? "" : $"\"DefaultChannelId\": \"{defaultId}\",")}}
+                {{(defaultName is null ? "" : $"\"DefaultChannelName\": \"{defaultName}\",")}}
+                "AllowedChannelIds": {{JsonSerializer.Serialize(allowed)}}
+              }
+            }
+            """);
+    }
+
+    private static void SetChannels(ChannelsConfigViewModel vm, ChannelType type, string channels)
+    {
+        if (type == ChannelType.Slack)
+            vm.Step.GetAdapterViewModel<SlackStepViewModel>(type).ChannelNamesInput = channels;
+        else if (type == ChannelType.Discord)
+            vm.Step.GetAdapterViewModel<DiscordStepViewModel>(type).ChannelIdsInput = channels;
+        else
+            vm.Step.GetAdapterViewModel<MattermostStepViewModel>(type).ChannelIdsInput = channels;
     }
 
     [Fact]
@@ -564,7 +2443,7 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
         };
         using var vm = CreateViewModel(slackProbe: slackProbe);
 
-        await vm.RefreshChannelLabelsAsync(ChannelType.Slack, TestContext.Current.CancellationToken);
+        await vm.StartChannelLookup(ChannelType.Slack, namesMustResolve: true);
 
         Assert.Equal(["C0B9JCJASP3"], PersistedChannels(ChannelType.Slack));
     }
@@ -614,7 +2493,7 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
         vm.BeginAddChannel();
         vm.AddChannelInput = "openclaw, netclaw-test";
 
-        await vm.ApplyAddChannelAsync(TestContext.Current.CancellationToken);
+        await vm.AddChannelFromInputAsync();
 
         Assert.Equal(["C01OPEN", "C02TEST"], PersistedChannels(ChannelType.Slack));
     }
@@ -643,7 +2522,7 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
         vm.BeginAddChannel();
         vm.AddChannelInput = "openclaw, ghost";
 
-        await vm.ApplyAddChannelAsync(TestContext.Current.CancellationToken);
+        await vm.AddChannelFromInputAsync();
 
         // The resolvable channel is saved as its id; the unresolvable one is not persisted but is flagged.
         Assert.Equal(["C01OPEN"], PersistedChannels(ChannelType.Slack));
@@ -661,7 +2540,7 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
         vm.BeginAddChannel();
         vm.AddChannelInput = "987654321";
 
-        await vm.ApplyAddChannelAsync(TestContext.Current.CancellationToken);
+        await vm.AddChannelFromInputAsync();
         vm.OpenAdapterManagement(ChannelType.Slack);
         MoveToManagementAction(vm, ChannelsManagementAction.ToggleEnabled);
         vm.ActivateManagementMenuItem();
@@ -735,7 +2614,7 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
         // default audience (no audience picker during add).
         vm.AddChannelInput = "C09";
 
-        await vm.ApplyAddChannelAsync(TestContext.Current.CancellationToken);
+        await vm.AddChannelFromInputAsync();
         await vm.SaveAsync(TestContext.Current.CancellationToken);
 
         Assert.Equal(ChannelsConfigScreen.ChannelPermissions, vm.Screen.Value);
@@ -770,7 +2649,7 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
         vm.BeginAddChannel();
         vm.AddChannelInput = "netclaw-support";
 
-        await vm.ApplyAddChannelAsync(TestContext.Current.CancellationToken);
+        await vm.AddChannelFromInputAsync();
 
         // The resolve ran with the bot token, the resolved ID was added, and we
         // advanced to the channel list with the new row focused.
@@ -801,7 +2680,7 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
         vm.AddChannelInput = "dm-collision";
 
         // The resolved id "dm" collides with the DM row's Id; this previously threw from Single().
-        await vm.ApplyAddChannelAsync(TestContext.Current.CancellationToken);
+        await vm.AddChannelFromInputAsync();
 
         Assert.Equal(ChannelsConfigScreen.ChannelPermissions, vm.Screen.Value);
         // The newly-added channel row (id "dm", NOT the DM row) is focused.
@@ -824,7 +2703,7 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
         vm.BeginAddChannel();
         vm.AddChannelInput = "ghost";
 
-        await vm.ApplyAddChannelAsync(TestContext.Current.CancellationToken);
+        await vm.AddChannelFromInputAsync();
 
         // Unified with the first-connect front door: the typed reference is canonicalized through the
         // shared reconcile. A display name that maps to no channel id is dropped (never persisted) and
@@ -948,7 +2827,7 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
 
     [Theory]
     [MemberData(nameof(ResetConnectionCases))]
-    public async Task Reset_connection_deletes_config_section_and_secrets_immediately(
+    public void Reset_connection_deletes_config_section_and_secrets_immediately(
         ChannelType type,
         string configSection,
         string[] secretPaths)
@@ -957,7 +2836,7 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
         WriteAllChannelSecrets();
         using var vm = CreateViewModel();
 
-        await ConfirmReset(vm, type);
+        ConfirmReset(vm, type);
 
         var config = ConfigFileHelper.LoadJsonDict(_paths.NetclawConfigPath);
         Assert.False(ConfigFileHelper.TryGetPathValue(config, configSection, out _));
@@ -970,14 +2849,14 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
 
     [Theory]
     [MemberData(nameof(ChannelTypes))]
-    public async Task Reset_connection_survives_reopening_channels_editor_without_outer_save(
+    public void Reset_connection_survives_reopening_channels_editor_without_outer_save(
         ChannelType type)
     {
         WriteAllChannelConfig();
         WriteAllChannelSecrets();
         using (var vm = CreateViewModel())
         {
-            await ConfirmReset(vm, type);
+            ConfirmReset(vm, type);
         }
 
         using var reopened = CreateViewModel();
@@ -1003,7 +2882,7 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
         vm.BeginAddChannel();
         vm.AddChannelInput = newChannelId;
 
-        await vm.ApplyAddChannelAsync(TestContext.Current.CancellationToken);
+        await vm.AddChannelFromInputAsync();
         await vm.SaveAsync(TestContext.Current.CancellationToken);
 
         var config = ConfigFileHelper.LoadJsonDict(_paths.NetclawConfigPath);
@@ -1031,7 +2910,7 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
         vm.BeginAddChannel();
         vm.AddChannelInput = "netclaw-support";
 
-        await vm.ApplyAddChannelAsync(TestContext.Current.CancellationToken);
+        await vm.AddChannelFromInputAsync();
         await vm.SaveAsync(TestContext.Current.CancellationToken);
 
         Assert.Equal(1, slackProbe.ResolveCallCount);
@@ -1291,121 +3170,76 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
         Assert.Equal("#general", row.DisplayName);
     }
 
+    // A lookup can take 30 s. A save must not wait for it, and must not stop it: without its result, a
+    // name in the list never becomes an ID.
     [Fact]
-    public async Task SaveAsync_cancels_and_awaits_in_flight_label_refresh_before_writing()
+    public async Task Save_neither_waits_for_a_running_lookup_nor_stops_it()
     {
-        WriteAllChannelConfig();
+        WriteOneChannelConfig(ChannelType.Slack, allowed: ["C01", "general"], users: []);
         WriteAllChannelSecrets();
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var slackProbe = new FakeSlackProbe
         {
-            // Block the resolve so the background refresh is genuinely in flight when we save.
-            DelayBeforeResult = TimeSpan.FromMinutes(5),
-            NextResolutionResult = new SlackChannelResolutionResult(
-                true, null, [new ResolvedSlackChannel("general", "C01")], []),
+            ReleaseResolve = release.Task,
+            ResolveByName = new Dictionary<string, string> { ["C01"] = "C01", ["general"] = "C02" }
         };
         using var vm = CreateViewModel(slackProbe: slackProbe);
+        ActivateMenuAction(vm, ChannelType.Slack, ChannelsManagementAction.ManageChannels);
 
-        vm.OpenAdapterManagement(ChannelType.Slack);
-        vm.ActivateManagementMenuItem(); // starts the background label refresh — it blocks in the probe
+        vm.BeginAllowedUsers();
+        vm.AllowedUsersInput = "U1";
+        vm.ApplyAllowedUsers();
 
+        Assert.Equal(["U1"], DaemonChannelAccess.Load(_paths).Slack.AllowedUserIds);
+        Assert.False(vm.PendingLookups.IsCompleted);
+        release.SetResult();
+        await vm.PendingLookups;
         Assert.Equal(1, slackProbe.ResolveCallCount);
-        Assert.False(vm.PendingLabelRefresh?.IsCompleted ?? true); // background is in flight
-
-        var saved = await vm.SaveAsync(TestContext.Current.CancellationToken);
-
-        // The save cancelled and awaited the blocked background refresh rather than racing its disk
-        // write or hanging for the 5-minute probe delay; the tracked task is unwound to null.
-        Assert.True(saved);
-        Assert.Null(vm.PendingLabelRefresh);
+        Assert.Equal(["C01", "C02"], PersistedChannels(ChannelType.Slack));
+        Assert.Equal(["U1"], DaemonChannelAccess.Load(_paths).Slack.AllowedUserIds);
     }
 
+    // The result of the lookup belongs to the connection that the reset deletes.
     [Fact]
-    public async Task ApplyResetConfirmation_cancels_and_awaits_in_flight_label_refresh_before_writing()
+    public async Task Reset_stops_a_running_lookup()
     {
-        using var vm = ArrangeSlackResetWithLabelRefreshInFlight();
-
-        await vm.ApplyResetConfirmationAsync(TestContext.Current.CancellationToken);
-
-        // The reset cancelled and awaited the blocked refresh rather than racing its disk write or
-        // rebuilding view-model state under it (and without hanging for the 5-minute probe delay);
-        // the tracked task is unwound to null.
-        Assert.Null(vm.PendingLabelRefresh);
-    }
-
-    [Fact]
-    public async Task Reset_with_in_flight_label_refresh_completes_under_a_single_worker_synchronization_context()
-    {
-        // Regression for the macOS CI deadlock. xunit v3 runs tests under a MaxConcurrencySyncContext
-        // whose worker pool is sized to the core count. The old reset path bridged async work to the
-        // synchronous Termina key handler via .GetAwaiter().GetResult(); on a bounded context that
-        // blocks the only free worker while the cancelled probe's continuation is posted back to that
-        // same context — a sync-over-async deadlock (it passed on many-core Linux/Windows and hung on
-        // macOS's smaller pool). The async migration removes the block. This test pins it
-        // deterministically: it drives the whole reset-with-in-flight-refresh scenario on a context
-        // with exactly ONE worker, so a reintroduced sync-over-async bridge hangs the worker and trips
-        // the watchdog instead of completing.
-        using var context = new SingleThreadSynchronizationContext();
-        var scenario = context.Run(async () =>
+        WriteOneChannelConfig(ChannelType.Slack, allowed: ["general"]);
+        WriteAllChannelSecrets();
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var vm = CreateViewModel(slackProbe: new FakeSlackProbe
         {
-            // Arrange on the single-worker context so the background refresh's continuation captures
-            // THIS context — exactly the condition that deadlocked the old blocking reset.
-            using var vm = ArrangeSlackResetWithLabelRefreshInFlight();
-
-            // Fire-and-forget exactly like the Termina key handler, then await the serialized write.
-            _ = vm.ResetConfirmationFromInputAsync();
-            await vm.PendingConfigWrite;
-
-            Assert.Null(vm.PendingLabelRefresh);
+            ReleaseResolve = release.Task,
+            ResolveByName = new Dictionary<string, string> { ["general"] = "C01" }
         });
+        ActivateMenuAction(vm, ChannelType.Slack, ChannelsManagementAction.ManageChannels);
+        var lookup = vm.PendingLookups;
 
-        try
-        {
-            await scenario.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
-        }
-        catch (TimeoutException ex)
-        {
-            throw new TimeoutException(
-                "Reset deadlocked under a single-worker SynchronizationContext — a sync-over-async bridge was reintroduced.",
-                ex);
-        }
+        ConfirmReset(vm, ChannelType.Slack);
+        await lookup.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+
+        using var config = JsonDocument.Parse(File.ReadAllText(_paths.NetclawConfigPath));
+        Assert.False(config.RootElement.TryGetProperty("Slack", out _));
+        Assert.Equal("Slack reset saved.", vm.Status.Value.Text);
     }
 
     [Fact]
-    public async Task Disposing_editor_cancels_and_drains_an_in_flight_config_write()
+    public async Task Disposing_editor_stops_a_running_lookup()
     {
         WriteChannelConfig();
         WriteChannelSecrets();
-        var slackProbe = new FakeSlackProbe
-        {
-            // Hold the add's label-resolve open so the config write is genuinely in flight at Dispose.
-            DelayBeforeResult = TimeSpan.FromMinutes(5),
-            NextResolutionResult = new SlackChannelResolutionResult(
-                true, null, [new ResolvedSlackChannel("c-09", "C09")], []),
-        };
+        var slackProbe = new FakeSlackProbe { DelayBeforeResult = TimeSpan.FromMinutes(5) };
         var vm = CreateViewModel(slackProbe: slackProbe);
         vm.OpenAdapterManagement(ChannelType.Slack);
         vm.BeginAddChannel();
         vm.AddChannelInput = "c-09";
 
-        // Dispatch the add fire-and-forget exactly like the key handler; it blocks on the 5-minute resolve.
-        var write = vm.AddChannelFromInputAsync();
-        Assert.False(write.IsCompleted); // in flight, blocked on the label resolve
+        var lookup = vm.AddChannelFromInputAsync();
+        Assert.False(lookup.IsCompleted);
 
-        // Dispose must cancel the in-flight write via the lifetime token and drain it before returning —
-        // not hang for the 5-minute probe, and not let the write resume on a thread-pool continuation and
-        // mutate disposed reactive state. Run Dispose off the xunit synchronization context so the
-        // in-flight write's continuations can drain on the test context while Dispose waits.
-        var dispose = Task.Run(vm.Dispose, TestContext.Current.CancellationToken);
-        try
-        {
-            await dispose.WaitAsync(TimeSpan.FromSeconds(15), TestContext.Current.CancellationToken);
-        }
-        catch (TimeoutException ex)
-        {
-            throw new TimeoutException("Dispose did not drain the cancelled in-flight write promptly.", ex);
-        }
+        vm.Dispose();
 
-        await write;    // the cancelled add unwound without surfacing out
+        // The lookup must end now, and not after the five minutes, and must not touch the disposed state.
+        await lookup.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
     }
 
     [Fact]
@@ -1493,7 +3327,7 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
         File.Delete(_paths.NetclawConfigPath);
         Directory.CreateDirectory(_paths.NetclawConfigPath);
 
-        await vm.ApplyResetConfirmationAsync(TestContext.Current.CancellationToken); // must not throw into the Termina event loop
+        vm.ApplyResetConfirmation(); // must not throw into the Termina event loop
 
         Assert.Equal(ConfigStatusTone.Error, vm.Status.Value.Tone);
         // Stayed on the confirmation screen instead of advancing as if the reset succeeded.
@@ -1844,6 +3678,7 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
                 case SlackStepViewModel slack:
                     slack.SlackEnabled = true;
                     slack.BotToken = "xoxb-test";
+                    slack.AppToken = "xapp-test";
                     slack.ChannelNamesInput = channelInput;
                     break;
                 case DiscordStepViewModel discord:
@@ -1860,7 +3695,7 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
             }
         });
 
-        await vm.RefreshChannelLabelsAsync(type, TestContext.Current.CancellationToken);
+        await vm.StartChannelLookup(type, namesMustResolve: true);
     }
 
     // Awaits the fire-and-forget background label refresh started by OpenAdapterManagement/ManageChannels
@@ -1870,8 +3705,7 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
     // reaches in production. Awaiting the task is therefore enough to observe the canonicalized result.
     private static async Task SettleBackgroundLabelRefreshAsync(ChannelsConfigViewModel vm)
     {
-        if (vm.PendingLabelRefresh is { } refresh)
-            await refresh;
+        await vm.PendingLookups;
     }
 
     // Drives the real picker-driven entry flow for a brand-new adapter: select its
@@ -1917,7 +3751,7 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
 
         vm.BeginAddChannel();
         vm.AddChannelInput = channelInput;
-        await vm.ApplyAddChannelAsync(TestContext.Current.CancellationToken);
+        await vm.AddChannelFromInputAsync();
         Assert.Equal(ChannelsConfigScreen.ChannelPermissions, vm.Screen.Value);
 
         // Return to the picker, mirroring "Done adding channels" before switching adapters.
@@ -1926,7 +3760,7 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
         Assert.Equal(ChannelsConfigScreen.Picker, vm.Screen.Value);
     }
 
-    private static async Task ConfirmReset(ChannelsConfigViewModel vm, ChannelType type)
+    private static void ConfirmReset(ChannelsConfigViewModel vm, ChannelType type)
     {
         vm.OpenAdapterManagement(type);
         var resetIndex = vm.GetManagementMenuItems()
@@ -1936,7 +3770,7 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
         vm.MoveManagementMenu(resetIndex);
         vm.ActivateManagementMenuItem();
         vm.MoveResetConfirmation(1);
-        await vm.ApplyResetConfirmationAsync(TestContext.Current.CancellationToken);
+        vm.ApplyResetConfirmation();
     }
 
     private static void MoveToManagementAction(ChannelsConfigViewModel vm, ChannelsManagementAction action)
@@ -1947,35 +3781,6 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
             .itemIndex;
 
         vm.MoveManagementMenu(index);
-    }
-
-    // Arranges a Slack adapter parked on the reset-confirmation screen with a background label refresh
-    // genuinely in flight (a 5-minute probe delay holds it open). Shared by the reset tests that verify
-    // the reset cancels-and-awaits that refresh without racing its write or deadlocking. The caller owns
-    // disposal of the returned view-model.
-    private ChannelsConfigViewModel ArrangeSlackResetWithLabelRefreshInFlight()
-    {
-        WriteAllChannelConfig();
-        WriteAllChannelSecrets();
-        var slackProbe = new FakeSlackProbe
-        {
-            DelayBeforeResult = TimeSpan.FromMinutes(5),
-            NextResolutionResult = new SlackChannelResolutionResult(
-                true, null, [new ResolvedSlackChannel("general", "C01")], []),
-        };
-        var vm = CreateViewModel(slackProbe: slackProbe);
-
-        // Enter Manage Channels to start the background label refresh, then leave it in flight.
-        vm.OpenAdapterManagement(ChannelType.Slack);
-        MoveToManagementAction(vm, ChannelsManagementAction.ManageChannels);
-        vm.ActivateManagementMenuItem();
-        Assert.False(vm.PendingLabelRefresh?.IsCompleted ?? true); // background is in flight
-
-        vm.GoBack();
-        MoveToManagementAction(vm, ChannelsManagementAction.ResetConnection);
-        vm.ActivateManagementMenuItem();
-        vm.MoveResetConfirmation(1);
-        return vm;
     }
 
     private static int GetAdapterIndex(ChannelsConfigViewModel vm, ChannelType type)
