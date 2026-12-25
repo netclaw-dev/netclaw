@@ -389,11 +389,12 @@
       {"output": "gateway-retry-stability", "project": "Netclaw.Channels", "tests": "Netclaw.Actors.MutationTests", "config": "stryker-config.json", "total": 2, "match": "span", "targets": [
         {"file": "GatewayRetryPolicy.cs", "text": "readyDuration >= StabilityWindow", "mutants": 2, "named": [{"replacementNoSpaces": "readyDuration>StabilityWindow"}]} ] } ] },
   { "id": "session-binding", "group": "child-owner-and-report",
-    "why": "A trusted turn for another session is refused, and old output cannot affect a replacement. xUnit v3 uses a child process, so the environment variable carries the mutant selector across that boundary.",
+    "why": "A trusted turn for another session is refused, old output cannot affect a replacement, and a binding does not stop before a missing reply. xUnit v3 uses a child process, so the environment variable carries the mutant selector across that boundary.",
     "runs": [
-      {"output": "session-binding", "project": "Netclaw.Channels", "tests": "Netclaw.Actors.Tests", "config": "stryker-session-binding.json", "env": {"STRYKER_MUTANT_ID_CONTROL_VAR": "ACTIVE_MUTATION_0"}, "total": 5, "match": "span", "targets": [
+      {"output": "session-binding", "project": "Netclaw.Channels", "tests": "Netclaw.Actors.Tests", "config": "stryker-session-binding.json", "env": {"STRYKER_MUTANT_ID_CONTROL_VAR": "ACTIVE_MUTATION_0"}, "total": 10, "match": "span", "targets": [
         {"name": "trusted-session", "file": "ChannelSessionBindingActor.cs", "text": "message.SessionId != _sessionId", "mutants": 1, "named": [{"mutator": "Equality mutation", "replacement": "message.SessionId == _sessionId"}]},
-        {"name": "output-lifetime", "file": "ChannelSessionBindingActor.cs", "text": "incarnation == _incarnation && _handle.IsInitialized && generation == _handle.Generation", "mutants": 4, "named": [{"replacementContains": "||", "count": 2}]} ] } ] },
+        {"name": "output-lifetime", "file": "ChannelSessionBindingActor.cs", "text": "incarnation == _incarnation && _handle.IsInitialized && generation == _handle.Generation", "mutants": 4, "named": [{"replacementContains": "||", "count": 2}]},
+        {"name": "binding-stop", "file": "ChannelSessionBindingActor.cs", "text": "(_sessionOwesOutput || !_sessionStopped) && _ingressGate?.ClosedReason is null", "mutants": 5} ] } ] },
   { "id": "loopback-host-origin", "group": "loopback-host-origin",
     "why": "Loopback operator trust needs a loopback Host name and an Origin that equals it.",
     "runs": [

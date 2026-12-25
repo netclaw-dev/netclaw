@@ -165,6 +165,7 @@ public abstract class ChildNoticeTestBase : LlmSessionTestBase
         stopped.Watch(session);
         Sys.Stop(session);
         await stopped.ExpectTerminatedAsync(session, Deadline, cancellationToken: Cancellation);
+        await WaitForReleaseAsync(session);
     }
 
     // A crash: the actor stops with no drain, the live children stop with it, and the next join recovers from the journal.

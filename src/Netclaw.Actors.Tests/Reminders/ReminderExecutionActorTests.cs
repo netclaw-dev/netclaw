@@ -765,7 +765,7 @@ public class ReminderExecutionActorTests : TestKit, IAsyncDisposable
                         .MapMaterializedValue(_ => NotUsed.Instance));
             }
 
-            return Task.FromResult(new MaterializedSession(captureInputSink, output, killSwitch));
+            return Task.FromResult(new MaterializedSession(captureInputSink, output, killSwitch, rejoin: () => { }, reportActivated: () => { }));
 
             async Task ObserveInputCompletionAsync(Task<Done> completion)
             {
@@ -821,7 +821,7 @@ public class ReminderExecutionActorTests : TestKit, IAsyncDisposable
                 .Concat(Source.Maybe<SessionOutput>().MapMaterializedValue(_ => NotUsed.Instance))
                 .Via(killSwitch.Flow<SessionOutput>());
 
-            return Task.FromResult(new MaterializedSession(input, output, killSwitch));
+            return Task.FromResult(new MaterializedSession(input, output, killSwitch, rejoin: () => { }, reportActivated: () => { }));
         }
 
         public void ReleaseOutputs(params SessionOutput[] outputs)

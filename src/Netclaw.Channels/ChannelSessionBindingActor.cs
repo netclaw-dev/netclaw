@@ -9,6 +9,7 @@ using Akka.Event;
 using Akka.Persistence;
 using Microsoft.Extensions.AI;
 using Netclaw.Actors.Channels;
+using Netclaw.Actors.Hosting;
 using Netclaw.Actors.Protocol;
 using Netclaw.Actors.Reminders;
 using Netclaw.Channels.Telemetry;
@@ -42,6 +43,14 @@ internal abstract class ChannelSessionBindingActor<TPromptId> : ReceivePersisten
     private readonly ChannelType _channelType;
     private readonly IComparer<string> _cursorComparer;
     private TransportResult.Failure? _heldFailedPost;
+    // Work can go to the session while it stops. A new session then does that work and replies through this pipeline, so
+    // the binding must not stop with the old session.
+    // True from such work to the next output of the session, or to the decision to stay for it.
+    private bool _sessionOwesOutput;
+    // Counts the SessionWorkMark messages in the mailbox. An output before a mark is older than the work, so it is no answer.
+    private int _pendingWorkMarks;
+    // True from SessionDeactivated to the next session output.
+    private bool _sessionStopped;
     protected readonly SafeTransportCall _safeCall;
     private static readonly object ReinitializeTimerKey = new();
     private static readonly TimeSpan ReinitializeDelay = TimeSpan.FromSeconds(2);
@@ -108,6 +117,7 @@ internal abstract class ChannelSessionBindingActor<TPromptId> : ReceivePersisten
                 readIngressClosedReason: () => _ingressGate?.ClosedReason,
                 warnBackfillDetectorUnavailableAsync: () => PostTextAsync(
                     ":warning: I couldn't safely analyze some earlier thread messages, so they were excluded from context."),
+                beforeBackfillEnqueue: MarkSessionWork,
                 onBackfillEnqueued: _outputEngine.AdvancePendingCursorForEnqueuedTurn,
                 setHydrationPending: pending => _hydrationPending = pending);
         }
@@ -115,7 +125,7 @@ internal abstract class ChannelSessionBindingActor<TPromptId> : ReceivePersisten
             sessionId: _sessionId,
             channelType: _channelType,
             channelName: _channelType.ToString(),
-            pipeline: _pipeline,
+            sendAnswerAsync: SendApprovalAnswerAsync,
             operationTimeout: OperationTimeout,
             pendingRequests: _pendingApprovalRequests,
             hasObservedApprovalRequest: () => _outputEngine.HasObservedApprovalRequest,
@@ -188,6 +198,15 @@ internal abstract class ChannelSessionBindingActor<TPromptId> : ReceivePersisten
                 Become(Hydrating);
                 Stash.UnstashAll();
             }
+            catch (SessionIngressBlockedException ex)
+            {
+                // The parent can hold a message for a binding that stops, and the daemon can start its restart in that
+                // time. The held message can still be on its way, so this binding also asks before it stops.
+                _log.Info("Rejecting waiting {Channel} messages: {Reason}", _channelType, ex.Message);
+                Become(RejectingIngress);
+                Stash.UnstashAll();
+                Context.Parent.Tell(StopRequest.Instance);
+            }
             catch (Exception ex)
             {
                 _log.Error(ex, "Failed to initialize {Channel} session pipeline; stopping actor", _channelType);
@@ -199,6 +218,14 @@ internal abstract class ChannelSessionBindingActor<TPromptId> : ReceivePersisten
             if (msg is not InitializePipeline)
                 Stash.Stash();
         });
+    }
+
+    // The binding has no pipeline. These handlers answer each message with the reason of the closed ingress gate.
+    private void RejectingIngress()
+    {
+        RegisterProviderCommands();
+        CommandAsync<DeliverTrustedSessionTurn>(HandleTrustedReminderAsync);
+        Command<StopGranted>(_ => Context.Stop(Self));
     }
 
     private void Hydrating()
@@ -228,6 +255,12 @@ internal abstract class ChannelSessionBindingActor<TPromptId> : ReceivePersisten
         RegisterProviderCommands();
         CommandAsync<DeliverTrustedSessionTurn>(HandleTrustedReminderAsync);
         CommandAsync<OutputReceived>(HandleOutputReceivedAsync);
+        CommandAsync<StopGranted>(_ => HandleStopGrantedAsync());
+        Command<SessionWorkMark>(mark =>
+        {
+            if (mark.Incarnation == _incarnation)
+                _pendingWorkMarks--;
+        });
         Command<OutputStreamTerminated>(msg =>
         {
             if (!IsCurrentPipeline(msg.Incarnation, msg.Generation))
@@ -305,9 +338,26 @@ internal abstract class ChannelSessionBindingActor<TPromptId> : ReceivePersisten
 
     protected async Task WriteLiveInputAsync(ChannelInput input, CancellationToken cancellationToken)
     {
+        MarkSessionWork();
         await _handle.InputQueue!.WriteAsync(input, cancellationToken);
         _outputEngine.AdvancePendingCursorForEnqueuedTurn(NormalizeCursor(input.MessageId));
         ChannelTelemetry.For(_channelType).RecordMessageEnqueued();
+    }
+
+    // The mark comes before the work. A session can answer at once, and an answer before the mark would not count.
+    private void MarkSessionWork()
+    {
+        _sessionOwesOutput = true;
+        _pendingWorkMarks++;
+        Self.Tell(new SessionWorkMark(_incarnation));
+    }
+
+    // An accepted answer can start work in a new session actor, which has no subscriber before the rejoin.
+    private Task<ISessionResponse> SendApprovalAnswerAsync(IWithSessionId answer, CancellationToken cancellationToken)
+    {
+        _handle.Rejoin();
+        MarkSessionWork();
+        return _pipeline.SendFeedbackAndWaitAsync(answer, cancellationToken);
     }
 
     protected void RequestPipelineReinitialization(string reason) => Self.Tell(new ReinitializePipeline(reason));
@@ -371,6 +421,7 @@ internal abstract class ChannelSessionBindingActor<TPromptId> : ReceivePersisten
         try
         {
             using var writeCts = new CancellationTokenSource(OperationTimeout, _timeProvider);
+            MarkSessionWork();
             await writer.WriteAsync(input, writeCts.Token);
             _log.Debug("reminder_mode_b_dispatch session={Session} reminder={Reminder}", _sessionId.Value, message.Source.ReminderId);
         }
@@ -396,16 +447,37 @@ internal abstract class ChannelSessionBindingActor<TPromptId> : ReceivePersisten
 
         if (msg.Output is SessionDeactivated)
         {
-            BeforeDrain();
-            await _handle.DrainAsync();
-            Context.Stop(Self);
+            _sessionStopped = true;
+            Context.Parent.Tell(StopRequest.Instance);
             return;
         }
+        if (_pendingWorkMarks == 0)
+            _sessionOwesOutput = false;
+        _sessionStopped = false;
         var clearedPrompts = await _outputEngine.HandleOutputAsync(msg.Output);
         if (msg.Output is TurnCompleted)
             _heldFailedPost = null;
         if (clearedPrompts.Count > 0)
             PersistAll(clearedPrompts, ApplyPendingApprovalPromptCleared);
+    }
+
+    private async Task HandleStopGrantedAsync()
+    {
+        // A closed ingress gate means that the daemon stops, and no new session does the work.
+        if ((_sessionOwesOutput || !_sessionStopped) && _ingressGate?.ClosedReason is null)
+        {
+            _log.Info("Work went to the session while it stopped, the binding stays active");
+            // The old session can also have done the work with no output, and then no new session exists. The join
+            // starts one. Its SessionDeactivated, or that of the session that does the work, stops this binding.
+            _handle.RejoinNewSession();
+            _sessionOwesOutput = false;
+            Context.Parent.Tell(StopWithdrawn.Instance);
+            return;
+        }
+
+        BeforeDrain();
+        await _handle.DrainAsync();
+        Context.Stop(Self);
     }
 
     private async Task SendApprovalPromptUnavailableAsync(ToolInteractionRequest request)
@@ -535,6 +607,7 @@ internal abstract class ChannelSessionBindingActor<TPromptId> : ReceivePersisten
         public static readonly PerformHydration Instance = new();
     }
 
+    private sealed record SessionWorkMark(Guid Incarnation) : INoSerializationVerificationNeeded;
     private sealed record OutputReceived(Guid Incarnation, int Generation, SessionOutput Output) : INoSerializationVerificationNeeded;
     private sealed record OutputStreamTerminated(Guid Incarnation, int Generation, Exception? Cause) : INoSerializationVerificationNeeded;
     private sealed record ReinitializePipeline(string Reason) : INoSerializationVerificationNeeded;

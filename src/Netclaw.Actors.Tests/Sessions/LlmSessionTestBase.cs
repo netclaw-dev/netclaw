@@ -133,7 +133,18 @@ public abstract class LlmSessionTestBase : TestKit, IAsyncDisposable
         Watch(session);
         Sys.Stop(session);
         await ExpectTerminatedAsync(session, cancellationToken: TestContext.Current.CancellationToken);
+        await WaitForReleaseAsync(session);
     }
+
+    // Each watcher sees the end of a session at its own time. A join that reaches the manager before the manager sees it
+    // goes to the stopped session, and nobody answers it.
+    protected Task WaitForReleaseAsync(IActorRef session) => AwaitAssertAsync(async () =>
+        {
+            var active = await SessionManager.Ask<ActiveEntityIds>(
+                GetActiveEntityIds.Instance, TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
+            Assert.DoesNotContain(Uri.UnescapeDataString(session.Path.Name), active.EntityIds);
+        },
+        TimeSpan.FromSeconds(15), cancellationToken: TestContext.Current.CancellationToken);
 
     protected sealed override void ConfigureAkka(AkkaConfigurationBuilder builder, IServiceProvider provider)
     {

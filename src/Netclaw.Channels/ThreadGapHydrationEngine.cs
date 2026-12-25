@@ -49,6 +49,7 @@ public sealed class ThreadGapHydrationEngine
     private readonly Func<ChannelWriter<ChannelInput>?> _readInputQueue;
     private readonly Func<string?> _readIngressClosedReason;
     private readonly Func<Task> _warnBackfillDetectorUnavailableAsync;
+    private readonly Action _beforeBackfillEnqueue;
     private readonly Action<string?> _onBackfillEnqueued;
     private readonly Action<bool> _setHydrationPending;
 
@@ -73,6 +74,7 @@ public sealed class ThreadGapHydrationEngine
     /// <param name="readInputQueue">Reads the session pipeline input queue.</param>
     /// <param name="readIngressClosedReason">Reads the restart-drain reason, or <c>null</c> when ingress is open.</param>
     /// <param name="warnBackfillDetectorUnavailableAsync">Posts the channel's detector-unavailable warning.</param>
+    /// <param name="beforeBackfillEnqueue">Reports that the session gets a backfill next.</param>
     /// <param name="onBackfillEnqueued">
     /// Reports a completed backfill enqueue with the trigger's cursor key. The
     /// actor marks the turn in flight and advances its pending cursor.
@@ -92,6 +94,7 @@ public sealed class ThreadGapHydrationEngine
         Func<ChannelWriter<ChannelInput>?> readInputQueue,
         Func<string?> readIngressClosedReason,
         Func<Task> warnBackfillDetectorUnavailableAsync,
+        Action beforeBackfillEnqueue,
         Action<string?> onBackfillEnqueued,
         Action<bool> setHydrationPending)
     {
@@ -108,6 +111,7 @@ public sealed class ThreadGapHydrationEngine
         _readInputQueue = readInputQueue;
         _readIngressClosedReason = readIngressClosedReason;
         _warnBackfillDetectorUnavailableAsync = warnBackfillDetectorUnavailableAsync;
+        _beforeBackfillEnqueue = beforeBackfillEnqueue;
         _onBackfillEnqueued = onBackfillEnqueued;
         _setHydrationPending = setHydrationPending;
     }
@@ -249,6 +253,7 @@ public sealed class ThreadGapHydrationEngine
         {
             using var writeCts = CancellationTokenSource.CreateLinkedTokenSource(cts.Token);
             writeCts.CancelAfter(EnqueueTimeout);
+            _beforeBackfillEnqueue();
             await writer.WriteAsync(backfillInput, writeCts.Token);
             // A hydration backfill is an in-flight turn too; the actor mirrors the
             // live-inbound enqueue so a mention arriving before this turn completes

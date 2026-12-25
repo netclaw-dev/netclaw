@@ -74,6 +74,7 @@ internal sealed class SessionExecutionLifetime(ITimerScheduler timers, IActorRef
     {
         public long? ReapEpoch { get; } = reapEpoch;
         public AttemptMilestone Milestone { get; set; } = AttemptMilestone.Distillation;
+        public bool StopRequested { get; set; }
     }
 
     private sealed class ReapOperation(long epoch)
@@ -365,15 +366,41 @@ internal sealed class SessionExecutionLifetime(ITimerScheduler timers, IActorRef
             return true;
 
         _attempt.Milestone = AttemptMilestone.Grace;
-        timers.StartSingleTimer(
-            PassivationFinalStopTimerKey,
-            new PassivationFinalStop(),
-            PassivationFinalStopDelay);
+        StartGraceWindow();
         return false;
     }
 
+    private void StartGraceWindow() => timers.StartSingleTimer(
+        PassivationFinalStopTimerKey, new PassivationFinalStop(), PassivationFinalStopDelay);
+
     public bool IsCurrentFinalStop(SessionPhase phase)
         => phase == SessionPhase.Passivating && _attempt?.Milestone == AttemptMilestone.Grace;
+
+    /// <summary>The grace window ended. Returns true when the session must ask its parent for the stop.</summary>
+    public bool RequestFinalStop(SessionPhase phase)
+    {
+        if (!IsCurrentFinalStop(phase))
+            return false;
+
+        _attempt!.StopRequested = true;
+        return true;
+    }
+
+    /// <summary>
+    /// A channel sends a join before each user message. A stop between the two would give the message to a new session
+    /// that has no subscriber, and nobody would see the reply. So a join starts the grace window again.
+    /// </summary>
+    public void ObserveJoin(SessionPhase phase)
+    {
+        if (!IsCurrentFinalStop(phase))
+            return;
+
+        _attempt!.StopRequested = false;
+        StartGraceWindow();
+    }
+
+    /// <summary>True when nothing reached the session since it asked its parent for the stop.</summary>
+    public bool CanStopNow(SessionPhase phase) => IsCurrentFinalStop(phase) && _attempt!.StopRequested;
 
     public void AbortPassivation()
     {

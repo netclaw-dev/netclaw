@@ -252,7 +252,7 @@ public sealed class MattermostReminderIntegrationTests(
             }).MapMaterializedValue(_ => NotUsed.Instance);
             var killSwitch = KillSwitches.Shared("reminder-proof");
             Created.TrySetResult();
-            return Task.FromResult(new MaterializedSession(input, output.Via(killSwitch.Flow<SessionOutput>()), killSwitch));
+            return Task.FromResult(new MaterializedSession(input, output.Via(killSwitch.Flow<SessionOutput>()), killSwitch, rejoin: () => { }, reportActivated: () => { }));
         }
 
         public Task SendFeedbackAsync(IWithSessionId feedback, CancellationToken ct = default)

@@ -6,6 +6,7 @@
 using Akka.Actor;
 using Akka.Event;
 using Netclaw.Actors.Channels;
+using Netclaw.Actors.Hosting;
 using Netclaw.Actors.Protocol;
 using Netclaw.Channels.Telemetry;
 using Netclaw.Configuration;
@@ -18,6 +19,7 @@ public sealed class SlackConversationActor : ReceiveActor
     private readonly SlackChannelId _conversationId;
     private readonly SlackGatewayDependencies _dependencies;
     private readonly ILoggingAdapter _log;
+    private readonly StoppableChildren _threads = new(Context);
 
     public SlackConversationActor(SlackChannelId conversationId, SlackGatewayDependencies dependencies)
     {
@@ -50,9 +52,7 @@ public sealed class SlackConversationActor : ReceiveActor
 
             var containsMention = ContainsBotMention(message.Text);
             var threadTs = message.ThreadTs ?? SlackThreadTs.FromEventTs(message.EventTs);
-            var threadActorName = Uri.EscapeDataString(threadTs.Value);
-            var existingThread = Context.Child(threadActorName);
-            var threadExists = !existingThread.IsNobody();
+            var threadExists = !Context.Child(ThreadActorName(threadTs)).IsNobody();
 
             var decision = SlackRoutingPolicy.Evaluate(
                 message,
@@ -93,11 +93,7 @@ public sealed class SlackConversationActor : ReceiveActor
                 return;
             }
 
-            var thread = existingThread.IsNobody()
-                ? Context.ActorOf(CreateThreadProps(message.ChannelId, threadTs), threadActorName)
-                : existingThread;
-            if (existingThread.IsNobody())
-                Context.Watch(thread);
+            _threads.GetOrCreate(ThreadActorName(threadTs), () => CreateThreadProps(message.ChannelId, threadTs));
 
             var normalized = NormalizeInboundText(message.Text);
             if (string.IsNullOrWhiteSpace(normalized) && message.Files is not { Count: > 0 })
@@ -122,7 +118,7 @@ public sealed class SlackConversationActor : ReceiveActor
                 message.Files is { Count: > 0 },
                 normalized.Length);
 
-            thread.Forward(new SlackThreadInbound(
+            ForwardToThread(message.ChannelId, threadTs, new SlackThreadInbound(
                 SessionId: sessionId,
                 EventId: message.EventId,
                 TurnId: new Netclaw.Actors.Protocol.TurnId(turnId),
@@ -163,17 +159,8 @@ public sealed class SlackConversationActor : ReceiveActor
                 return;
             }
 
-            var threadActorName = Uri.EscapeDataString(message.ThreadTs.Value);
-            var existingThread = Context.Child(threadActorName);
-
-            var thread = existingThread.IsNobody()
-                ? Context.ActorOf(CreateThreadProps(message.ChannelId, message.ThreadTs), threadActorName)
-                : existingThread;
-            if (existingThread.IsNobody())
-                Context.Watch(thread);
-
             _log.Debug("Routing proactive thread setup to thread actor {0}", message.ThreadTs);
-            thread.Forward(message);
+            ForwardToThread(message.ChannelId, message.ThreadTs, message);
         });
 
         Receive<SlackApprovalResponse>(message =>
@@ -183,14 +170,7 @@ public sealed class SlackConversationActor : ReceiveActor
             // so a passivated/cold child must not silently drop the response — the per-thread
             // binding then forwards to the session actor, which is the authority on pending
             // calls. See issue #979 for the production passivation incident.
-            var threadActorName = Uri.EscapeDataString(message.ThreadTs.Value);
-            var thread = Context.Child(threadActorName)
-                .GetOrElse(() => Context.ActorOf(
-                    CreateThreadProps(message.ChannelId, message.ThreadTs),
-                    threadActorName));
-            Context.Watch(thread);
-
-            thread.Forward(message);
+            ForwardToThread(message.ChannelId, message.ThreadTs, message);
         });
 
         // No ACL call — audience was validated at reminder mint time.
@@ -206,30 +186,39 @@ public sealed class SlackConversationActor : ReceiveActor
                 return;
             }
 
-            var threadActorName = Uri.EscapeDataString(threadTs.Value);
-            var existingThread = Context.Child(threadActorName);
-            var thread = existingThread.IsNobody()
-                ? Context.ActorOf(CreateThreadProps(_conversationId, threadTs), threadActorName)
-                : existingThread;
-            if (existingThread.IsNobody())
-                Context.Watch(thread);
-
             _log.Debug(
                 "Routing DeliverTrustedSessionTurn to thread binding session={Session} thread={Thread}",
                 message.SessionId.Value, threadTs.Value);
-            thread.Forward(message);
+            ForwardToThread(_conversationId, threadTs, message);
         });
 
+        Receive<StopRequest>(_ => _threads.Grant(Sender));
+        Receive<StopWithdrawn>(_ => _threads.Release(Sender));
         Receive<Terminated>(msg =>
         {
             _log.Debug("Slack thread binding stopped: {0}", msg.ActorRef.Path.Name);
+            _threads.Release(msg.ActorRef);
+            if (!Context.GetChildren().Any())
+                Context.Parent.Tell(StopRequest.Instance);
+        });
+        Receive<StopGranted>(_ =>
+        {
             if (Context.GetChildren().Any())
+            {
+                Context.Parent.Tell(StopWithdrawn.Instance);
                 return;
+            }
 
             _log.Info("Last session binding stopped; stopping conversation actor");
             Context.Stop(Self);
         });
     }
+
+    private static string ThreadActorName(SlackThreadTs threadTs) => Uri.EscapeDataString(threadTs.Value);
+
+    // A message for a thread binding that stops waits for the next binding.
+    private void ForwardToThread(SlackChannelId channelId, SlackThreadTs threadTs, object message) =>
+        _threads.Forward(ThreadActorName(threadTs), () => CreateThreadProps(channelId, threadTs), message);
 
     public static Props CreateProps(SlackChannelId conversationId, SlackGatewayDependencies dependencies) =>
         Props.Create(() => new SlackConversationActor(conversationId, dependencies));

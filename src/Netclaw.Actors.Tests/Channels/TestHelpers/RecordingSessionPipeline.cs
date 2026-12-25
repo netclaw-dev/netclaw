@@ -84,6 +84,17 @@ public sealed class RecordingSessionPipeline : ISessionPipeline
     public int CreateCount => Volatile.Read(ref _createCount);
     private int _createCount;
 
+    /// <summary>Number of <see cref="MaterializedSession.Rejoin"/> calls.</summary>
+    public int RejoinCount => Volatile.Read(ref _rejoinCount);
+    private int _rejoinCount;
+
+    /// <summary>Number of <see cref="MaterializedSession.RejoinNewSession"/> calls.</summary>
+    public int ActivationCount => Volatile.Read(ref _activationCount);
+    private int _activationCount;
+
+    /// <summary>When set, each <see cref="CreateAsync"/> call checks this gate, as the real pipeline does.</summary>
+    public SessionIngressGate? IngressGate { get; set; }
+
     /// <summary>
     /// When set, <see cref="SendFeedbackAsync"/> throws this exception and
     /// does not record the feedback. This models a dead session feedback pipe.
@@ -124,6 +135,7 @@ public sealed class RecordingSessionPipeline : ISessionPipeline
         IMaterializer? materializer = null,
         CancellationToken cancellationToken = default)
     {
+        IngressGate?.ThrowIfClosed();
         var generation = Interlocked.Increment(ref _createCount);
         _created.TrySetResult(options);
         if (_creationGate is { } creationGate)
@@ -207,7 +219,8 @@ public sealed class RecordingSessionPipeline : ISessionPipeline
             }));
         }
 
-        return new MaterializedSession(input, output, killSwitch);
+        return new MaterializedSession(input, output, killSwitch, rejoin: () => Interlocked.Increment(ref _rejoinCount),
+            reportActivated: () => Interlocked.Increment(ref _activationCount));
     }
 
     private async Task ObserveDrainAsync(Task completion)
