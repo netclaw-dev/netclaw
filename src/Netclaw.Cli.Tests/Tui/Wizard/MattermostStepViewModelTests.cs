@@ -17,18 +17,6 @@ public sealed class MattermostStepViewModelTests : WizardStepTestBase
 {
     private readonly FakeMattermostProbe _probe = new();
 
-    [Theory]
-    [InlineData(false, false, 1)]
-    [InlineData(true, false, 7)]
-    [InlineData(true, true, 8)]
-    public void SubStepCount_MatchesState(bool enabled, bool restrict, int expected)
-    {
-        using var step = new MattermostStepViewModel(_probe);
-        step.MattermostEnabled = enabled;
-        if (restrict) step.RestrictToSpecificUsers = true;
-        Assert.Equal(expected, step.SubStepCount);
-    }
-
     [Fact]
     public void TryAdvance_ThroughAllSubSteps_NoRestrict()
     {

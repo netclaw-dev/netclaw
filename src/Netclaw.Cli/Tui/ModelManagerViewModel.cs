@@ -350,12 +350,9 @@ public sealed class ModelManagerViewModel : ReactiveViewModel
         CurrentState.Value = ModelManagerState.Properties;
         NotifyStateChanged();
         _propertiesCts = new CancellationTokenSource();
-        PropertiesCompletion = LoadPropertiesAsync(
+        _ = LoadPropertiesAsync(
             role, definitionName, model, alsoUsedBy, provider.Name, provider.Entry, descriptor, _propertiesCts.Token);
     }
-
-    /// <summary>Completes when the properties probe finishes. Used for testing.</summary>
-    internal Task? PropertiesCompletion { get; private set; }
 
     private async Task LoadPropertiesAsync(
         string role,

@@ -91,32 +91,4 @@ public sealed class SubAgentDefinitionRegistry
                 .ToList();
         }
     }
-
-    /// <summary>
-    /// Returns all registered profiles (user-facing and internal).
-    /// </summary>
-    public IReadOnlyList<SubAgentProfile> GetAll()
-    {
-        lock (_gate)
-        {
-            return _registeredProfiles.Values
-                .Concat(_fileProfiles.Values)
-                .OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase)
-                .ToList();
-        }
-    }
-
-    /// <summary>
-    /// Returns the count of registered profiles.
-    /// </summary>
-    public int Count
-    {
-        get
-        {
-            lock (_gate)
-            {
-                return _registeredProfiles.Count + _fileProfiles.Count;
-            }
-        }
-    }
 }

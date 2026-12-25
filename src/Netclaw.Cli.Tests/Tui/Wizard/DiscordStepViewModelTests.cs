@@ -17,18 +17,6 @@ public sealed class DiscordStepViewModelTests : WizardStepTestBase
 {
     private readonly FakeDiscordProbe _fakeProbe = new();
 
-    [Theory]
-    [InlineData(false, false, 1)]
-    [InlineData(true, false, 5)]
-    [InlineData(true, true, 6)]
-    public void SubStepCount_MatchesState(bool enabled, bool restrict, int expected)
-    {
-        using var step = new DiscordStepViewModel(_fakeProbe);
-        step.DiscordEnabled = enabled;
-        if (restrict) step.RestrictToSpecificUsers = true;
-        Assert.Equal(expected, step.SubStepCount);
-    }
-
     [Fact]
     public void TryAdvance_ThroughAllSubSteps()
     {

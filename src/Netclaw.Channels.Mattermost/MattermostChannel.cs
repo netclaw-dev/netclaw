@@ -93,8 +93,6 @@ public sealed class MattermostChannel : IChannel
 
     public ChannelType ChannelType => ChannelType.Mattermost;
 
-    public string DisplayName => "Mattermost";
-
     public async ValueTask<ChannelHealth> GetHealthAsync(CancellationToken cancellationToken = default)
     {
         if (!_options.Enabled)
@@ -148,7 +146,7 @@ public sealed class MattermostChannel : IChannel
             // Connect first so BotUserId/BotUsername are available before creating the gateway actor.
             var gatewaySnapshot = await _gatewayClient.ConnectAsync(serverUrl, botToken, cancellationToken);
             EnsureGatewayReadyAfterConnect(gatewaySnapshot);
-            CompleteConnectionSetup(serverUrl, gatewaySnapshot.BotUserId, gatewaySnapshot.BotUsername);
+            CompleteConnectionSetup(serverUrl, gatewaySnapshot.BotUsername);
             _connectFailureDetail = null;
             _logger.LogInformation("Channel connected.");
         }
@@ -168,7 +166,6 @@ public sealed class MattermostChannel : IChannel
     /// </summary>
     private void CompleteConnectionSetup(
         string serverUrl,
-        MattermostUserId? botUserId,
         string? botUsername)
     {
         lock (_connectionSetupLock)
@@ -176,13 +173,12 @@ public sealed class MattermostChannel : IChannel
             if (_gateway is not null)
                 return;
 
-            CompleteConnectionSetupCore(serverUrl, botUserId, botUsername);
+            CompleteConnectionSetupCore(serverUrl, botUsername);
         }
     }
 
     private void CompleteConnectionSetupCore(
         string serverUrl,
-        MattermostUserId? botUserId,
         string? botUsername)
     {
         _gatewayClient.MessageReceived += HandleMessageReceivedAsync;
@@ -204,7 +200,6 @@ public sealed class MattermostChannel : IChannel
                 StorageResolver: _storageResolver,
                 ServerUrl: serverUrl,
                 CallbackUrl: _options.CallbackUrl,
-                BotUserId: botUserId,
                 BotUsername: botUsername,
                 CallbackActionStore: _callbackActionStore,
                 PromptInjectionDetector: _promptInjectionDetector,
@@ -265,7 +260,6 @@ public sealed class MattermostChannel : IChannel
         _connectFailureDetail = null;
         CompleteConnectionSetup(
             _options.ServerUrl!,
-            snapshot.BotUserId,
             snapshot.BotUsername);
         _logger.LogInformation("Gateway connection ready; channel setup ensured.");
         return Task.CompletedTask;

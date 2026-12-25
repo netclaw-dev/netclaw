@@ -485,19 +485,15 @@ public sealed class MemoryCurationMergeRoutingTests : IAsyncDisposable
     /// </summary>
     private sealed class ScriptedCurationChatClient(string responseText) : IChatClient
     {
-        public int CallCount { get; private set; }
-
         public Task<ChatResponse> GetResponseAsync(
             IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
         {
-            CallCount++;
             return Task.FromResult(new ChatResponse(new AiChatMessage(AiChatRole.Assistant, responseText)));
         }
 
         public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
             IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
         {
-            CallCount++;
             return StreamAsync(cancellationToken);
         }
 

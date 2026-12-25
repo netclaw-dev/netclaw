@@ -10,7 +10,7 @@ using Netclaw.Tools;
 
 namespace Netclaw.Daemon.Webhooks;
 
-public sealed record RegisteredWebhookRoute(string Name, string FilePath, DateTimeOffset LastModifiedUtc, WebhookRouteConfig Config)
+public sealed record RegisteredWebhookRoute(string Name, DateTimeOffset LastModifiedUtc, WebhookRouteConfig Config)
 {
     public string SignatureHeaderName => Config.Verification.Kind switch
     {

@@ -88,8 +88,6 @@ public sealed class DiscordChannel : IChannel
 
     public ChannelType ChannelType => ChannelType.Discord;
 
-    public string DisplayName => "Discord";
-
     /// <summary>
     /// The gateway actor ref, exposed so that proactive tools can send
     /// <see cref="StartProactiveThread"/> messages to wire up the actor

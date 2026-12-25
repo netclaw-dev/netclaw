@@ -25,11 +25,6 @@ public sealed class DeterministicCandidateSelector
     private const double AnchorMatchWeight = 2.0;
     private const double SoftScopeWeight = 0.0;
 
-    public IReadOnlyList<SQLiteMemoryHydratedItem> Select(
-        DeterministicRetrievalRequestPlan plan,
-        IReadOnlyList<SQLiteMemoryHydratedItem> documents)
-        => SelectWithScores(plan, documents).Select(x => x.Item).ToArray();
-
     public IReadOnlyList<ScoredCandidate> SelectWithScores(
         DeterministicRetrievalRequestPlan plan,
         IReadOnlyList<SQLiteMemoryHydratedItem> documents)

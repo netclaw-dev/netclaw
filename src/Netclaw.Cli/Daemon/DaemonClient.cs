@@ -19,7 +19,6 @@ namespace Netclaw.Cli.Daemon;
 /// <summary>Local actor facade for daemon sessions.</summary>
 public sealed class DaemonClient : IAsyncDisposable
 {
-    public static readonly ChannelType TuiChannelType = ChannelType.Tui;
     internal static readonly TimeSpan[] DefaultReconnectDelays =
         [TimeSpan.Zero, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(10)];
     internal static readonly TimeSpan DefaultRpcTimeout = TimeSpan.FromSeconds(60);
@@ -285,6 +284,5 @@ public sealed class DaemonClient : IAsyncDisposable
         ArgumentException.ThrowIfNullOrWhiteSpace(endpoint);
         return endpoint.TrimEnd('/');
     }
-    internal static SessionOutput FromDto(SessionOutputDto dto) => SessionOutputDtoMapper.FromDto(dto);
     private sealed record Runtime(ActorSystem System, IActorRef Owner, Task Stopped, Task Pump);
 }

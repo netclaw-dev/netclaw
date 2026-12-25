@@ -27,10 +27,8 @@ public sealed class MattermostFixture : IAsyncLifetime
     private string? _testUserToken;
 
     public string ServerUrl { get; private set; } = string.Empty;
-    public string AdminToken { get; private set; } = string.Empty;
     public string BotToken { get; private set; } = string.Empty;
     public string BotUserId { get; private set; } = string.Empty;
-    public string TeamId { get; private set; } = string.Empty;
     public string ChannelId { get; private set; } = string.Empty;
     public string TestUserId { get; private set; } = string.Empty;
 
@@ -104,10 +102,8 @@ public sealed class MattermostFixture : IAsyncLifetime
             SeedOptions,
             CancellationToken.None);
 
-        AdminToken = result.Admin.Token;
         BotToken = result.Bot.Token;
         BotUserId = result.Bot.UserId;
-        TeamId = result.TeamId;
         ChannelId = result.ChannelId;
         TestUserId = result.TestUser.UserId;
         _testUserToken = result.TestUser.Token;

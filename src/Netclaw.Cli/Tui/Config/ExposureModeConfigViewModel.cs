@@ -23,7 +23,7 @@ public sealed class ExposureModeConfigViewModel : ReactiveViewModel
 
     public ExposureModeConfigViewModel(NetclawPaths paths)
     {
-        _step = new ExposureModeStepViewModel(includeWebhookToggle: false);
+        _step = new ExposureModeStepViewModel();
         // Degrade to "no existing config" on a malformed/unreadable netclaw.json rather than throwing
         // from the constructor (which would make the Exposure page permanently inaccessible).
         var existingConfig = ConfigFileHelper.TryLoadJsonDictOrNull(paths.NetclawConfigPath, out var loadError);

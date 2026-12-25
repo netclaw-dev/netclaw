@@ -87,11 +87,6 @@ public sealed record MemoryCheckpointCandidate(
 
 public sealed class MemoryRulesFirstExtractor(MemoryPolicyEvaluator policy)
 {
-    public IReadOnlyList<MemoryCheckpointCandidate> Extract(
-        MemoryCheckpointPayload payload,
-        IReadOnlySet<string> fingerprintSet)
-        => ExtractWithDiagnostics(payload, fingerprintSet).Candidates;
-
     public MemoryExtractionResult ExtractWithDiagnostics(
         MemoryCheckpointPayload payload,
         IReadOnlySet<string> fingerprintSet)

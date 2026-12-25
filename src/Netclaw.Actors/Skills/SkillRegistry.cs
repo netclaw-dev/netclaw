@@ -126,9 +126,6 @@ public sealed class SkillRegistry
     /// Skills with <c>DisableModelInvocation</c> are excluded from the index
     /// (they remain invokable via slash commands).
     /// </summary>
-    public string GenerateIndex()
-        => GenerateIndex(static _ => true);
-
     public string GenerateIndex(Func<SkillEntry, bool> isVisible)
     {
         var skills = _snapshot.Skills;

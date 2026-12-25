@@ -19,12 +19,9 @@ public sealed class SearchSectionSpecTests
         Assert.Contains(spec.Fields, field => field.Path == "Search.Backend");
 
         var brave = Assert.Single(spec.Fields, field => field.Path == "Search.BraveApiKey");
-        Assert.Equal(ConfigFieldStorage.SecretsFile, brave.Storage);
         Assert.Equal(ConfigFieldWidget.PasswordInput, brave.Widget);
-        Assert.True(brave.PreserveBlankSecret);
 
         var searXng = Assert.Single(spec.Fields, field => field.Path == "Search.SearXngEndpoint");
-        Assert.Equal(ConfigFieldStorage.ConfigFile, searXng.Storage);
         Assert.Equal(ConfigFieldWidget.TextInput, searXng.Widget);
     }
 

@@ -19,10 +19,7 @@ namespace Netclaw.Cli.Tui.Wizard.Steps;
 /// </summary>
 public sealed class SecurityPostureStepView : IWizardStepView
 {
-    private IDisposable? _postureList;
     private IFocusable? _lastFocusedList;
-
-    public string StepId => WizardStepIds.SecurityPosture;
 
     public ILayoutNode BuildContent(IWizardStepViewModel stepVm, StepViewCallbacks callbacks)
     {
@@ -38,7 +35,6 @@ public sealed class SecurityPostureStepView : IWizardStepView
             .WithMode(SelectionMode.Single)
             .WithHighlightColors(Color.Black, Color.Cyan);
 
-        _postureList = postureList;
         postureList.OnFocused();
         _lastFocusedList = postureList;
 
@@ -82,7 +78,6 @@ public sealed class SecurityPostureStepView : IWizardStepView
     public void ClearFocusState()
     {
         _lastFocusedList = null;
-        _postureList = null;
     }
 }
 

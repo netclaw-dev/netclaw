@@ -151,8 +151,7 @@ public sealed class McpServersDoctorCheck : IDoctorCheck
                     continue;
                 }
 
-                var chrome = BrowserAutomationRuntimeDetector.DetectChrome();
-                if (!chrome.IsInstalled)
+                if (!BrowserAutomationRuntimeDetector.IsChromeInstalled())
                 {
                     enabledCount++;
                     failedCount++;

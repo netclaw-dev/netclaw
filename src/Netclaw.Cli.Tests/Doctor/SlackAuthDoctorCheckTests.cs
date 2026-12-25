@@ -61,7 +61,7 @@ public sealed class SlackAuthDoctorCheckTests : IDisposable
 
         var probe = new FakeSlackProbe
         {
-            NextResult = new SlackProbeResult(true, null, "Test Team", new SlackUserId("U12345"))
+            NextResult = new SlackProbeResult(true, null, "Test Team")
         };
 
         var check = new SlackAuthDoctorCheck(paths, probe);
@@ -83,7 +83,7 @@ public sealed class SlackAuthDoctorCheckTests : IDisposable
         var probe = new FakeSlackProbe
         {
             NextResult = new SlackProbeResult(false,
-                "Bot token is invalid. Check your Slack app's Bot User OAuth Token.", null, null)
+                "Bot token is invalid. Check your Slack app's Bot User OAuth Token.", null)
         };
 
         var check = new SlackAuthDoctorCheck(paths, probe);
@@ -115,7 +115,7 @@ public sealed class SlackAuthDoctorCheckTests : IDisposable
 
         var probe = new FakeSlackProbe
         {
-            NextResult = new SlackProbeResult(true, null, "Test Team", new SlackUserId("U12345"))
+            NextResult = new SlackProbeResult(true, null, "Test Team")
         };
 
         var check = new SlackAuthDoctorCheck(paths, probe);

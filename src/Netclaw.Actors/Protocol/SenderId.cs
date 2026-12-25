@@ -16,8 +16,6 @@ namespace Netclaw.Actors.Protocol;
 /// </summary>
 public readonly record struct SenderId(string Value)
 {
-    public static explicit operator SenderId(string value) => new(value);
-
     public override string ToString() => Value;
 }
 

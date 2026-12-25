@@ -345,7 +345,7 @@ public sealed class ProviderManagerViewModelTests : IDisposable
         vm.AdvanceAfterName();
 
         vm.NewEndpoint = "http://localhost:8000";
-        vm.SubmitEndpoint();
+        vm.AdvanceToOptionalApiKey();
 
         Assert.Equal(ProviderManagerState.AddOptionalApiKey, vm.CurrentState.Value);
         Assert.Equal(AuthMethod.None, vm.NewAuthMethod);
@@ -358,7 +358,7 @@ public sealed class ProviderManagerViewModelTests : IDisposable
         vm.StartAddForType("openai-compatible");
         vm.AdvanceAfterName();
         vm.NewEndpoint = "http://localhost:8000";
-        vm.SubmitEndpoint();
+        vm.AdvanceToOptionalApiKey();
 
         vm.NewApiKey = null;
         vm.SubmitOptionalApiKey();
@@ -381,7 +381,7 @@ public sealed class ProviderManagerViewModelTests : IDisposable
         vm.StartAddForType("openai-compatible");
         vm.AdvanceAfterName();
         vm.NewEndpoint = "http://localhost:8000";
-        vm.SubmitEndpoint();
+        vm.AdvanceToOptionalApiKey();
 
         vm.NewApiKey = "sk-gateway-test";
         vm.SubmitOptionalApiKey();
@@ -406,7 +406,7 @@ public sealed class ProviderManagerViewModelTests : IDisposable
         vm.StartAddForType("openai-compatible");
         vm.AdvanceAfterName();
         vm.NewEndpoint = "http://localhost:8000";
-        vm.SubmitEndpoint();
+        vm.AdvanceToOptionalApiKey();
         vm.NewApiKey = "sk-gateway-test";
 
         vm.GoBack();

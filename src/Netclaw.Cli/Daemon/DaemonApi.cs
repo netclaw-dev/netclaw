@@ -41,7 +41,6 @@ public sealed class DaemonApi
 
     public DaemonApi(
         IHttpClientFactory factory,
-        IConfiguration configuration,
         NetclawPaths paths,
         LocalControlPairingProofProtector proofProtector,
         TimeProvider timeProvider)

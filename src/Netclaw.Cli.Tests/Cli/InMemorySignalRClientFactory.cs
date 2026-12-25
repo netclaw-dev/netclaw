@@ -31,7 +31,7 @@ internal static class InMemorySignalRClientFactory
 
         return new DaemonClient(
             "http://localhost",
-            SignalRDaemonHubTransport.FromConnection(connection),
+            new SignalRDaemonHubTransport(connection),
             reconnectDelays: ImmediateReconnect);
     }
 }

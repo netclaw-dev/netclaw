@@ -36,7 +36,7 @@ internal interface IMattermostGatewayTransport
 
 internal sealed record MattermostBotIdentity(string UserId, string Username);
 
-internal sealed record MattermostGatewayDisconnect(string? Reason, Exception? Exception = null);
+internal sealed record MattermostGatewayDisconnect(string? Reason);
 
 /// <summary>
 /// Mattermost gateway lifecycle: the shared state machine lives in
@@ -252,7 +252,7 @@ internal sealed class MattermostNetGatewayLifecycleActor :
 
     private string BuildDisconnectDetail(MattermostGatewayDisconnect disconnect)
     {
-        var reason = disconnect.Exception?.Message ?? disconnect.Reason;
+        var reason = disconnect.Reason;
         return string.IsNullOrWhiteSpace(reason)
             ? DisconnectedDetail
             : "Mattermost gateway disconnected: " + reason;

@@ -806,7 +806,7 @@ public sealed class McpSdkOAuthFlowIntegrationTests
         var status = harness.Manager.GetServerStatuses()[harness.ServerName];
         Assert.Equal(McpConnectionState.AwaitingAuth, status.State);
         Assert.Contains($"netclaw mcp auth {harness.ServerName.Value}", status.ErrorMessage);
-        Assert.Equal(McpOAuthFlowStatus.NotStarted, harness.Broker.GetStatus(harness.ServerName));
+        Assert.Equal(McpOAuthFlowStatus.NotStarted, harness.Broker.GetLatestStatus(harness.ServerName).Status);
     }
 
     [Fact]
@@ -825,7 +825,7 @@ public sealed class McpSdkOAuthFlowIntegrationTests
             McpConnectionState.Disabled,
             harness.Manager.GetServerStatuses()[harness.ServerName].State);
         Assert.Empty(harness.Manager.GetToolNames(harness.ServerName));
-        Assert.Equal(McpOAuthFlowStatus.NotStarted, harness.Broker.GetStatus(harness.ServerName));
+        Assert.Equal(McpOAuthFlowStatus.NotStarted, harness.Broker.GetLatestStatus(harness.ServerName).Status);
         Assert.Equal(0, harness.Runtime.CreateCount);
     }
 
@@ -1194,10 +1194,6 @@ public sealed class McpSdkOAuthFlowIntegrationTests
 
         public int AuthorizationServerDiscoveryCount => _state.AuthorizationServerDiscoveryCount;
 
-        public int UnauthorizedMcpChallengeCount => _state.UnauthorizedMcpChallengeCount;
-
-        public int AuthorizedMcpRequestCount => _state.AuthorizedMcpRequestCount;
-
         public IReadOnlyList<DynamicClientRegistrationObservation> DynamicClientRegistrations
             => _state.DynamicClientRegistrations;
 
@@ -1289,12 +1285,10 @@ public sealed class McpSdkOAuthFlowIntegrationTests
                 if (ctx.Request.Headers.TryGetValue("Authorization", out var authorization)
                     && state.TryAcceptBearer(authorization.ToString()))
                 {
-                    state.RecordAuthorizedMcpRequest();
                     await next(ctx);
                     return;
                 }
 
-                state.RecordUnauthorizedMcpChallenge();
                 ctx.Response.StatusCode = StatusCodes.Status401Unauthorized;
                 ctx.Response.Headers.Append("WWW-Authenticate",
                     $"Bearer resource_metadata=\"{state.ProtectedResourceMetadataEndpoint}\", scope=\"fake.read fake.write\"");
@@ -1372,8 +1366,6 @@ public sealed class McpSdkOAuthFlowIntegrationTests
         private int _tokenSequence;
         private int _protectedResourceDiscoveryCount;
         private int _authorizationServerDiscoveryCount;
-        private int _unauthorizedMcpChallengeCount;
-        private int _authorizedMcpRequestCount;
         private int _failNextTokenExchange;
         private IReadOnlyDictionary<string, string> _lastMcpHeaders = new Dictionary<string, string>();
         private volatile string[] _tokenEndpointAuthMethods = ["client_secret_post"];
@@ -1422,10 +1414,6 @@ public sealed class McpSdkOAuthFlowIntegrationTests
         public int ProtectedResourceDiscoveryCount => Volatile.Read(ref _protectedResourceDiscoveryCount);
 
         public int AuthorizationServerDiscoveryCount => Volatile.Read(ref _authorizationServerDiscoveryCount);
-
-        public int UnauthorizedMcpChallengeCount => Volatile.Read(ref _unauthorizedMcpChallengeCount);
-
-        public int AuthorizedMcpRequestCount => Volatile.Read(ref _authorizedMcpRequestCount);
 
         public IReadOnlyList<DynamicClientRegistrationObservation> DynamicClientRegistrations => _registrations.ToArray();
 
@@ -1727,12 +1715,6 @@ public sealed class McpSdkOAuthFlowIntegrationTests
                 pair => pair.Key,
                 pair => pair.Value.ToString(),
                 StringComparer.OrdinalIgnoreCase);
-
-        public void RecordUnauthorizedMcpChallenge()
-            => Interlocked.Increment(ref _unauthorizedMcpChallengeCount);
-
-        public void RecordAuthorizedMcpRequest()
-            => Interlocked.Increment(ref _authorizedMcpRequestCount);
 
         private static IReadOnlyList<string> ReadStringArray(JsonElement root, string propertyName)
         {

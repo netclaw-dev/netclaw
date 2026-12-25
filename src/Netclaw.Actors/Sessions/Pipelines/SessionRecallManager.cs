@@ -70,13 +70,6 @@ internal sealed class SessionRecallManager
             Boundary: turnContext?.Boundary.Value
                       ?? turnSource?.Boundary.Value
                       ?? SecurityPolicyDefaults.ResolveBoundaryFromSessionId(sessionId.Value, audience).Value,
-            RecentAssistantMessages: state.History
-                .Where(x => x.Role == Protocol.ChatRole.Assistant)
-                .Select(x => x.Content)
-                .Where(x => !string.IsNullOrWhiteSpace(x))
-                .TakeLast(3)
-                .ToArray(),
-            RecentEntities: [],
             ThreadTitle: state.Title);
 
         try

@@ -22,63 +22,19 @@ internal sealed class SearchSectionSpec
     [
         new(
             Path: BackendPath,
-            PropertyName: nameof(SearchConfig.Backend),
             Label: "Backend",
-            Description: "Search backend identifier.",
-            ValueKind: ConfigFieldValueKind.String,
-            Storage: ConfigFieldStorage.ConfigFile,
             Widget: ConfigFieldWidget.EnumSelection,
-            Nullable: false,
-            DefaultValue: SearchBackend.DuckDuckGo.ToWireValue(),
-            TrimDefaultOnSave: true,
-            PreserveBlankSecret: false,
-            Placeholder: null,
-            Hint: "Choose your web search provider.",
-            ApplicableWhenPath: null,
-            ApplicableWhenEquals: null,
-            InactiveText: null,
-            EnumOptions:
-            [
-                new("duckduckgo", "DuckDuckGo"),
-                new("brave", "Brave"),
-                new("searxng", "SearXng (self-hosted)")
-            ]),
+            Placeholder: null),
         new(
             Path: BraveApiKeyPath,
-            PropertyName: nameof(SearchConfig.BraveApiKey),
             Label: "Brave API key",
-            Description: "Brave Search API key. Required when Backend is Brave. Stored in secrets.json.",
-            ValueKind: ConfigFieldValueKind.String,
-            Storage: ConfigFieldStorage.SecretsFile,
             Widget: ConfigFieldWidget.PasswordInput,
-            Nullable: true,
-            DefaultValue: null,
-            TrimDefaultOnSave: false,
-            PreserveBlankSecret: true,
-            Placeholder: "Enter Brave Search API key...",
-            Hint: "Stored in secrets.json. Leave blank to keep the existing key.",
-            ApplicableWhenPath: BackendPath,
-            ApplicableWhenEquals: "brave",
-            InactiveText: "(not configured)",
-            EnumOptions: []),
+            Placeholder: "Enter Brave Search API key..."),
         new(
             Path: SearXngEndpointPath,
-            PropertyName: nameof(SearchConfig.SearXngEndpoint),
             Label: "SearXng instance URL",
-            Description: "SearXNG instance base URL. Required when Backend is SearXng.",
-            ValueKind: ConfigFieldValueKind.String,
-            Storage: ConfigFieldStorage.ConfigFile,
             Widget: ConfigFieldWidget.TextInput,
-            Nullable: true,
-            DefaultValue: null,
-            TrimDefaultOnSave: true,
-            PreserveBlankSecret: false,
-            Placeholder: "https://search.example.com",
-            Hint: "Enter the base URL of your SearXNG instance.",
-            ApplicableWhenPath: BackendPath,
-            ApplicableWhenEquals: "searxng",
-            InactiveText: "(not configured)",
-            EnumOptions: [])
+            Placeholder: "https://search.example.com")
     ];
 
     internal ProjectedConfigField? GetProviderField(SearchEditorModel model)
