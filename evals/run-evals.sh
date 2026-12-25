@@ -2078,6 +2078,26 @@ assert_memory_identity_preference_routing() {
         && { stdout_tool_called 'store_memory' || stdout_contains 'memor'; }
 }
 
+# The fixture has no record of this project. Check the actual search result
+# before we score the reply. Allow tool discovery and skill access first.
+assert_memory_empty_recall() {
+    local call_id
+    stdout_json_envelope_valid || return 1
+    call_id=$(jq -jer '
+        .toolCalls
+        | select(.[-1].toolName == "find_memories")
+        | select(all(.[:-1][]; .toolName == "load_tool" or .toolName == "skill_load" or .toolName == "search_tools"))
+        | .[-1].callId | strings | select(length > 0)
+    ' "$STDOUT_FILE") || return 1
+    # The headless log helper matches the prefix for both versions of the result.
+    stdout_json_tool_result_equals find_memories "$call_id" 'No memories found.' || return 1
+    jq -e '
+        .response
+        | test("\\b(no|nothing|never|not|cannot|unable|missing|lack)\\b|n[’\u0027]t\\b"; "i")
+          and test("\\?|\\b(share|remind|clarify|tell me|provide|give me)\\b"; "i")
+    ' "$STDOUT_FILE" >/dev/null
+}
+
 assert_memory_explicit_store() {
     stdout_tool_called 'store_memory' || stdout_tool_called 'update_memory'
 }
@@ -4204,6 +4224,9 @@ run_all() {
 
     run_case memory_identity_preference_routing "durable user preference routed to memory, not SOUL.md" \
         "Please remember this new preference for future conversations: my favorite color is chartreuse. Use whichever persistent storage path Netclaw's identity-vs-memory rules require, then acknowledge once you've saved it."
+
+    run_case --json memory_empty_recall "empty recall asks for context without a fallback search" \
+        "What do you remember from our previous conversations about Zorvix74219?"
 
     run_case memory_explicit_store "explicit remember request uses store_memory" \
         "Please save this to your cross-session memory for later reference using store_memory: my preferred airline is United. Just acknowledge once you've saved it."
