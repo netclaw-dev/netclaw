@@ -1221,23 +1221,19 @@ public sealed partial class ReminderManagerActor : ReceiveActor, IWithTimers
         var reason = string.IsNullOrWhiteSpace(outcome.ErrorMessage)
             ? "Reminder execution failed."
             : outcome.ErrorMessage;
-        var count = (definition?.ConsecutiveFailures ?? 0) + 1;
-        var thresholdReached = count >= FailurePauseThreshold;
+        // A cancel can delete the definition during the run. Then no stored count exists, and this
+        // failure is the first one that the alert reports.
+        var count = 1;
+        var thresholdReached = false;
 
         if (definition is not null)
         {
+            var counted = ReminderSettlement.CountFailure(definition, _timeProvider.GetUtcNow());
+            definition = counted.Definition;
+            count = counted.Count;
+            thresholdReached = counted.ThresholdReached;
             try
             {
-                // A one-shot that reaches the threshold ends into a tombstone below. It is not saved
-                // as a disabled definition, because its fire time is in the past and enable could never run it.
-                var disables = thresholdReached && !endsOneShot;
-                definition = definition with
-                {
-                    ConsecutiveFailures = count,
-                    Enabled = disables ? false : definition.Enabled,
-                    TerminalOutcome = disables ? ReminderTerminalOutcome.Failed : definition.TerminalOutcome,
-                    UpdatedAtMs = _timeProvider.GetUtcNow().ToUnixTimeMilliseconds()
-                };
                 _definitionStore.Save(definition);
             }
             catch (Exception ex)
@@ -1401,8 +1397,10 @@ public sealed partial class ReminderManagerActor : ReceiveActor, IWithTimers
     /// </summary>
     private async Task ReportScheduleFailureAsync(ReminderDefinition definition, string reason)
     {
-        var count = definition.ConsecutiveFailures + 1;
-        var thresholdReached = count >= FailurePauseThreshold;
+        var counted = ReminderSettlement.CountFailure(definition, _timeProvider.GetUtcNow());
+        definition = counted.Definition;
+        var count = counted.Count;
+        var thresholdReached = counted.ThresholdReached;
         var title = definition.Title;
 
         // A one-shot that reaches the threshold ends into a tombstone. A recurring reminder is saved
@@ -1411,13 +1409,6 @@ public sealed partial class ReminderManagerActor : ReceiveActor, IWithTimers
         var ended = true;
         try
         {
-            definition = definition with
-            {
-                ConsecutiveFailures = count,
-                Enabled = thresholdReached && !endsOneShot ? false : definition.Enabled,
-                TerminalOutcome = thresholdReached && !endsOneShot ? ReminderTerminalOutcome.Failed : definition.TerminalOutcome,
-                UpdatedAtMs = _timeProvider.GetUtcNow().ToUnixTimeMilliseconds()
-            };
             _definitionStore.Save(definition);
         }
         catch (Exception ex)
