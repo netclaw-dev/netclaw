@@ -340,6 +340,13 @@ public abstract class OneShotReminderTestBase : TestKit, IAsyncDisposable
         return all.Reminders.Any(r => r.Message is ReminderPayload p && p.Id == id);
     }
 
+    /// <summary>The due time of each pending schedule entry of the reminder.</summary>
+    protected async Task<IReadOnlyList<DateTimeOffset>> ScheduledFireTimesAsync(ReminderId id)
+    {
+        var all = await Client.ListRemindersAsync();
+        return [.. all.Reminders.Where(r => r.Message is ReminderPayload p && p.Id == id).Select(r => r.When)];
+    }
+
     /// <summary>The durable completion status of the occurrence, or null when none is stored.</summary>
     protected async Task<string?> OccurrenceStatusAsync(ReminderId id, DateTimeOffset due)
     {

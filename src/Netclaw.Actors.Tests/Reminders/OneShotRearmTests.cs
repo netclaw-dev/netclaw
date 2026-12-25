@@ -30,6 +30,36 @@ public sealed class OneShotRearmTests : OneShotReminderTestBase
         return definition;
     }
 
+    [Fact]
+    public async Task A_rejected_save_keeps_the_schedule_of_the_existing_reminder()
+    {
+        await DrainStartupAsync();
+        var series = NewInterval("hourly-check", TimeSpan.FromHours(1));
+        await ScheduleAsync(series);
+        Assert.True(await IsScheduledAsync(series.Id));
+
+        // The manager cannot schedule a one-shot with a fire time in the past, so it rejects this save.
+        var replacement = NewOneShot("hourly-check", fireIn: TimeSpan.FromHours(-1));
+        var saved = await SaveAsync(replacement);
+
+        Assert.False(saved.Success);
+        Assert.Equal(ReminderScheduleType.Interval, Definitions.Get(series.Id)!.Schedule.Type);
+        Assert.True(await IsScheduledAsync(series.Id), "The rejected save removed the schedule of the stored reminder.");
+    }
+
+    [Fact]
+    public async Task A_replacement_leaves_one_schedule_entry_with_the_new_fire_time()
+    {
+        await DrainStartupAsync();
+        var series = NewInterval("hourly-check", TimeSpan.FromHours(1));
+        await ScheduleAsync(series);
+
+        var replacement = NewOneShot("hourly-check", fireIn: TimeSpan.FromHours(3));
+        await ScheduleAsync(replacement);
+
+        Assert.Equal([replacement.Schedule.FireAt!.Value], await ScheduledFireTimesAsync(series.Id));
+    }
+
     [Theory]
     [InlineData(ReminderWriteMode.CreateOnly)]
     [InlineData(ReminderWriteMode.Replace)]
