@@ -167,8 +167,13 @@ public sealed class DaemonLifecycleNotifier
     // - U+2028 (LINE SEPARATOR, Zl) and U+2029 (PARAGRAPH SEPARATOR, Zp) are NOT
     //   in Cc and so are not caught by IsControl, but JSON-line readers, many
     //   log shippers, and pre-ES2019 JSON parsers still split on them.
+    // - bidirectional controls (U+202E and friends) do not split lines, but the
+    //   output reaches alert summaries and the 409 body, where they would let a
+    //   caller make the text read in a different order than it has.
     private static bool IsLogLineBreak(char c)
-        => char.IsControl(c) || TextControlCharacters.IsUnicodeLineSeparator(c);
+        => char.IsControl(c)
+            || TextControlCharacters.IsUnicodeLineSeparator(c)
+            || TextControlCharacters.IsBidiControl(c);
 
     internal static string SanitizeForLog(string reason)
     {
