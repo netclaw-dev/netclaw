@@ -304,7 +304,7 @@ public abstract class OneShotReminderTestBase : TestKit, IAsyncDisposable
     protected async Task ScheduleAsync(ReminderDefinition definition)
     {
         var saved = await SaveAsync(definition);
-        Assert.True(saved.Success, saved.ErrorMessage);
+        Assert.IsType<ReminderSavedResponse.Saved>(saved);
     }
 
     // ── Queries ──

@@ -144,13 +144,11 @@ public sealed class ReminderTargetResolutionPathTests : IDisposable
             Receive<SaveReminderCommand>(cmd =>
             {
                 _capture.LastSavedDefinition = cmd.Definition;
-                Sender.Tell(new ReminderSavedResponse(
-                    cmd.Definition.Id,
-                    cmd.Definition.Title,
-                    _success,
-                    _success ? DateTimeOffset.UtcNow.AddMinutes(30) : null,
-                    _success ? ReminderSaveError.None : ReminderSaveError.Internal,
-                    _success ? null : "forced failure"));
+                ReminderSavedResponse reply = _success
+                    ? new ReminderSavedResponse.Saved(cmd.Definition.Id, cmd.Definition.Title, DateTimeOffset.UtcNow.AddMinutes(30))
+                    : new ReminderSavedResponse.Rejected(
+                        cmd.Definition.Id, cmd.Definition.Title, ReminderSaveError.Internal, "forced failure");
+                Sender.Tell(reply);
             });
         }
 

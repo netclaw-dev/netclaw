@@ -42,7 +42,7 @@ public sealed class OneShotRearmTests : OneShotReminderTestBase
         var replacement = NewOneShot("hourly-check", fireIn: TimeSpan.FromHours(-1));
         var saved = await SaveAsync(replacement);
 
-        Assert.False(saved.Success);
+        Assert.IsType<ReminderSavedResponse.Rejected>(saved);
         Assert.Equal(ReminderScheduleType.Interval, Definitions.Get(series.Id)!.Schedule.Type);
         Assert.True(await IsScheduledAsync(series.Id), "The rejected save removed the schedule of the stored reminder.");
     }
@@ -71,7 +71,7 @@ public sealed class OneShotRearmTests : OneShotReminderTestBase
 
         var saved = await SaveAsync(again, mode);
 
-        Assert.True(saved.Success, saved.ErrorMessage);
+        Assert.IsType<ReminderSavedResponse.Saved>(saved);
         var stored = Definitions.Get(ended.Id);
         Assert.NotNull(stored);
         Assert.True(stored.Enabled);
@@ -89,7 +89,7 @@ public sealed class OneShotRearmTests : OneShotReminderTestBase
 
         var saved = await SaveAsync(NewOneShot("failed-rearm", instructions: "A new prompt."));
 
-        Assert.True(saved.Success, saved.ErrorMessage);
+        Assert.IsType<ReminderSavedResponse.Saved>(saved);
         var filesWithOldPrompt = Directory.EnumerateFiles(Paths.BasePath, "*", SearchOption.AllDirectories)
             .Where(f => File.ReadAllText(f).Contains(DefaultPrompt, StringComparison.Ordinal))
             .ToArray();
@@ -106,7 +106,7 @@ public sealed class OneShotRearmTests : OneShotReminderTestBase
 
         var saved = await SaveAsync(definition);
 
-        Assert.True(saved.Success, saved.ErrorMessage);
+        Assert.IsType<ReminderSavedResponse.Saved>(saved);
         Assert.False(TombstoneExists(definition.Id));
     }
 
@@ -121,9 +121,10 @@ public sealed class OneShotRearmTests : OneShotReminderTestBase
 
         var saved = await SaveAsync(NewOneShot("nightly"), mode, TeamCaller);
 
-        Assert.False(saved.Success, "A Team caller must not use the id of a Personal tombstone.");
-        Assert.Equal(ReminderSaveError.NotFound, saved.Error);
-        Assert.Equal("Reminder 'nightly' was not found.", saved.ErrorMessage);
+        // A Team caller must not use the id of a Personal tombstone.
+        var rejected = Assert.IsType<ReminderSavedResponse.Rejected>(saved);
+        Assert.Equal(ReminderSaveError.NotFound, rejected.Error);
+        Assert.Equal("Reminder 'nightly' was not found.", rejected.Reason);
         Assert.Equal(
             tombstoneText,
             await File.ReadAllTextAsync(TombstonePath(ended.Id), TestContext.Current.CancellationToken));
@@ -139,7 +140,7 @@ public sealed class OneShotRearmTests : OneShotReminderTestBase
 
         var saved = await SaveAsync(NewOneShot("rearm-late", fireIn: TimeSpan.FromMinutes(-5)));
 
-        Assert.False(saved.Success);
+        Assert.IsType<ReminderSavedResponse.Rejected>(saved);
         Assert.True(TombstoneExists(ended.Id));
         Assert.Single(await History.ReadAsync(ended.Id, 10));
         Assert.Null(Definitions.Get(ended.Id));
