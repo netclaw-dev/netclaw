@@ -218,9 +218,6 @@ internal sealed record SkillSourceCommitResult(bool Success, string Message, Con
 
     public static SkillSourceCommitResult Failed(string message)
         => new(false, message, ConfigStatusTone.Error);
-
-    public static SkillSourceCommitResult Warning(string message)
-        => new(false, message, ConfigStatusTone.Warning);
 }
 
 internal sealed class SkillSourcesConfigViewModel : ReactiveViewModel
@@ -279,7 +276,6 @@ internal sealed class SkillSourcesConfigViewModel : ReactiveViewModel
     }
 
     internal Action<string>? RouteRequested { get; set; }
-    internal bool ShutdownRequestedForTest { get; private set; }
 
     /// <summary>Filesystem access for the "add local folder" directory picker (fakeable in tests).</summary>
     public IFileSystemProvider FileSystemProvider { get; }
@@ -373,30 +369,12 @@ internal sealed class SkillSourcesConfigViewModel : ReactiveViewModel
             SelectedRow.Value = next;
     }
 
-    public void AppendText(string text)
-    {
-        if (!IsTextEntryScreen(Screen.Value))
-            return;
-
-        Draft.Value += text;
-        MarkDirty();
-    }
-
     internal void ReplaceDraft(string value)
     {
         if (!IsTextEntryScreen(Screen.Value))
             return;
 
         Draft.Value = value;
-        MarkDirty();
-    }
-
-    public void Backspace()
-    {
-        if (!IsTextEntryScreen(Screen.Value) || Draft.Value.Length == 0)
-            return;
-
-        Draft.Value = Draft.Value[..^1];
         MarkDirty();
     }
 
@@ -625,7 +603,6 @@ internal sealed class SkillSourcesConfigViewModel : ReactiveViewModel
 
     public void RequestQuit()
     {
-        ShutdownRequestedForTest = true;
         Shutdown();
     }
 
@@ -870,7 +847,7 @@ internal sealed class SkillSourcesConfigViewModel : ReactiveViewModel
 
     internal void CommitAddLocalSymlinks(bool allowSymlinks)
     {
-        var result = ValidateAddLocalSymlinksDraft(allowSymlinks);
+        var result = ValidateAddLocalSymlinksDraft();
         if (!result.Success)
         {
             ApplyCommitResult(result);
@@ -1047,23 +1024,7 @@ internal sealed class SkillSourcesConfigViewModel : ReactiveViewModel
         ShowTextScreen(SkillSourcesScreen.AddLocalName, MakeUniqueName(suggestedName));
     }
 
-    internal bool ReadAddLocalSymlinksDraft()
-        => SelectedRow.Value == 1;
-
-    internal void ReplaceAddLocalSymlinksDraft(bool value)
-    {
-        if (Screen.Value != SkillSourcesScreen.AddLocalSymlinks)
-            return;
-
-        var row = value ? 1 : 0;
-        if (SelectedRow.Value == row)
-            return;
-
-        SelectedRow.Value = row;
-        MarkDirty();
-    }
-
-    internal SkillSourceCommitResult ValidateAddLocalSymlinksDraft(bool value)
+    internal SkillSourceCommitResult ValidateAddLocalSymlinksDraft()
         => _pendingLocalPath is null
             ? SkillSourceCommitResult.Failed("Local folder path is required before choosing symlink policy.")
             : SkillSourceCommitResult.Ok();

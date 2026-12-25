@@ -11,6 +11,7 @@ using Netclaw.Actors.Memory;
 using Netclaw.Configuration;
 using Netclaw.Daemon.Services;
 using Netclaw.Embeddings;
+using Netclaw.Tests.Utilities;
 using Xunit;
 
 namespace Netclaw.Daemon.Tests.Services;
@@ -40,7 +41,12 @@ public sealed class EmbeddingWarmupHostedServiceTests : IAsyncLifetime
     private const string RelevanceModelId = EmbeddingModelProvisioner.DefaultRelevanceModelId;
     private const double RelevanceCalibratedThreshold = 0.02;
 
-    private readonly string _baseDir = Path.Combine(Path.GetTempPath(), $"netclaw-embedding-warmup-tests-{Guid.NewGuid():N}");
+    private readonly DisposableTempDir _tempDir = new();
+
+    // A warm-up puts a real ONNX session into a holder. Windows cannot delete a file that a
+    // live session holds open, so DisposeAsync disposes each holder before it deletes the
+    // folder. CreateService records the holders.
+    private readonly HashSet<IDisposable> _holders = new(ReferenceEqualityComparer.Instance);
     private NetclawPaths _paths = null!;
     private SQLiteMemoryStore _store = null!;
     private EmbeddingModelProvisioner _provisioner = null!;
@@ -50,7 +56,7 @@ public sealed class EmbeddingWarmupHostedServiceTests : IAsyncLifetime
 
     public async ValueTask InitializeAsync()
     {
-        _paths = new NetclawPaths(_baseDir);
+        _paths = new NetclawPaths(_tempDir.Path);
         _paths.EnsureDirectoriesExist();
         _store = new SQLiteMemoryStore(_paths.SqliteDbPath, TimeProvider.System);
         await _store.InitializeAsync();
@@ -76,7 +82,18 @@ public sealed class EmbeddingWarmupHostedServiceTests : IAsyncLifetime
         _provisioner = new EmbeddingModelProvisioner(new HttpClient(), _allowlist);
     }
 
-    public async ValueTask DisposeAsync() => await TryDeleteDirectoryAsync(_baseDir);
+    public ValueTask DisposeAsync()
+    {
+        foreach (var holder in _holders)
+            holder.Dispose();
+
+        var connectionString = new SqliteConnectionStringBuilder { DataSource = _paths.SqliteDbPath }.ToString();
+        using (var connection = new SqliteConnection(connectionString))
+            SqliteConnection.ClearPool(connection);
+
+        _tempDir.Dispose();
+        return ValueTask.CompletedTask;
+    }
 
     [Fact]
     public async Task Success_path_loads_the_fixture_model_with_no_network_and_populates_the_holder()
@@ -583,9 +600,13 @@ public sealed class EmbeddingWarmupHostedServiceTests : IAsyncLifetime
         IReadOnlyDictionary<string, RelevanceModelManifestEntry> relevanceAllowlist,
         TimeProvider? timeProvider = null,
         IOperationalNotificationSink? notificationSink = null)
-        => new(_provisioner, _store, holder, relevanceScorerHolder, _allowlist, relevanceAllowlist, memoryConfig, _paths,
+    {
+        _holders.Add(holder);
+        _holders.Add(relevanceScorerHolder);
+        return new(_provisioner, _store, holder, relevanceScorerHolder, _allowlist, relevanceAllowlist, memoryConfig, _paths,
             timeProvider ?? TimeProvider.System, notificationSink ?? NullNotificationSink.Instance,
             NullLogger<EmbeddingWarmupHostedService>.Instance);
+    }
 
     private static RelevanceScorerHolder CreateRelevanceScorerHolder()
         => new(new UnavailableRelevanceScorer(RelevanceModelId, "warmup not yet run"), initialCalibratedThreshold: 0.0);
@@ -652,36 +673,6 @@ public sealed class EmbeddingWarmupHostedServiceTests : IAsyncLifetime
             {
                 RequestCancelled.TrySetResult();
                 throw;
-            }
-        }
-    }
-
-    private static async Task TryDeleteDirectoryAsync(string path)
-    {
-        if (!Directory.Exists(path))
-            return;
-
-        var dbPath = Path.Combine(path, "netclaw.db");
-        if (File.Exists(dbPath))
-        {
-            var connectionString = new SqliteConnectionStringBuilder { DataSource = dbPath }.ToString();
-            SqliteConnection.ClearPool(new SqliteConnection(connectionString));
-        }
-
-        for (var i = 0; i < 8; i++)
-        {
-            try
-            {
-                Directory.Delete(path, recursive: true);
-                return;
-            }
-            catch (IOException) when (i < 7)
-            {
-                await Task.Delay(25 * (i + 1));
-            }
-            catch (UnauthorizedAccessException) when (i < 7)
-            {
-                await Task.Delay(25 * (i + 1));
             }
         }
     }

@@ -123,30 +123,10 @@ public sealed class OneShotUpgradeTests : OneShotReminderTestBase
                  && e.Message.ToString()!.Contains("purged_tombstones=2", StringComparison.Ordinal));
 
         // A paused one-shot with a future fire time can still start again.
-        var enabled = await Manager.Ask<ReminderStateResponse>(
+        var enabled = await Manager.Ask<EnableReminderResponse>(
             new EnableReminderCommand(pausedFuture.Id), AskTimeout, TestContext.Current.CancellationToken);
-        Assert.True(enabled.Enabled, enabled.ErrorMessage);
+        Assert.IsType<EnableReminderResponse.Enabled>(enabled);
         Assert.True(await IsScheduledAsync(pausedFuture.Id));
-    }
-
-    [Fact]
-    public async Task The_sweep_ends_leftovers_that_appear_after_startup()
-    {
-        await DrainStartupAsync();
-        var completed = Leftover("late-completed", ReminderTerminalOutcome.Completed, TimeSpan.FromDays(1), TimeSpan.FromDays(-1));
-        var disabledPast = Leftover("late-disabled", null, TimeSpan.FromDays(4), TimeSpan.FromDays(-2));
-        var pausedFuture = Leftover("late-paused", null, TimeSpan.FromDays(1), TimeSpan.FromDays(1));
-        foreach (var definition in new[] { completed, disabledPast, pausedFuture })
-            await SaveLeftoverAsync(definition);
-
-        await SweepAsync();
-
-        Assert.True(Definitions.Get(completed.Id) is null);
-        Assert.Equal("Completed", OutcomeOf(RequireTombstone(completed.Id)));
-        Assert.True(Definitions.Get(disabledPast.Id) is null);
-        Assert.Equal("Cancelled", OutcomeOf(RequireTombstone(disabledPast.Id)));
-        Assert.Equal(pausedFuture, Definitions.Get(pausedFuture.Id));
-        Assert.False(TombstoneExists(pausedFuture.Id));
     }
 
     [Fact]
@@ -155,9 +135,9 @@ public sealed class OneShotUpgradeTests : OneShotReminderTestBase
         await DrainStartupAsync();
         var paused = NewOneShot("paused-oneshot", fireIn: TimeSpan.FromHours(6));
         await ScheduleAsync(paused);
-        var disabled = await Manager.Ask<ReminderStateResponse>(
+        var disabled = await Manager.Ask<DisableReminderResponse>(
             new DisableReminderCommand(paused.Id), AskTimeout, TestContext.Current.CancellationToken);
-        Assert.True(disabled.Found);
+        Assert.IsType<DisableReminderResponse.Disabled>(disabled);
 
         await SweepAsync();
         Assert.NotNull(Definitions.Get(paused.Id));

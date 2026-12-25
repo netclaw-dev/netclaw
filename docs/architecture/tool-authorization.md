@@ -517,7 +517,7 @@ Bob's message ends the reminder turn at the next tool-batch end or tool-loop com
 turn under Bob's authority, and its first model call holds the stop note.
 Another invalid example: Alice's turn runs a tool, and Bob sends a message. Bob's message does not end Alice's turn.
 It waits for its own turn.
-A focused mutation gate (`./scripts/run-input-one-authority-mutations.sh`) guards the owner choice, the join rule,
+A focused mutation gate (`./scripts/run-mutation-gates.sh input-one-authority`) guards the owner choice, the join rule,
 the automation check of `PlanNewInputAbandonment`, and the person check of `AdvanceAfterToolBatch` and
 `AdvanceAfterCompaction`.
 Known limit: the requester check ignores provenance. Two inputs of one sender with different payload taint can share
@@ -570,7 +570,7 @@ schematic: drain(continuesTurn, paused)
 A valid example: Alice's child waits for consent. A reminder fires. The fire waits, and it runs once after the operator
 answers. An invalid example: the reminder fire joins Alice's running turn at a tool boundary, or it starts a turn while
 the child waits.
-The focused mutation gate `./scripts/run-child-consent-mutations.sh` guards the pause predicate, the start refusal, the
+The focused mutation gate `./scripts/run-mutation-gates.sh child-consent` guards the pause predicate, the start refusal, the
 Ready hold, the drain rules, and the notice identification.
 
 Leaks today:
@@ -1282,8 +1282,8 @@ Limits of the reminder rule (the owner accepted them on 18 October 2026):
 - A reminder fire that delivers to a channel or to a new session runs in a session that has no relation to the
   run, so it owns no run of the person's session.
 
-Two focused mutation gates guard the requester checks. `./scripts/run-child-owner-mutations.sh` covers
-`HasSameRequester`. `./scripts/run-child-control-mutations.sh` covers `CanControlChildRunOf` and the reminder turn test.
+Two focused mutation gates guard the requester checks. `./scripts/run-mutation-gates.sh child-owner` covers
+`HasSameRequester`. `./scripts/run-mutation-gates.sh child-control` covers `CanControlChildRunOf` and the reminder turn test.
 The testable rules are the scenario "Status enforces run ownership" of the requirement "Child execution keeps the
 parent's authority", and the requirement
 "A reminder turn shares child runs with the other turns of its own session", in

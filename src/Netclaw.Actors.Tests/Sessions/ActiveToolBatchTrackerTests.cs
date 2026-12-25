@@ -160,7 +160,7 @@ public sealed class ActiveToolBatchTrackerTests
             var message = Result(call.CallId);
             var receipt = i < 7 ? (ToolInvocationReceipt)new ToolInvocationReceipt.OtherOutcome(ToolInvocationOutcomeCategory.InvalidInput)
                 : new ToolInvocationReceipt.Succeeded([], null);
-            batch.RecordOutcome(new ToolCallResult(message, [], [], [], AuthorizationAttemptId.New(), Receipt: receipt));
+            batch.RecordOutcome(new ToolCallResult(message, [], AuthorizationAttemptId.New(), Receipt: receipt));
             state = batch.ApplyRecordedResult(state, message);
             batch.MarkExecutionTaskCompleted();
             var ready = Assert.IsType<BatchCompletion.Ready>(batch.CompleteIfReady(state, turn));
@@ -191,7 +191,7 @@ public sealed class ActiveToolBatchTrackerTests
         var call = new FunctionCallContent("call-approved", "sample/a");
         batch.Start([call], preparedCycleBatch: null);
         var message = Result(call.CallId);
-        batch.RecordOutcome(new ToolCallResult(message, [], [], [], AuthorizationAttemptId.New(),
+        batch.RecordOutcome(new ToolCallResult(message, [], AuthorizationAttemptId.New(),
             Receipt: new ToolInvocationReceipt.Succeeded([], null)));
         var state = batch.ApplyRecordedResult(SessionState.Empty, message);
         batch.MarkExecutionTaskCompleted();
@@ -238,7 +238,7 @@ public sealed class ActiveToolBatchTrackerTests
                 "synthetic" => new ToolInvocationReceipt.Correction(ToolRemediationCode.BreakToolCycle),
                 _ => new ToolInvocationReceipt.OtherOutcome(ToolInvocationOutcomeCategory.InvalidInput)
             } : new ToolInvocationReceipt.OtherOutcome(ToolInvocationOutcomeCategory.InvalidInput);
-            var outcome = new ToolCallResult(Result(calls[i].CallId), [], [], [], AuthorizationAttemptId.New(), Receipt: receipt);
+            var outcome = new ToolCallResult(Result(calls[i].CallId), [], AuthorizationAttemptId.New(), Receipt: receipt);
             workflow.RecordOutcome(outcome);
             state = workflow.ApplyRecordedResult(state, Wire(outcome.MessageWithProgress));
         }
@@ -249,7 +249,7 @@ public sealed class ActiveToolBatchTrackerTests
         workflow = new SessionToolWorkflow();
         state = workflow.ApplyBatchStarted(state, started);
         workflow.StartDispatch([calls[3]], cycle: null, executor: null, recordCompletedCycle: false);
-        var final = new ToolCallResult(Result(calls[3].CallId), [], [], [], AuthorizationAttemptId.New(),
+        var final = new ToolCallResult(Result(calls[3].CallId), [], AuthorizationAttemptId.New(),
             Receipt: new ToolInvocationReceipt.OtherOutcome(ToolInvocationOutcomeCategory.InvalidInput));
         workflow.RecordOutcome(final);
         workflow.RecordOutcome(final);
@@ -278,7 +278,7 @@ public sealed class ActiveToolBatchTrackerTests
         // Arrange
         var batch = new ActiveToolBatchTracker();
         batch.Start([new FunctionCallContent("call-A", "file_read")], preparedCycleBatch: null);
-        var result = new ToolCallResult(Result("call-A"), [], [], [], AuthorizationAttemptId.New(),
+        var result = new ToolCallResult(Result("call-A"), [], AuthorizationAttemptId.New(),
             FailureCode: code,
             Receipt: new ToolInvocationReceipt.OtherOutcome(ToolInvocationOutcomeCategory.InvalidInput));
 
@@ -295,7 +295,7 @@ public sealed class ActiveToolBatchTrackerTests
         // Arrange
         var batch = new ActiveToolBatchTracker();
         batch.Start([new FunctionCallContent("call-A", "file_read")], preparedCycleBatch: null);
-        var result = new ToolCallResult(Result("call-A"), [], [], [], AuthorizationAttemptId.New(),
+        var result = new ToolCallResult(Result("call-A"), [], AuthorizationAttemptId.New(),
             FailureCode: SessionProtocol.ToolResultOutput.AccessDeniedFailureCode,
             Receipt: new ToolInvocationReceipt.OtherOutcome(ToolInvocationOutcomeCategory.AccessDenied));
 
@@ -312,7 +312,7 @@ public sealed class ActiveToolBatchTrackerTests
         // Arrange
         var batch = new ActiveToolBatchTracker();
         batch.Start([new FunctionCallContent("call-A", "file_read")], preparedCycleBatch: null);
-        var result = new ToolCallResult(Result("call-A"), [], [], [], AuthorizationAttemptId.New(),
+        var result = new ToolCallResult(Result("call-A"), [], AuthorizationAttemptId.New(),
             Receipt: new ToolInvocationReceipt.OtherOutcome(ToolInvocationOutcomeCategory.TransientFailure));
 
         // Act
@@ -328,7 +328,7 @@ public sealed class ActiveToolBatchTrackerTests
         // Arrange
         var live = new ActiveToolBatchTracker();
         live.Start([new FunctionCallContent("call-A", "file_read")], preparedCycleBatch: null);
-        var result = new ToolCallResult(Result("call-A"), [], [], [], AuthorizationAttemptId.New(),
+        var result = new ToolCallResult(Result("call-A"), [], AuthorizationAttemptId.New(),
             FailureCode: "invalid_rationale",
             Receipt: new ToolInvocationReceipt.OtherOutcome(ToolInvocationOutcomeCategory.InvalidInput));
         var callId = live.RecordOutcome(result);
@@ -382,7 +382,7 @@ public sealed class ActiveToolBatchTrackerTests
         };
         var batch = new ActiveToolBatchTracker();
         batch.Start([new FunctionCallContent("next", "file_read")], null);
-        var result = new ToolCallResult(Result("next"), [], [], [], AuthorizationAttemptId.New(), Receipt: receipt);
+        var result = new ToolCallResult(Result("next"), [], AuthorizationAttemptId.New(), Receipt: receipt);
         batch.RecordOutcome(result);
         state = batch.ApplyRecordedResult(state, result.MessageWithProgress);
         batch.MarkExecutionTaskCompleted();

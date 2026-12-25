@@ -152,9 +152,6 @@ public sealed class ApprovalRedriveEntryTests(ITestOutputHelper output) : TestKi
         public ConcurrentDictionary<string, (OneTimeConsent? Consent, AuthorizationAttemptId AttemptId)> Calls { get; }
             = new(StringComparer.Ordinal);
 
-        public Task AuthorizeAsync(FunctionCallContent toolCall, ToolExecutionContext? context = null, CancellationToken ct = default)
-            => Task.CompletedTask;
-
         public Task<string> ExecuteAsync(FunctionCallContent toolCall, ToolExecutionContext? context = null, CancellationToken ct = default)
         {
             ArgumentNullException.ThrowIfNull(context);

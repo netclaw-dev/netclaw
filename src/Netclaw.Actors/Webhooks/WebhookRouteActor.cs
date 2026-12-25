@@ -54,7 +54,18 @@ public sealed class WebhookRouteActor : ReceiveActor
         {
             var outcome = _store.Update(
                 routeName.Value,
-                existing => Merge(routeName, command, existing));
+                existing =>
+                {
+                    // The reply case alone decides the write, so a rejection
+                    // can never reach the route file.
+                    var response = Merge(routeName, command, existing);
+                    WebhookRouteConfig? definition = response switch
+                    {
+                        RouteSaveResponse.Stored stored => stored.Route,
+                        RouteSaveResponse.Rejected => null
+                    };
+                    return (definition, response);
+                });
             Sender.Tell(outcome);
         }
         catch (Exception ex)
@@ -87,8 +98,15 @@ public sealed class WebhookRouteActor : ReceiveActor
         var routeName = query.RouteName;
         try
         {
-            var found = _store.TryGet(routeName.Value, out var result);
-            Sender.Tell(new RouteResponse(routeName, found, found ? result.Definition : null));
+            RouteResponse response;
+            if (!_store.TryGet(routeName.Value, out var result))
+                response = new RouteResponse.NotFound(routeName);
+            else if (result.Definition is { } definition)
+                response = new RouteResponse.Found(routeName, definition);
+            else
+                response = new RouteResponse.Unreadable(routeName);
+
+            Sender.Tell(response);
         }
         catch (Exception ex)
         {
@@ -115,10 +133,10 @@ public sealed class WebhookRouteActor : ReceiveActor
 
     /// <summary>
     /// Applies one field-level patch to the stored route and validates the
-    /// result. Returns a null definition for every rejection, which tells
-    /// <see cref="WebhookRouteStore.Update"/> to leave the file untouched.
+    /// result. The caller writes the file only for a
+    /// <see cref="RouteSaveResponse.Stored"/> case.
     /// </summary>
-    private (WebhookRouteConfig? Definition, RouteSaved Result) Merge(
+    private RouteSaveResponse Merge(
         WebhookRouteName routeName,
         UpsertRoute command,
         WebhookRouteConfig? existing)
@@ -126,11 +144,11 @@ public sealed class WebhookRouteActor : ReceiveActor
         if (existing is not null && existing.Audience > command.CreatorAudience)
         {
             return Reject(
-                routeName,
                 command,
                 existing,
-                RouteSaveOutcome.AuthorityRejected,
-                $"Existing route audience '{existing.Audience.ToWireValue()}' exceeds creator authority ({command.CreatorAudience.ToWireValue()}).");
+                new RouteSaveResponse.AuthorityRejected(
+                    routeName,
+                    $"Existing route audience '{existing.Audience.ToWireValue()}' exceeds creator authority ({command.CreatorAudience.ToWireValue()})."));
         }
 
         TrustAudience audience;
@@ -141,11 +159,11 @@ public sealed class WebhookRouteActor : ReceiveActor
         else if (requested > command.CreatorAudience)
         {
             return Reject(
-                routeName,
                 command,
                 existing,
-                RouteSaveOutcome.AuthorityRejected,
-                $"Requested audience '{requested.ToWireValue()}' exceeds creator authority ({command.CreatorAudience.ToWireValue()}).");
+                new RouteSaveResponse.AuthorityRejected(
+                    routeName,
+                    $"Requested audience '{requested.ToWireValue()}' exceeds creator authority ({command.CreatorAudience.ToWireValue()})."));
         }
         else
         {
@@ -169,11 +187,11 @@ public sealed class WebhookRouteActor : ReceiveActor
         if (mergedKind != WebhookVerifierKind.HmacTimestamped && patchHasTimestampSettings)
         {
             return Reject(
-                routeName,
                 command,
                 existing,
-                RouteSaveOutcome.ValidationRejected,
-                "Timestamp verification settings require verification kind 'hmac-timestamped'.");
+                new RouteSaveResponse.ValidationRejected(
+                    routeName,
+                    "Timestamp verification settings require verification kind 'hmac-timestamped'."));
         }
 
         var definition = new WebhookRouteConfig
@@ -236,43 +254,46 @@ public sealed class WebhookRouteActor : ReceiveActor
         if (validationErrors.Count > 0)
         {
             return Reject(
-                routeName,
                 command,
                 existing,
-                RouteSaveOutcome.ValidationRejected,
-                validationErrors[0]);
+                new RouteSaveResponse.ValidationRejected(
+                    routeName,
+                    validationErrors[0]));
         }
 
-        return (definition, new RouteSaved(
-            routeName,
-            existing is null ? RouteSaveOutcome.Created : RouteSaveOutcome.Updated,
-            definition));
+        return existing is null
+            ? new RouteSaveResponse.Created(routeName, definition)
+            : new RouteSaveResponse.Updated(routeName, definition);
     }
 
     /// <summary>
-    /// Builds a rejection reply and records it. A refused route mutation is a
-    /// security event: it is the one signal that a caller tried to take over or
-    /// to mint authority above its own. The record names the route, both
-    /// audiences, and the reason. It never names the route secret.
+    /// Records a rejection and returns it as the reply. A refused route
+    /// mutation is a security event: it is the one signal that a caller tried to
+    /// take over or to mint authority above its own. The record names the route,
+    /// both audiences, and the reason. It never names the route secret.
     /// </summary>
-    private (WebhookRouteConfig? Definition, RouteSaved Result) Reject(
-        WebhookRouteName routeName,
+    private RouteSaveResponse.Rejected Reject(
         UpsertRoute command,
         WebhookRouteConfig? existing,
-        RouteSaveOutcome outcome,
-        string reason)
+        RouteSaveResponse.Rejected rejection)
     {
+        var rejectionKind = rejection switch
+        {
+            RouteSaveResponse.ValidationRejected => nameof(RouteSaveResponse.ValidationRejected),
+            RouteSaveResponse.AuthorityRejected => nameof(RouteSaveResponse.AuthorityRejected)
+        };
+
         _log.Warning(
             "Webhook route {RouteName} rejected ({RejectionKind}). Creator audience {CreatorAudience}, "
             + "requested audience {RequestedAudience}, stored audience {StoredAudience}. Reason: {Reason}",
-            routeName.Value,
-            outcome,
+            rejection.RouteName.Value,
+            rejectionKind,
             command.CreatorAudience.ToWireValue(),
             command.RequestedAudience?.ToWireValue() ?? "(inherited)",
             existing?.Audience.ToWireValue() ?? "(new route)",
-            reason);
+            rejection.Reason);
 
-        return (null, new RouteSaved(routeName, outcome, Route: null, reason));
+        return rejection;
     }
 
     private static string? NormalizeOptional(string value, bool trim = true)

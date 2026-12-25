@@ -111,13 +111,21 @@ public sealed class RestartRecoveryService : IHostedService
                 timeout: AskTimeout,
                 cancellationToken: cancellationToken);
 
-            if (result.Success || result.Error == ReminderSaveError.Conflict)
+            var failure = result switch
+            {
+                ReminderSavedResponse.Saved => null,
+                // A conflict shows that an earlier startup registered this reminder.
+                ReminderSavedResponse.Rejected { Error: ReminderSaveError.Conflict } => null,
+                ReminderSavedResponse.Rejected rejected => rejected.Reason
+            };
+
+            if (failure is null)
                 return true;
 
             _logger.LogWarning(
                 "Restart reminder {ReminderId} could not register: {Reason}",
                 reminder.Id.Value,
-                result.ErrorMessage ?? result.Error.ToString());
+                failure);
             return false;
         }
         catch (AskTimeoutException ex)

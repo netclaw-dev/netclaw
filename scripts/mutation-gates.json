@@ -1,0 +1,469 @@
+{ "gates": [
+  { "id": "shell-command-analysis-a", "group": "shell-command-analysis-a",
+    "why": "Shell analysis and hard-deny decisions, first part, with the reviewed-safe and grant rules of Netclaw.Actors. Parts a and b share one Security target list that needs two CI jobs.",
+    "runs": [
+      {"output": "shell-command-analysis/security-a", "project": "Netclaw.Security", "tests": "Netclaw.Actors.MutationTests", "config": "stryker-shell-command-analysis.json", "total": 131, "targets": [
+        {"file": "ShellCommandAnalysis.cs", "after": "private static bool IsAccountedExecutionRegionArgument(\n        AnalyzedArgument argument,", "from": "=> argument.Argument.Kind == ArgKind.DynamicSkip", "to": "&& accountedRegionArguments.Contains(argument.Element);"},
+        {"file": "ShellCommandPolicy.cs", "after": "private ShellCommandDecision EvaluateStructuralAnalysis", "from": "var denyOnlyDecision = EvaluateDenyOnlyClauses", "to": "return denyOnlyDecision;"},
+        {"file": "ShellCommandPolicy.cs", "after": "private static bool FirstNonFlagMatchesConstraint", "from": "if (!tokens[i].IsKnown)", "to": "return false;"},
+        {"file": "ShellFileSystemTreeAccessPolicy.cs", "after": "internal static bool RequiresExactApproval(\n        ShellGrammar grammar,", "from": "var accesses = command.FileSystemTreeAccesses;", "to": "return !CanUseReusableApproval(command, accesses[0]);"},
+        {"file": "ShellFileSystemTreeAccessPolicy.cs", "after": "private static bool CanUseReusableApproval(", "from": "if (!IsReusableTraversal(access.Traversal)", "to": "&& string.Equals(root.Value, cwd.Value, StringComparison.Ordinal);"},
+        {"file": "ShellFileSystemTreeAccessPolicy.cs", "after": "private static bool RootMatchesArgument(", "from": "=> root switch", "to": "_ => false"},
+        {"file": "ShellFileSystemTreeAccessPolicy.cs", "after": "private static bool TryGetLeafPatternCoveringDirectory(", "text": "!IsReusableLeafPattern(pattern)"},
+        {"file": "ShellFileSystemTreeAccessPolicy.cs", "after": "internal static bool IsReusableLeafPattern(", "from": "internal static bool IsReusableLeafPattern(", "to": "return separator != 0 && !IsIncompleteUncLeafPattern(pattern, separator);"},
+        {"file": "ShellFileSystemTreeAccessPolicy.cs", "after": "internal static bool IsReusableTraversal", "from": "=> Enum.IsDefined(traversal)", "to": "or ShellTreeTraversalMode.RecursiveWithoutFollowingLinks;"},
+        {"file": "ShellCommandPolicy.cs", "after": "internal sealed record DaemonProcessKillDenyPattern(", "from": "return KillVerbs.Contains(verb)", "to": "token.AuthoredValue.Contains(DaemonName, StringComparison.OrdinalIgnoreCase));"},
+        {"file": "ShellCommandAnalysis.cs", "after": "internal static bool HasAuditedNonFileSystemValue(AnalyzedArgument argument)", "from": "if (argument.Argument.IsPath", "to": "ShellValueDomain.Unknown => HasMatchingIntegerRange(argument),"},
+        {"file": "ShellCommandAnalysis.cs", "after": "private static bool HasMatchingIntegerRange", "from": "=> argument.Value is", "to": "< MaximumReviewedIntegerRangeCardinality;"},
+        {"file": "ShellCommandAnalysis.cs", "after": "private static bool IsUnknownOutputData(", "text": "argument.Argument.Raw == \"$?\""},
+        {"file": "ShellCommandAnalysis.cs", "after": "private bool HasOnlyDataOperands(", "from": "=> Environment.Grammar == ShellGrammar.Bash", "to": "|| HasProvedDataOperands(command, isTestBuiltin: true));"},
+        {"file": "ShellCommandAnalysis.cs", "after": "private ShellUnresolvedPart ClassifyUnresolvedPart(", "from": "if (HasOnlyDataOperands(command))", "to": ": ShellUnresolvedPart.None;"},
+        {"file": "ShellCommandAnalysis.cs", "after": "private bool HasTestBuiltinVerb(", "from": "=> Environment.Grammar == ShellGrammar.Bash", "to": "&& ShellVerbPolicyData.BashTestBuiltins.Contains(verb);"},
+        {"file": "ShellCommandAnalysis.cs", "after": "private static bool HasBoundedNameSafeValue(", "from": "=> argument.Value switch", "to": "&& !value.Contains('[', StringComparison.Ordinal);"},
+        {"file": "ShellCommandAnalysis.cs", "after": "internal static bool HasProvedDataOperands(", "from": "=> command.Arguments.All(argument => isTestBuiltin", "to": "|| HasGlobFreeAuthoredValue(argument));"},
+        {"file": "ShellCommandAnalysis.cs", "after": "private bool HasUnboundedPathnameExpansion(", "from": "=> Environment.Grammar == ShellGrammar.Bash", "to": "=> value is not null && value.IndexOfAny(['*', '?', '[']) < 0;"},
+        {"file": "ShellCommandAnalysis.cs", "after": "private static bool IsUnscopedVariableWord(AnalyzedArgument argument)", "from": "=> argument.Argument.Kind == ArgKind.EnvVar", "to": "&& argument.Value is not ShellValueDomain.IntegerRange;", "why": "D1: a variable word with no path scope is an unknown operand."},
+        {"file": "ShellCommandAnalysis.cs", "after": "private static bool HasUnresolvedOperand(", "text": "(HasUnsupportedArgumentDomain(argument) || IsUnscopedVariableWord(argument))"},
+        {"file": "ShellVerbPolicyData.cs", "after": "internal static bool IsDataCommand(", "from": "=> SingleTokenSideEffectVerbs.Contains(verb)", "to": "|| BashControlTransferBuiltins.Contains(verb));"},
+        {"file": "IToolApprovalMatcher.cs", "after": "private IReadOnlyList<ApprovalCandidate> ExtractCandidatesViaAnalysis", "from": "if (!result.IsResolved", "to": "return [];"},
+        {"file": "IToolApprovalMatcher.cs", "after": "private static string? ResolveControlCharacterScope(", "from": "var firstControl = resolved.AsSpan().IndexOfAny(ControlCharacters);", "to": ": GetRedirectDirectory(resolved![..firstControl], pathStyle);"},
+        {"file": "IToolApprovalMatcher.cs", "after": "private static bool HasAbsentTopLevelDirectory(", "from": "if (!CanonicalPath.IsHostPathStyle(pathStyle)", "to": "|| !Directory.Exists(workingDirectory))"},
+        {"file": "IToolApprovalMatcher.cs", "after": "private static bool HasAbsentTopLevelDirectory(", "text": "return !Path.Exists(topLevel);"},
+        {"file": "IToolApprovalMatcher.cs", "after": "private IReadOnlyList<ApprovalCandidate> ExtractCommandCandidates(", "from": "var part = occurrence.WorkingDirectory is ShellValueDomain.Exact", "to": ": ShellUnresolvedPart.Command;"} ] },
+      {"output": "shell-command-analysis/actors", "project": "Netclaw.Actors", "tests": "Netclaw.Actors.MutationTests", "config": "stryker-config.json", "total": 27, "targets": [
+        {"file": "Tools/ToolAccessPolicy.cs", "after": "internal static ToolApprovalMode ResolveShellApprovalMode(", "from": "=> configuredMode == ToolApprovalMode.Auto", "to": ": configuredMode;"},
+        {"file": "Tools/ShellPolicyPathFacts.cs", "after": "foreach (var access in occurrence.FileSystemTreeAccesses)", "from": "facts.Add(CreateFact(", "to": "ShellPathShape.Unknown));"},
+        {"file": "Tools/ReviewedSafeShellPolicy.cs", "after": "private bool IsReviewedDiagnosticSyntax(", "from": "if (ShellFileSystemTreeAccessPolicy.RequiresExactApproval(", "to": "return false;"},
+        {"file": "Tools/ShellPolicyCoordinator.cs", "after": "private static ShellApprovalMatchResult KeepUnknownOperandGlobalGrants(", "from": "return candidate.Unresolved == ShellUnresolvedPart.None", "to": "&& evidence.Grant is { Scope: GrantScope.Everywhere }"},
+        {"file": "Tools/ToolAccessPolicy.cs", "after": "internal static ShellApprovalAnalysis WithCommandCandidates(", "text": "=> approval is { IsMessy: true, Candidates.Count: 0, CommandCandidates.Count: > 0 }"},
+        {"file": "Tools/ToolAccessPolicy.cs", "after": "private static bool HasReusableShellPhrase(", "text": "&& candidate.Unresolved == ShellUnresolvedPart.None"},
+        {"file": "Tools/ReviewedSafeShellPolicy.cs", "after": "private bool IsReviewedDiagnostic(", "from": "if (candidate.Unresolved == ShellUnresolvedPart.Command", "to": "|| candidate.Unresolved == ShellUnresolvedPart.Operand && !allowUnknownOperands"},
+        {"file": "Tools/ReviewedSafeShellPolicy.cs", "after": "private bool AllAuthoredPathsStayWithinRoots(", "from": "if (allowUnknownOperands", "to": "&& fact.State == ShellPolicyPathResolutionState.UnknownDynamic)"},
+        {"file": "Tools/ReviewedSafeShellPolicy.cs", "after": "internal bool ShortCircuits(\n        ShellPolicyCandidate projected,", "text": "allowUnknownOperands: candidate.Unresolved == ShellUnresolvedPart.Operand)"} ] } ] },
+  { "id": "shell-command-analysis-b", "group": "shell-command-analysis-b",
+    "why": "Shell analysis and hard-deny decisions, second part, with the contained-alias authority boundaries.",
+    "runs": [
+      {"output": "shell-command-analysis/security-b", "project": "Netclaw.Security", "tests": "Netclaw.Actors.MutationTests", "config": "stryker-shell-command-analysis.json", "args": ["--concurrency", "2"], "total": 198, "skip": ["Ignored"], "match": "lines", "targets": [
+        {"file": "IToolApprovalMatcher.cs", "after": "private ApprovalCandidate? CreateExactCandidate(", "from": "var unresolved = part == ShellUnresolvedPart.None", "to": "Unresolved = unresolved,"},
+        {"file": "IToolApprovalMatcher.cs", "after": "private static bool TryCreateAssignmentDigest(", "from": "if (IsScopeFreeDataCommand(occurrence, shell, verb))", "to": "return true;"},
+        {"file": "IToolApprovalMatcher.cs", "after": "private static bool IsScopeFreeDataCommand(", "from": "=> shell == ApprovalShell.Bash", "to": "isTestBuiltin: ShellVerbPolicyData.BashTestBuiltins.Contains(verb));", "why": "F2: only a data command with no redirect and proved data operands has no path scope."},
+        {"file": "IToolApprovalMatcher.cs", "after": "private bool IsMessy(ShellCommandAnalysis analysis, LinkRule hostLinks)", "from": "if (!analysis.IsResolved", "to": "return true;"},
+        {"file": "IToolApprovalMatcher.cs", "after": "private static IReadOnlyList<string?>? ResolveCommandDirectories(", "from": "for (var index = 1; index < occurrence.Arguments.Count; index++)", "to": "directories)))", "why": "#2364: an option value that can leave the working directory gets the scope of a path word."},
+        {"file": "IToolApprovalMatcher.cs", "after": "private static IReadOnlyList<Arg>? ResolveOptionValuePathWords(", "from": "var isGlob = value.Argument.Kind == ArgKind.Glob;", "to": "return words;"},
+        {"file": "IToolApprovalMatcher.cs", "after": "private static bool TryCreateLocation(", "from": "return CanonicalPath.IsHostPathStyle(pathStyle)", "to": "&& CanonicalPath.TryCreate(text, cwd.Value, pathStyle, out location);"},
+        {"file": "IToolApprovalMatcher.cs", "after": "private static bool StaysInWorkingDirectory(", "from": "=> FileSystemAuthority.EvaluateMembership(", "to": "[new PathBoundary.Folder(cwd, LinkRule.BelowRoot)]) is PathDecision.Allowed;"},
+        {"file": "ToolPathPolicy.cs", "after": "private static bool MatchIsDenied(", "from": "var match = ShellGlobScope.MatchPathToward(glob, target);", "to": "|| IsShellDenied(shell, match));", "why": "D5: a glob word gets the decision of each literal path that its segments can match."},
+        {"file": "ToolPathPolicy.cs", "after": "private IEnumerable<string> DefaultCredentialStorePaths()", "from": "var home = Environment.HomeDirectory;", "to": "\"config\", \"secrets.json\"))"},
+        {"file": "ToolPathPolicy.cs", "after": "private static bool IsProvedValueDenied(", "from": "=> IsShellDenied(shell, value)", "to": "StringComparison.OrdinalIgnoreCase));", "why": "A proved value gets the protected list and the default credential store text hints."},
+        {"file": "ShellGlobScope.cs", "after": "internal static ShellValueDomain.PathPattern? AsGlobPattern(", "from": "=> domain is ShellValueDomain.PathPattern", "to": ": null;"},
+        {"file": "ShellGlobScope.cs", "after": "internal static bool SegmentMayMatch(", "from": "if (!segment.IsPattern)", "to": "ignoreCase: true);"},
+        {"file": "ShellGlobScope.cs", "after": "private static string? MatchPathToward(", "from": "const char separator = '/';", "to": "return reach == 0 ? null : prefix + string.Join(separator, relative[..reach]);"},
+        {"file": "ShellGlobScope.cs", "after": "private static string ToSimpleExpression(", "from": "=> text.Contains('[', StringComparison.Ordinal)", "to": "? \"*\" : text;"},
+        {"file": "ShellGlobScope.cs", "after": "internal static ShellGlobReach ResolveReach(", "from": "return complete", "to": ": new ShellGlobReach.Unresolved(scopePaths, targetReach);", "why": "The complete result is the reusable-scope boundary."},
+        {"file": "ShellCommandAnalysis.cs", "after": "var globMayAddOption = false;", "from": "var globMayAddOption = false;", "to": "globMayAddOption |= pattern.Glob!.MayStartWithDash;"},
+        {"file": "ShellCommandPolicy.cs", "after": "private ShellCommandDecision EvaluateStructuralAnalysis(", "from": "if (Environment.Grammar == ShellGrammar.Bash)", "to": "if (!decision.Allowed)"},
+        {"file": "ShellCommandPolicy.cs", "after": "private ShellCommandDecision EvaluateEffectiveValues(", "from": "var choices = new List<IReadOnlyList<string>>();", "to": "return ShellCommandDecision.Allow();", "why": "A bound value gets the hard-deny decision of its literal twin."},
+        {"file": "ShellCommandPolicy.cs", "after": "private static IReadOnlyList<string>? ProvedValues(", "from": "foreach (var argument in occurrence.Arguments)", "to": "_ => null"},
+        {"file": "ShellCommandPolicy.cs", "after": "private static IEnumerable<IReadOnlyList<string>> Combine(", "from": "IEnumerable<IReadOnlyList<string>> combinations = [[]];", "to": "return combinations;"},
+        {"file": "ShellCommandAnalysis.cs", "after": "private static bool HasUnresolvedRedirect(\n        CommandOccurrence occurrence,", "from": "HereDocumentRedirectAnalysis heredoc =>", "to": "!HasFixedTextStdin(occurrence, hereString),"},
+        {"file": "ShellCommandAnalysis.cs", "after": "private static bool HasFixedTextStdin(\n        CommandOccurrence occurrence,\n        HereDocumentRedirectAnalysis redirect)", "from": "=> IsStandardInputSource(redirect.Source)", "to": "&& MayNameScriptShell(argument.Value));"},
+        {"file": "ShellCommandAnalysis.cs", "after": "private static bool MayNameScriptShell(", "from": "=> value switch", "to": ".Any(ShellVerbPolicyData.IsScriptShellProgram);"},
+        {"file": "ShellCommandAnalysis.cs", "after": "private static bool HasLiteralHereDocument(", "text": "&& hereDocument.ExpansionMode == HereDocumentExpansionMode.Literal"},
+        {"file": "ShellVerbPolicyData.cs", "after": "internal static bool IsScriptShellProgram(", "from": "var program = LegacyShellTextScan.TrimShellPunctuation(word);", "to": "return ScriptShellNames.Contains(name);"},
+        {"file": "ShellGlobScope.cs", "text": "!coveringDirectory.Contains(knownPath)", "mutants": 1, "why": "This target and the targets below retain the contained-alias authority boundaries."},
+        {"file": "ShellGlobScope.cs", "text": "matches && isDirectory && index < glob.SegmentDepth - 1", "mutants": 5},
+        {"file": "ShellGlobScope.cs", "text": "if (walked > MaximumWalkWork)", "mutants": 3},
+        {"file": "ShellGlobScope.cs", "text": "if (++walked > MaximumWalkWork)", "mutants": 4},
+        {"file": "ShellGlobScope.cs", "text": "directory.Ancestors.Contains(target) || target.Contains(directory.Path)", "mutants": 2},
+        {"file": "ShellGlobScope.cs", "text": "scopes.Add(isDirectory\n                                    ? target\n                                    : CanonicalPath.TryCreateHost(Path.GetDirectoryName(path), null, out parent) ? parent : target);", "mutants": 4},
+        {"file": "ShellGlobScope.cs", "text": "index < glob.SegmentDepth - 1 || hasTrailingSlash", "mutants": 4},
+        {"file": "ShellGlobScope.cs", "text": "requiresDirectory && targetExists && !isDirectory", "mutants": 4},
+        {"file": "ShellGlobScope.cs", "text": "targetExists && Directory.Exists(path)", "mutants": 1},
+        {"file": "ShellGlobScope.cs", "text": "if (matches)\n                                        targets.Add(new ShellGlobTargetReach(knownPath, index + 1));", "mutants": 3},
+        {"file": "ShellGlobScope.cs", "text": "!targetExists\n                                    || !CanonicalPath.TryCreateHost(path, null, out target)", "mutants": 3},
+        {"file": "ShellGlobScope.cs", "text": "FileSystemAuthority.EvaluateMembership(target,\n                                        [new PathBoundary.Folder(linkBoundary, LinkRule.BelowRoot)]) is not PathDecision.Allowed", "mutants": 1},
+        {"file": "ShellGlobScope.cs", "text": "if (!matches)\n                                    continue;", "mutants": 2},
+        {"file": "ToolPathPolicy.cs", "text": "IsProvedValueDenied(shell, known.Target.Value)", "mutants": 1},
+        {"file": "ToolPathPolicy.cs", "text": "match is not null\n                    && (string.Equals(match, target, StringComparison.OrdinalIgnoreCase) || IsShellDenied(shell, match))", "mutants": 4},
+        {"file": "ShellGlobScope.cs", "text": "reach == 0 ? null : prefix + string.Join(separator, relative[..reach])", "mutants": 1, "onlyMutator": "Conditional (false) mutation"} ] } ] },
+  { "id": "shell-assignment", "group": "shell-assignment-and-paths",
+    "why": "F3: only an assignment that can reach the program qualifies a grant. The final 'return true;' of TryCollectScreenClauses is not a target: a false result only screens each list element again.",
+    "runs": [
+      {"output": "shell-assignment/security", "project": "Netclaw.Security", "tests": "Netclaw.Actors.MutationTests", "config": "stryker-shell-command-analysis.json", "total": 69, "skip": ["Ignored", "CompileError"], "match": "span", "targets": [
+        {"name": "digest-match", "file": "ApprovalPatternMatching.cs", "after": "private static bool PhraseMatches(", "from": "if (candidate.AssignmentDigest != entry.AssignmentDigest)", "to": "return false;", "mutants": 2},
+        {"name": "assignment-span", "file": "ShellCommandAnalysis.cs", "after": "internal bool TryConsume(ShellSyntaxNode node)", "from": "|| !_unconsumed.Remove((start, length), out var assignment))", "to": ".SequenceEqual(assignment.Source.AsSpan());", "mutants": 1},
+        {"name": "fallback-wrapper-assignments", "file": "ShellCommandAnalysis.cs", "after": "if (occurrence.Assignments.Count > 0", "from": "if (occurrence.Assignments.Count > 0", "to": "return ShellAnalysisFailure.Unresolved;", "mutants": 6},
+        {"name": "wrapper-child-source", "file": "ShellCommandAnalysis.cs", "after": "private static WrapperSource FindWrapperSource", "from": "var invoker = words.FindIndex", "to": "return new WrapperSource.Missing();", "mutants": 9},
+        {"name": "hard-deny-screen", "file": "ShellCommandAnalysis.cs", "after": "private bool TryCollectScreenClauses", "from": "foreach (var state in ScreenStates)", "to": "if (screened.Failure == ShellAnalysisFailure.None)", "mutants": 2},
+        {"name": "hard-deny-screen-elements", "file": "ShellCommandAnalysis.cs", "after": "private bool TryCollectScreenClauses", "text": "return false;", "mutants": 1},
+        {"name": "hard-deny-screen-policy", "file": "ShellCommandPolicy.cs", "after": "private ShellCommandDecision EvaluateClauses", "from": "foreach (var clause in clauses)", "to": "return decision;", "mutants": 1},
+        {"name": "bash-initial-state", "file": "ShellExecutionEnvironment.cs", "after": "private BashInitialStateMode BashInitialStateMode", "from": "private BashInitialStateMode BashInitialStateMode", "to": ": BashInitialStateMode.Unknown;", "mutants": 7},
+        {"name": "bash-sanitizer", "file": "ShellExecutionEnvironment.cs", "after": "internal static void RemoveBashStartupOverrides", "from": "foreach (var key in environment.Keys.Where", "to": "|| key.StartsWith(\"DYLD_\", StringComparison.Ordinal)).ToArray())", "mutants": 27},
+        {"name": "f3-reaching-program", "file": "ShellAssignmentDigestFactory.cs", "after": "public static IReadOnlyList<ShellVariableAssignment> ReachingProgram(", "from": "return assignments.Where(", "to": "!StaysInShell(shell, assignment)).ToArray();", "mutants": 1},
+        {"name": "f3-stays-in-shell", "file": "ShellAssignmentDigestFactory.cs", "after": "private static bool StaysInShell(", "from": "=> shell == ApprovalShell.Bash", "to": "MayAffectProcessEnvironment: false", "mutants": 2},
+        {"name": "f3-bash-effective-authorship", "file": "ShellAssignmentDigestFactory.cs", "after": "public static bool TryCreate(", "from": "shell == ApprovalShell.PowerShell", "to": "is not ShellValueDomain.Exact", "mutants": 3},
+        {"name": "f3-data-command-keeps-assignments", "file": "IToolApprovalMatcher.cs", "after": "private static IReadOnlyList<ShellSyntaxTree.ShellVariableAssignment> QualifyingAssignments(", "from": "=> ShellVerbPolicyData.IsDataCommand(verb, shell)", "to": ": ShellAssignmentDigestFactory.ReachingProgram(shell, assignments);", "mutants": 2},
+        {"name": "f3-launch-names", "file": "ShellExecutionEnvironment.cs", "after": "internal ShellLaunchEnvironment CreateLaunchEnvironment(", "from": "return Grammar == ShellGrammar.Bash", "to": ": launch;", "mutants": 3},
+        {"name": "f3-child-environment", "file": "ShellExecutionEnvironment.cs", "after": "internal IReadOnlyDictionary<string, string> CreateChildEnvironment(", "from": "if (Grammar == ShellGrammar.Bash)", "to": "environment[variable.Key] = variable.Value;", "mutants": 2} ] },
+      {"output": "shell-assignment/actors", "project": "Netclaw.Actors", "tests": "Netclaw.Actors.MutationTests", "config": "stryker-config.json", "total": 15, "skip": ["Ignored", "CompileError"], "match": "span", "targets": [
+        {"name": "reviewed-safe", "file": "Tools/ReviewedSafeShellPolicy.cs", "after": "private bool IsReviewedDiagnosticSyntax(", "from": "if (candidate.AssignmentDigest is not null)", "to": "return false;", "mutants": 2},
+        {"name": "rollback-safe-options", "file": "Tools/ToolAccessPolicy.cs", "after": "internal static bool HasAssignmentDigest(", "from": "internal static bool HasAssignmentDigest(", "to": "candidate.AssignmentDigest is not null);", "mutants": 2},
+        {"name": "legacy-prompt-options", "file": "Authorization/Consent/ConsentAnswer.cs", "after": "internal static bool IsOffered(", "from": "=> ApprovalOptionKeys.IsAssignmentVariant(selectedKey)", "to": ": optionKeys.Count == 0 || optionKeys.Contains(selectedKey, StringComparer.Ordinal);", "mutants": 11} ] } ] },
+  { "id": "path-access", "group": "shell-assignment-and-paths",
+    "why": "The read and write roots of each audience, and the managed temporary folder checks.",
+    "runs": [
+      {"output": "path-access-policy", "project": "Netclaw.Actors", "tests": "Netclaw.Actors.MutationTests", "config": "stryker-config.json", "total": 30, "targets": [
+        {"file": "Tools/PathAccessPolicy.cs", "from": "if (context.Audience == TrustAudience.Personal)", "to": "roots.AddRange(_sessionRoots);"},
+        {"file": "Tools/PathAccessPolicy.cs", "after": "=> CanonicalPath.IsHostPathStyle(pathStyle)", "from": "=> CanonicalPath.IsHostPathStyle(pathStyle)", "to": "is PathAccessDecision.Allowed;", "why": "D2: only a host path of the shell's own style can use the read authority of the audience."},
+        {"file": "Tools/PathAccessPolicy.cs", "from": "if (audience != TrustAudience.Personal", "to": "_ => access", "why": "#2554 fix A: the effective profile of a Personal read or attach."},
+        {"file": "Tools/PathAccessPolicy.cs", "from": "if (context.SessionStorage is { } sessionStorage)", "to": "roots.Add(sessionStorage.ManagedTemporary.StorageRoot.Value);\n        }", "why": "#2554 fix B: the key folder is a session root. The shared base is not."},
+        {"file": "Tools/PathAccessPolicy.cs", "from": "=> context.Audience != TrustAudience.Personal", "to": "temporary.StorageRoot.Value, path.Style, ignoreCase: false);", "why": "A Team or Public root over the base does not reach the key folder of another session."},
+        {"file": "Tools/ManagedTemporaryEnvironment.cs", "from": "if (!inspector.TryInspect(folder, out var facts))", "to": "// the folder passed every check", "why": "A missing folder, a link, a foreign owner, and a group or other bit fail the check."} ] } ] },
+  { "id": "shell-config-read", "group": "config-read-and-admission",
+    "why": "D6: a read-only shell program can read a config file that a file tool may read. Every other form keeps the old denial.",
+    "runs": [
+      {"output": "shell-config-read/actors", "project": "Netclaw.Actors", "tests": "Netclaw.Actors.MutationTests", "config": "stryker-config.json", "total": 24, "detected": ["Killed", "Timeout"], "targets": [
+        {"file": "Tools/ToolAccessPolicy.cs", "from": "foreach (var occurrence in analysis.Commands)", "to": "occurrences.Add(occurrence);"},
+        {"file": "Tools/ToolAccessPolicy.cs", "from": "=> !ToolPathPolicy.HasUnmodeledExpansion(argument.Element.Raw)", "to": "=> ShellGrantFileWords.NamesEntry(word, directory, out _);"},
+        {"file": "Tools/ToolAccessPolicy.cs", "from": "var read = readOnly", "to": ": ShellPathRead.None;"},
+        {"file": "Tools/ToolAccessPolicy.cs", "from": "=> _pathAccessPolicy.EvaluateShellPath(access.Path, context, PathAccessPolicy.FileOperation.Write)", "to": "EvaluateShellReadPath(access.Path, context, access.Read == ShellPathRead.Operand)"},
+        {"file": "Tools/PathAccessPolicy.cs", "from": "if (!path.IsHostStyle || !_fileSystem.IsProtected", "to": "PathOperation.Write))"},
+        {"file": "Tools/PathAccessPolicy.cs", "from": "var read = Evaluate(path.Value, context, FileOperation.Read);", "to": ": read;"} ] },
+      {"output": "shell-config-read/security", "project": "Netclaw.Security", "tests": "Netclaw.Actors.MutationTests", "config": "stryker-config.json", "total": 34, "detected": ["Killed", "Timeout"], "targets": [
+        {"file": "ToolPathPolicy.cs", "from": "var text = slashCommand;", "to": "&& CanonicalPath.IsWithin(path.Value, directory, CanonicalPath.HostStyle, AllowIgnoresCase));"},
+        {"file": "ToolPathPolicy.cs", "from": "var screened = ScreenText", "to": "if (MentionsGuardedDirectory(screened))"},
+        {"file": "ToolPathPolicy.cs", "from": "var proved = analysis.IsResolved", "to": "var shell = proved ? FileSystem : _unprovedShell;"},
+        {"file": "Authorization/Filesystem/FileSystemAuthority.cs", "pattern": "**/FileSystemAuthority.cs", "from": "TryResolveLinks(normalized, out var resolved);", "to": "CanonicalPath.IsWithin(protectedPath, resolved, CanonicalPath.HostStyle,"} ] } ] },
+  { "id": "tool-authorizer-order", "group": "config-read-and-admission",
+    "why": "The rule order of ToolAuthorizer. Stryker changes '??=' to '=': the rule then runs after an earlier decision and replaces it.",
+    "runs": [
+      {"output": "tool-authorizer-order", "project": "Netclaw.Actors", "tests": "Netclaw.Actors.MutationTests", "config": "stryker-config.json", "total": 3, "skip": ["Ignored"], "match": "first-line", "targets": [
+        {"file": "Authorization/ToolAuthorizer.cs", "text": "decision ??= HardDeny(call);", "mutants": 1},
+        {"file": "Authorization/ToolAuthorizer.cs", "text": "decision ??= TrustedRoot(call);", "mutants": 1},
+        {"file": "Authorization/ToolAuthorizer.cs", "text": "decision ??= await CoveringGrantAsync(call, ct);", "mutants": 1} ] } ] },
+  { "id": "mcp-artifact-admission", "group": "config-read-and-admission",
+    "why": "Scanner approval and a verified MIME type both precede MCP artifact storage.",
+    "runs": [
+      {"output": "mcp-artifact-admission", "project": "Netclaw.Daemon", "tests": "Netclaw.Actors.MutationTests", "config": "stryker-config.json", "total": 4, "skip": ["Ignored", "CompileError"], "match": "lines", "targets": [
+        {"file": "Mcp/McpArtifactMaterializer.cs", "from": "if (!scan.IsAllowed)", "to": "if (!scan.VerifiedMimeType.HasValue)\n            return false;"},
+        {"name": "approval", "file": "Mcp/McpArtifactMaterializer.cs", "mutate": false, "text": "if (!scan.IsAllowed)\n            return false;", "mutants": 2},
+        {"name": "verified MIME", "file": "Mcp/McpArtifactMaterializer.cs", "mutate": false, "text": "if (!scan.VerifiedMimeType.HasValue)\n            return false;", "mutants": 2} ] } ] },
+  { "id": "exact-verb-chain", "group": "verb-chain",
+    "why": "A verb grant covers its command words and any later words. A program-only grant covers its word alone. A program path names its file, and a file word after the verb slot is an operand.",
+    "runs": [
+      {"output": "exact-verb-chain/command-words", "project": "Netclaw.Configuration", "tests": "Netclaw.Actors.MutationTests", "config": "stryker-config.json", "total": 11, "detected": ["Killed", "Timeout"], "targets": [
+        {"file": "ToolApprovalEntryComparer.cs", "from": "if (grantLength == 0 || candidateLength < grantLength)", "to": "if (grantLength == 1 && candidateLength != 1)\n            return false;"} ] },
+      {"output": "exact-verb-chain/actors", "project": "Netclaw.Actors", "tests": "Netclaw.Actors.MutationTests", "config": "stryker-config.json", "total": 3, "detected": ["Killed", "Timeout"], "targets": [
+        {"file": "Tools/ShellPolicyCoordinator.cs", "text": "return correction is null ? null : new ToolCorrectionCollection([correction]);", "why": "Unknown command words get a rewrite correction, not a prompt or a denial."} ] },
+      {"output": "exact-verb-chain/program-path", "project": "Netclaw.Security", "tests": "Netclaw.Actors.MutationTests", "config": "stryker-config.json", "total": 4, "detected": ["Killed", "Timeout"], "targets": [
+        {"file": "IToolApprovalMatcher.cs", "text": "return Environment.Grammar == ShellGrammar.Bash\n               && ShellProgramPath.TryResolve(programWord, workingDirectory, out programPath)\n               && !string.Equals(programPath, programWord, StringComparison.Ordinal);", "why": "R1: a program path names its file."} ] },
+      {"output": "exact-verb-chain/legacy-program", "project": "Netclaw.Configuration", "tests": "Netclaw.Actors.MutationTests", "config": "stryker-config.json", "total": 1, "detected": ["Killed", "Timeout"], "targets": [
+        {"file": "ShellProgramPath.cs", "text": "return NormalizeAbsolute(candidateProgram).EndsWith(\"/\" + namedSegments, StringComparison.Ordinal);"} ] },
+      {"output": "exact-verb-chain/file-word", "project": "Netclaw.Security", "tests": "Netclaw.Actors.MutationTests", "config": "stryker-config.json", "total": 6, "detected": ["Killed", "Timeout"], "targets": [
+        {"file": "IToolApprovalMatcher.cs", "from": "if (words is null)", "to": "return new CommandWordProjection(kept.AsReadOnly(), fileWords);"} ] },
+      {"output": "exact-verb-chain/file-word-entry", "project": "Netclaw.Configuration", "tests": "Netclaw.Actors.MutationTests", "config": "stryker-config.json", "total": 16, "detected": ["Killed", "Timeout"], "targets": [
+        {"file": "ShellGrantFileWords.cs", "from": "if (string.IsNullOrEmpty(directory)", "to": "FileAttributes.ReparsePoint) != 0;"} ] },
+      {"output": "exact-verb-chain/link-word", "project": "Netclaw.Security", "tests": "Netclaw.Actors.MutationTests", "config": "stryker-config.json", "total": 12, "detected": ["Killed", "Timeout"], "targets": [
+        {"file": "ToolPathPolicy.cs", "from": "// An unproved directory names no entry.", "to": "yield return link;", "why": "A plain word that names a link to a protected path is denied, command word or argument."} ] } ] },
+  { "id": "reminder-execution", "group": "reminder",
+    "why": "Only the current attempt settles an execution, a stale fire or a duplicate fire never runs, and the failure count stops a reminder at the threshold.",
+    "runs": [
+      {"output": "reminder-execution", "project": "Netclaw.Actors", "tests": "Netclaw.Actors.MutationTests", "config": "stryker-config.json", "total": 38, "skip": ["Ignored", "CompileError"], "match": "lines", "targets": [
+        {"file": "Reminders/ReminderManagerActor.cs", "text": "execution.ExecutionId != outcome.ExecutionId", "mutants": 1},
+        {"file": "Reminders/ReminderManagerActor.cs", "text": "definition.Schedule.Type == ReminderScheduleType.OneShot\n        && tombstone.FireAtMs == definition.Schedule.FireAtMs;", "mutants": 3},
+        {"file": "Reminders/ReminderManagerActor.cs", "text": "definition.Schedule.FireAtMs == envelope.DueTimeUtc.ToUnixTimeMilliseconds();", "mutants": 1},
+        {"file": "Reminders/ReminderManagerActor.cs", "text": "if (SettledOccurrenceIsCurrent(definition, envelope))\n            return false;", "mutants": 2},
+        {"file": "Reminders/ReminderManagerActor.cs", "text": "if (await TryRefuseStaleOccurrenceAsync(definition, envelope))\n                return;", "mutants": 2},
+        {"file": "Reminders/ReminderManagerActor.cs", "text": "finally\n        {\n            _activeExecutions.TryRemove(outcome.Id, outcome.ExecutionId, out _);\n            replyTo.Tell(new ReminderExecutionAccepted(outcome.ExecutionId));\n        }", "pick": "replyTo.Tell(new ReminderExecutionAccepted(outcome.ExecutionId));", "mutants": 1},
+        {"file": "Reminders/ActiveExecutionTracker.cs", "text": "execution.ExecutionId == executionId", "mutants": 1},
+        {"file": "Reminders/ActiveExecutionTracker.cs", "text": "_executing.Remove(reminderId);", "mutants": 1},
+        {"file": "Reminders/ReminderExecutionActor.cs", "text": "unrelatedTurn.SourceReminderId != expectedKey", "mutants": 1},
+        {"file": "Sessions/Handlers/SessionInputFlow.cs", "text": "if (TryFindWaitingFire(evt, state, out var fire, out var waiting))\n            return new AdmissionDecision.Dropped(fire, waiting);", "mutants": 1},
+        {"file": "Sessions/Handlers/SessionInputFlow.cs", "text": "if (IsBuffered(pending.InputId)\n                && TryReadFireKey(pending, out waiting)\n                && waiting.DefinitionId == fire.DefinitionId)\n                return true;", "mutants": 5},
+        {"file": "Sessions/Handlers/SessionInputFlow.cs", "text": "if (!TryReadFireKey(incoming, out fire))\n            return false;", "mutants": 2},
+        {"file": "Sessions/Handlers/SessionInputFlow.cs", "text": "return input.TurnContext.SourceKind == ReminderExecutionActor.ReminderSourceKind\n               && ReminderFireKey.TryParse(input.SourceMessageId, out key);", "mutants": 2},
+        {"file": "Reminders/ReminderFireKey.cs", "text": "if (text is null)\n            return false;", "mutants": 2},
+        {"file": "Reminders/ReminderFireKey.cs", "text": "if (separator <= 0 || text.IndexOf(':', StringComparison.Ordinal) != separator)\n            return false;", "mutants": 6},
+        {"file": "Reminders/ReminderFireKey.cs", "text": "if (!long.TryParse(text.AsSpan(separator + 1), NumberStyles.None, CultureInfo.InvariantCulture, out var fireTimeMs))\n            return false;", "mutants": 3},
+        {"file": "Reminders/ReminderSettlement.cs", "text": "var thresholdReached = count >= ReminderManagerActor.FailurePauseThreshold;", "mutants": 2},
+        {"file": "Reminders/ReminderSettlement.cs", "text": "var disables = thresholdReached && definition.Schedule.Type != ReminderScheduleType.OneShot;", "mutants": 2} ] } ] },
+  { "id": "literal-twin", "group": "reminder",
+    "why": "F1: the strictest literal twin result decides a call. One denied twin denies the call.",
+    "runs": [
+      {"output": "literal-twin", "project": "Netclaw.Actors", "tests": "Netclaw.Actors.MutationTests", "config": "stryker-config.json", "total": "targets-only", "skip": ["Ignored", "CompileError"], "match": "span", "targets": [
+        {"name": "twin candidate merge", "file": "Tools/BashLiteralTwinSlices.cs", "after": "internal ShellApprovalAnalysis Apply(ShellApprovalAnalysis approval)", "from": "if (approval.IsMessy)", "to": "throw new InvalidOperationException(\"A command with literal twins has no candidate in the approval.\");", "mutants": 8},
+        {"name": "twin screen", "file": "Tools/ToolAccessPolicy.cs", "after": "private AuthorizationDecision? ScreenScopedSlices(", "from": "if (denial is not null)", "to": "return denial;", "mutants": 1} ] } ] },
+  { "id": "stream-commit-gate", "group": "reminder",
+    "why": "A stream attempt commits only at its first real output.",
+    "runs": [
+      {"output": "stream-commit-gate", "project": "Netclaw.Daemon", "tests": "Netclaw.Actors.MutationTests", "config": "stryker-config.json", "total": 8, "skip": ["Ignored", "CompileError"], "match": "lines-before-end", "targets": [
+        {"file": "Configuration/StreamCommitGate.cs", "from": "if (StreamProgress.IsSubstantive(update))", "before": "private static bool IsPureKeepalive", "mutants": 8} ] } ] },
+  { "id": "shutdown-notice-identity", "group": "reminder",
+    "why": "#2527 rule 1: the identity check of POST /api/lifecycle/shutdown. The mutants of HomeIdentity.IsFullPath are in the home-match span of stop-proof.",
+    "runs": [
+      {"output": "shutdown-notice-identity", "project": "Netclaw.Daemon", "tests": "Netclaw.Actors.MutationTests", "config": "stryker-config.json", "total": {"atLeast": 18}, "skip": ["Ignored", "CompileError"], "match": "lines-before-end", "insideTargets": true, "targets": [
+        {"file": "Lifecycle/LifecycleEndpointRouteBuilderExtensions.cs", "from": "// shutdown-identity:begin", "before": "// shutdown-identity:end"} ] } ] },
+  { "id": "tool-authorization", "group": "authorization-and-directory",
+    "why": "Audience grants and the hard denial precede approval. Approval evidence keeps the requested candidate facts.",
+    "runs": [
+      {"output": "tool-authorization", "project": "Netclaw.Actors", "tests": "Netclaw.Actors.MutationTests", "config": "stryker-config.json", "total": 3, "skip": ["Ignored"], "match": "first-line", "targets": [
+        {"file": "Tools/ToolAccessPolicy.cs", "text": "if (!_profileResolver.IsMcpServerAllowed(serverName, context.Invocation))", "mutants": 1},
+        {"file": "Tools/ToolAccessPolicy.cs", "text": "if (!_profileResolver.IsMcpToolAllowed(\n                serverName,\n                new ToolName(tool.BareToolName),\n                context.Invocation))", "mutants": 1},
+        {"file": "Tools/ToolAccessPolicy.cs", "text": "if (!hardDenyDecision.Allowed)", "mutants": 1} ] },
+      {"output": "tool-authorization/evidence-facts", "project": "Netclaw.Actors", "tests": "Netclaw.Actors.MutationTests", "config": "stryker-config.json", "total": "targets-only", "skip": ["Ignored", "CompileError"], "match": "first-line", "targets": [
+        {"name": "shell evidence identity", "file": "Tools/ToolApprovalMessages.cs", "text": "!SourceCandidate.Candidate.HasSameApprovalFacts(candidate.Candidate)", "mutants": 1},
+        {"name": "candidate transition", "file": "Tools/ShellPolicyEvaluation.cs", "text": "Coverage != null\n                || GrantEvidence is not null", "pick": "Coverage != null", "mutants": 1} ] } ] },
+  { "id": "approval-directory", "group": "authorization-and-directory",
+    "why": "Folder and repository grants require scope, identity, registration, and containment. A grant stores the directory where the occurrence runs.",
+    "runs": [
+      {"output": "approval-directory", "project": "Netclaw.Security", "tests": "Netclaw.Actors.MutationTests", "config": "stryker-config.json", "total": 19, "skip": ["Ignored"], "match": "first-line", "targets": [
+        {"file": "Authorization/Filesystem/FileSystemAuthority.cs", "text": "!folder.Root.Contains(path)", "mutants": 1, "why": "One containment rule and one link walker serve Bash and PowerShell."},
+        {"file": "Authorization/Filesystem/FileSystemAuthority.cs", "text": "LinkRule.BelowRoot => CrossesLink(folder.LinkAnchor.Value, path.Value, includeAnchor: false)", "mutants": 1},
+        {"file": "Authorization/Filesystem/FileSystemAuthority.cs", "text": "crossesLink ? PathDecision.CrossesLink : PathDecision.Allowed", "mutants": 2},
+        {"file": "ApprovalPatternMatching.cs", "text": "return RepositoryIdentity.TryResolve(candidateDirectory, cwd, out var repository)\n                   && ToolApprovalEntryComparer.Equals(repository!.CommonDirectory, entry.Repository)\n                ? ShellApprovalScopeResult.Match\n                : ShellApprovalScopeResult.OutsideDirectory;", "mutants": 3},
+        {"file": "Authorization/Filesystem/RepositoryIdentity.cs", "text": "!PathUtility.AreEquivalentPaths(resolved[0].CommonDirectory, identity.CommonDirectory)", "mutants": 1},
+        {"file": "Authorization/Filesystem/RepositoryIdentity.cs", "text": "!PathUtility.AreEquivalentPaths(reverse, dotGit)", "mutants": 1},
+        {"file": "IToolApprovalMatcher.cs", "text": "if (HasParentSegmentAfterLink(occurrence, clauseWorkingDirectory, pathStyle))\n            return null;", "mutants": 1, "why": "A '..' that leaves a link makes the shell scope unresolved."},
+        {"file": "Authorization/Filesystem/FileSystemAuthority.cs", "text": "CrossesLink(parents.Peek(), parent, includeAnchor: false)", "mutants": 2},
+        {"file": "IToolApprovalMatcher.cs", "text": "if (!TryAddLinkScopes(resolved, pathStyle, directories, out var isLink))", "mutants": 1, "why": "#2375: a link word has the scope of its link folder and of its final target."},
+        {"file": "IToolApprovalMatcher.cs", "text": "if (!isLink)", "mutants": 1},
+        {"file": "IToolApprovalMatcher.cs", "text": "if (!TryAddLinkScopes(link, pathStyle, directories, out _))", "mutants": 1},
+        {"file": "IToolApprovalMatcher.cs", "text": "directories.Add(Path.GetDirectoryName(link) ?? link);", "mutants": 2},
+        {"file": "Authorization/Filesystem/FileSystemAuthority.cs", "text": "if (HasParentSegmentAfterLink(next, baseDirectory: null))", "mutants": 1},
+        {"file": "Authorization/Filesystem/FileSystemAuthority.cs", "text": "knownTargets?.Add(current);", "mutants": 1, "named": [{"mutator": "Statement mutation", "replacement": ";", "exactSpan": true}]} ] },
+      {"output": "approval-directory/actor", "project": "Netclaw.Actors", "tests": "Netclaw.Actors.MutationTests", "config": "stryker-config.json", "total": 6, "skip": ["Ignored", "CompileError"], "match": "first-line", "targets": [
+        {"file": "Tools/ToolApprovalActor.cs", "text": "!candidateResolved", "mutants": 1},
+        {"file": "Tools/ToolApprovalActor.cs", "text": "!ToolApprovalEntryComparer.Equals(scope!.CommonDirectory, repository.CommonDirectory)", "mutants": 1},
+        {"file": "Tools/ToolApprovalActor.cs", "text": "!PathUtility.AreEquivalentPaths(\n                scope.WorktreeRoot, grant.RepositoryWorktree)", "mutants": 1},
+        {"file": "Authorization/Consent/GrantBuilder.cs", "text": "candidate.Directory ?? workingDirectory", "mutants": 3} ] } ] },
+  { "id": "channel-access-writer", "group": "authorization-and-directory",
+    "why": "The channel editor writes the keys that the daemon reads for its access decision. A default channel stays out of the allow list, a removed channel loses its access, and a save changes no other entry.",
+    "runs": [
+      {"output": "channel-access-writer", "project": "Netclaw.Cli", "tests": "Netclaw.Cli.MutationTests", "config": "stryker-config.json", "total": 12, "skip": ["Ignored", "CompileError"], "match": "span", "targets": [
+        {"name": "default channel stays out of the allow list", "file": "Tui/Config/ChannelsConfigViewModel.cs", "text": "!IsDefaultOnly(channelId) || channelId == ListedDefaultChannel", "mutants": 3},
+        {"name": "removed channel loses its access", "file": "Tui/Config/ChannelsConfigViewModel.cs", "after": "private static void AddDefaultChannel(", "text": "rules.DefaultChannel is null || !channelIds.Contains(rules.DefaultChannel, StringComparer.Ordinal)", "mutants": 4},
+        { "name": "removed channel leaves the list", "file": "Tui/Config/ChannelsConfigViewModel.cs", "text": "!before.ContainsKey(entry) && !Ids([entry]).Intersect(removed, StringComparer.OrdinalIgnoreCase).Any()", "mutants": 4 },
+        { "name": "removed channel loses its rules", "file": "Tui/Config/ChannelsConfigViewModel.cs", "after": "private static SectionFieldAction ApplyEditToFile(", "text": "ApprovalOverrideKeys.Remove(map, key);", "mutants": 1 } ] } ] },
+  { "id": "shell-once-identity", "group": "shell-consent",
+    "why": "Shell Once consent covers only the exact case-sensitive source.",
+    "runs": [
+      {"output": "shell-once-identity", "project": "Netclaw.Actors", "tests": "Netclaw.Actors.MutationTests", "config": "stryker-config.json", "total": 1, "skip": ["Ignored"], "match": "first-line", "targets": [
+        {"file": "Tools/OneTimeApprovalKeys.cs", "text": "if (shellSourceKey is not null)", "mutants": 1} ] } ] },
+  { "id": "compound-redirect", "group": "shell-consent",
+    "why": "A source binder names an owner in this call, and a redirect target passes its path rule.",
+    "runs": [
+      {"output": "compound-redirects", "project": "Netclaw.Actors", "tests": "Netclaw.Actors.MutationTests", "config": "stryker-config.json", "args": ["--log-to-file"], "total": {"atLeast": 5, "outsideTargets": "unchecked"}, "skip": ["Ignored"], "match": "first-line", "targets": [
+        {"name": "owner membership", "file": "Tools/ShellPolicyProjection.cs", "after": "private static bool HasValidCompoundCandidate(", "text": "if (!compoundViews.Any(view => ReferenceEquals(view.Owner.Syntax, owner)))", "mutants": 2},
+        {"name": "target denial", "file": "Tools/ToolAccessPolicy.cs", "after": "foreach (var path in compound.PathFact.Paths)", "text": "if (!compoundTargetAllowed)", "mutants": 1},
+        {"name": "read selector", "file": "Tools/ToolAccessPolicy.cs", "after": "foreach (var path in compound.PathFact.Paths)", "text": "read ? ShellPathRead.Operand : ShellPathRead.None", "mutants": 2} ] } ] },
+  { "id": "thinking-settings", "group": "shell-consent",
+    "why": "A thinking dialect sends only its expressible levels, and the output limit has one precedence. The spans leave out the arms that only throw for an unknown enum value, the rejection message of Apply, and ExpressibleLevels (its mutants do not compile).",
+    "runs": [
+      {"output": "thinking-settings/dialect-map", "project": "Netclaw.Providers", "tests": "Netclaw.Actors.MutationTests", "config": "stryker-config.json", "total": 47, "skip": ["Ignored", "CompileError"], "match": "lines", "insideTargets": true, "targets": [
+        {"file": "ThinkingDialectMap.cs", "from": "public static OfferedThinkingLevels OfferedLevels", "before": "_ => throw new ArgumentOutOfRangeException(nameof(capability)"},
+        {"file": "ThinkingDialectMap.cs", "from": "public static void ApplySuppression", "before": "/// <summary>True when the suppression intent writes"},
+        {"file": "ThinkingDialectMap.cs", "from": "public static void Apply(ThinkingDialect dialect", "before": "throw new NotSupportedException("},
+        {"file": "ThinkingDialectMap.cs", "from": "        switch (dialect)\n        {\n            case ThinkingDialect.Native:", "before": "throw new ArgumentOutOfRangeException(nameof(dialect), dialect, \"Unknown thinking dialect.\");"} ] },
+      {"output": "thinking-settings/output-limit", "project": "Netclaw.Daemon", "tests": "Netclaw.Actors.MutationTests", "config": "stryker-config.json", "total": 15, "skip": ["Ignored", "CompileError"], "match": "lines", "targets": [
+        {"file": "Configuration/ModelRequestSettingsChatClient.cs", "from": "public static OutputLimit Resolve(", "toEnd": true, "mutants": 15} ] },
+      {"output": "thinking-settings/pipeline-key", "project": "Netclaw.Daemon", "tests": "Netclaw.Actors.MutationTests", "config": "stryker-config.json", "total": 10, "skip": ["Ignored", "CompileError"], "match": "lines", "targets": [
+        {"file": "Configuration/ChatClientRouter.cs", "from": "internal RoleBasedFailoverRouter(Func<ModelReference, IChatClient> create", "before": "public IReadOnlyList<IChatClient> Route(ChatRoutingContext context)", "mutants": 10, "why": "The router reuses a pipeline only for the same provider, model ID, and settings."} ] } ] },
+  { "id": "skill-manage-guard", "group": "guard-and-authority",
+    "why": "A skill mutation cannot follow a link, write a protected path, or skip the atomic-write temp file.",
+    "runs": [
+      {"output": "skill-manage-guard/authority", "project": "Netclaw.Security", "tests": "Netclaw.Actors.MutationTests", "config": "stryker-config.json", "total": 4, "skip": ["Ignored", "CompileError"], "match": "first-line", "targets": [
+        {"file": "Authorization/Filesystem/FileSystemAuthority.cs", "text": "crossesLink ? PathDecision.CrossesLink : PathDecision.Allowed", "mutants": 2},
+        {"file": "Authorization/Filesystem/FileSystemAuthority.cs", "text": "IsProtected(path.Value, operation) ? PathDecision.Protected : membership", "mutants": 2} ] },
+      {"output": "skill-manage-guard/tool", "project": "Netclaw.Actors", "tests": "Netclaw.Actors.MutationTests", "config": "stryker-config.json", "total": 1, "skip": ["Ignored", "CompileError"], "match": "first-line", "targets": [
+        {"file": "Tools/SkillManageTool.cs", "text": "paths.Add(targetPath + AtomicTempSuffix);", "mutants": 1} ] } ] },
+  { "id": "no-program", "group": "guard-and-authority",
+    "why": "A shell command that runs no program gets no prompt. Only a plain file target qualifies, and an input redirect passes the file_read rules. Stryker removes one duplicate block mutant in each run.",
+    "runs": [
+      {"output": "no-program/plain-target", "project": "Netclaw.Security", "tests": "Netclaw.Actors.MutationTests", "config": "stryker-config.json", "consoleLog": true, "total": "targets-only", "match": "span", "targets": [
+        {"name": "plain file target", "file": "ShellCommandAnalysis.cs", "after": "internal static bool TryResolvePlainFileTarget(", "until": "private static bool IsPlainFileTarget(", "from": "if (!redirect.IsComplete", "to": "return true;", "mutants": 15, "ignored": {"count": 1, "mutator": "Block removal mutation", "reason": "Removed by block already covered filter"}} ] },
+      {"output": "no-program/redirect-checks", "project": "Netclaw.Actors", "tests": "Netclaw.Actors.MutationTests", "config": "stryker-config.json", "consoleLog": true, "total": "targets-only", "match": "span", "targets": [
+        {"name": "redirect check", "file": "Tools/ToolAccessPolicy.cs", "after": "internal AuthorizationDecision? ScreenNoProgramRedirects(", "until": "internal ShellApprovalAnalysis WithManagedTemporaryRedirects(", "from": "if (!candidate.RunsNoProgram && !candidate.UsesFileToolRedirects)", "to": "$\"this audience may not use {FileToolName(read)}, and a redirect gets the same decision\");", "mutants": 18, "ignored": {"count": 1, "mutator": "Block removal mutation", "reason": "Removed by block already covered filter"}} ] } ] },
+  { "id": "input-one-authority", "group": "guard-and-authority",
+    "why": "A turn has one requester: the choice of the turn owner, the join rule, the automation wait, and the person who ends an automation turn (#2633).",
+    "runs": [
+      {"output": "input-one-authority", "project": "Netclaw.Actors", "tests": "Netclaw.Actors.MutationTests", "config": "stryker-config.json", "total": 21, "skip": ["Ignored", "CompileError"], "match": "lines", "targets": [
+        {"name": "turn owner", "file": "Sessions/Handlers/SessionInputFlow.cs", "text": "var adoptsAuthority = !continuesTurn && !_buffer[0].IsReplay;\n        var owner = adoptsAuthority ? BufferedAuthority(_buffer[0].Message) : _context;", "mutants": 5},
+        {"name": "same-requester join", "file": "Sessions/Handlers/SessionInputFlow.cs", "text": "=> input.IsReplay || (owner is not null && BufferedAuthority(input.Message).HasSameRequester(owner));", "mutants": 3},
+        {"name": "automation turn end", "file": "Sessions/Handlers/SessionInputFlow.cs", "text": "if (PersonWaitsBehindAutomation())\n            return new ToolBatchInputAdvance(null, ToolBatchNextAction.EndTurn);", "mutants": 1},
+        {"name": "compaction turn end", "file": "Sessions/Handlers/SessionInputFlow.cs", "text": "if (resume && PersonWaitsBehindAutomation())\n            return new CompactionContinuation(InputProgressAction.EndTurn, false, null, null);", "mutants": 3},
+        {"name": "waiting person", "file": "Sessions/Handlers/SessionInputFlow.cs", "text": "=> _context is { } owner\n           && SessionToolWorkflow.IsAutomation(owner.RequesterPrincipal)\n           && _buffer.Any(static queued => !queued.IsReplay\n                                           && queued.Message.Notice is null\n                                           && BufferedAuthority(queued.Message).RequesterPrincipal\n                                               is PrincipalClassification.Operator or PrincipalClassification.TrustedInternal);", "mutants": 6, "why": "The 'or' to 'and' pattern mutant and the mutants of the 'is { } owner' test do not compile."},
+        {"name": "automation wait", "file": "Sessions/SessionToolWorkflow.Recovery.cs", "text": "if (isChildNotice || IsAutomation(inputPrincipal))", "mutants": 2},
+        {"name": "automation principal", "file": "Sessions/SessionToolWorkflow.Recovery.cs", "text": "=> principal is PrincipalClassification.VerifiedAutomation or PrincipalClassification.SystemProcess;", "mutants": 1} ] } ] },
+  { "id": "skill-remove", "group": "guard-and-authority",
+    "why": "Removal requires a known native source, the local daemon, and two paths within the skills root without links below it.",
+    "runs": [
+      {"output": "skill-remove", "project": "Netclaw.Cli", "tests": "Netclaw.Cli.MutationTests", "config": "stryker-config.json", "total": 5, "match": "span", "targets": [
+        {"file": "Skills/SkillCommand.cs", "text": "skill.Source is not \"native\"", "mutants": 2, "named": [{"mutator": "Equality mutation", "replacement": "skill.Source is \"native\""}, {"mutator": "String mutation", "replacement": "\"\""}]},
+        {"file": "Skills/SkillCommand.cs", "text": "!string.Equals(daemonApi.Endpoint, localEndpoint, StringComparison.OrdinalIgnoreCase)", "mutants": 1, "named": [{"mutator": "LogicalNotExpression to un-LogicalNotExpression mutation", "replacement": "string.Equals(daemonApi.Endpoint, localEndpoint, StringComparison.OrdinalIgnoreCase)"}]},
+        {"file": "Skills/SkillCommand.cs", "text": "!PathUtility.IsWithinRootWithoutLinks(detail.FilePath, skillsRoot)", "mutants": 1, "named": [{"mutator": "LogicalNotExpression to un-LogicalNotExpression mutation", "replacement": "PathUtility.IsWithinRootWithoutLinks(detail.FilePath, skillsRoot)"}]},
+        {"file": "Skills/SkillCommand.cs", "text": "!PathUtility.IsWithinRootWithoutLinks(skillDirectory, skillsRoot)", "mutants": 1, "named": [{"mutator": "LogicalNotExpression to un-LogicalNotExpression mutation", "replacement": "PathUtility.IsWithinRootWithoutLinks(skillDirectory, skillsRoot)"}]} ] } ] },
+  { "id": "stop-proof", "group": "stop-proof",
+    "why": "#2527 rule 2: the proof that DaemonManager.StopAsync needs before it signals a PID, and the home comparison.",
+    "runs": [
+      {"output": "stop-proof/cli", "project": "Netclaw.Cli", "tests": "Netclaw.Actors.MutationTests", "config": "stryker-config.json", "total": {"atLeast": 32}, "skip": ["Ignored", "CompileError"], "match": "lines-before-end", "insideTargets": true, "targets": [
+        {"file": "Daemon/DaemonManager.cs", "from": "// stale-pid:begin", "before": "// stale-pid:end"},
+        {"file": "Daemon/DaemonManager.cs", "from": "// stop-notice:begin", "before": "// stop-notice:end"},
+        {"file": "Daemon/DaemonManager.cs", "from": "// stop-proof:begin", "before": "// stop-proof:end"} ] },
+      {"output": "stop-proof/configuration", "project": "Netclaw.Configuration", "tests": "Netclaw.Actors.MutationTests", "config": "stryker-config.json", "total": {"atLeast": 49}, "skip": ["Ignored", "CompileError"], "detected": ["Killed", "Timeout"], "match": "lines-before-end", "insideTargets": true, "targets": [
+        {"file": "HomeIdentity.cs", "from": "// home-match:begin", "before": "// home-match:end", "why": "A mutant that removes the 40-link bound spins on a link cycle. Stryker reports that defect as Timeout."} ] } ] },
+  { "id": "secrets-plaintext-leaf", "group": "stop-proof",
+    "why": "secrets.json encrypts every string leaf except the OAuth token expiry. A dangling optional file fails.",
+    "runs": [
+      {"output": "secrets-plaintext-leaf", "project": "Netclaw.Configuration", "tests": "Netclaw.Actors.MutationTests", "config": "stryker-config.json", "total": 9, "skip": ["Ignored", "CompileError"], "targets": [
+        {"name": "secrets", "file": "SecretsFileWriter.cs", "from": "// <secrets-plaintext-leaf>", "before": "// </secrets-plaintext-leaf>", "mutants": 8, "match": "lines-before-end"},
+        {"name": "optional file", "file": "DaemonConfigurationSources.cs", "text": "new FileInfo(file).LinkTarget is null", "mutants": 1, "match": "span", "named": [{"mutator": "Equality mutation", "replacement": "new FileInfo(file).LinkTarget is not null"}]} ] } ] },
+  { "id": "local-daemon-address", "group": "stop-proof",
+    "why": "The strict local address decision. The text pins the complete decision between its markers.",
+    "runs": [
+      {"output": "local-daemon-address", "project": "Netclaw.Cli", "tests": "Netclaw.Actors.MutationTests", "config": "stryker-config.json", "args": ["--break-at", "0"], "verifySource": true, "total": 1, "match": "exact", "targets": [
+        {"file": "Daemon/DaemonApi.cs", "after": "// local-control-strict-config:begin", "text": "// local-control-strict-config:begin\n    internal static string ResolveLocalControlEndpoint(NetclawPaths paths)\n        => ResolveDaemonConfigEndpoint(paths, lenient: false);\n    // local-control-strict-config:end", "pick": "false", "once": ["// local-control-strict-config:end"], "mutants": 1, "named": [{"replacement": "true"}]} ] } ] },
+  { "id": "daemon-log-retention", "group": "daemon-log-retention",
+    "why": "#2484: only daemon segments before the UTC retention cutoff can be deleted.",
+    "runs": [
+      {"output": "daemon-log-retention", "project": "Netclaw.Daemon", "tests": "Netclaw.Actors.MutationTests", "config": "stryker-config.json", "total": 2, "skip": ["Ignored"], "match": "lines-before-end", "targets": [
+        {"file": "Configuration/DaemonLogRetention.cs", "from": "// daemon-log-retention-cutoff:begin", "before": "// daemon-log-retention-cutoff:end", "contains": [".Where(x => x.Date < cutoff)"], "mutants": 2, "named": [{"replacement": "x.Date > cutoff"}, {"replacement": "x.Date <= cutoff"}]} ] } ] },
+  { "id": "config-startup-reconciliation", "group": "daemon-log-retention",
+    "why": "The startup hash comparison between the loaded and the current configuration.",
+    "runs": [
+      {"output": "config-startup-reconciliation", "project": "Netclaw.Daemon", "tests": "Netclaw.Actors.MutationTests", "config": "stryker-config.json", "freshOutput": true, "verifySource": true, "total": 1, "match": "exact", "targets": [
+        {"file": "Services/ConfigWatcherActor.cs", "after": "// config-startup-reconciliation:begin", "until": "// config-startup-reconciliation:end", "text": "loadedHash != currentHash", "once": ["loadedHash != currentHash"], "mutants": 1, "named": [{"mutator": "Equality mutation", "replacementNoSpaces": "loadedHash==currentHash"}]} ] } ] },
+  { "id": "log-redaction-registration", "group": "daemon-log-retention",
+    "why": "The one registration that turns on daemon log redaction. Without either statement, every log record reaches the sinks unredacted.",
+    "runs": [
+      {"output": "log-redaction-registration", "project": "Netclaw.Daemon", "tests": "Netclaw.Actors.MutationTests", "config": "stryker-config.json", "total": 2, "skip": ["Ignored"], "match": "lines-before-end", "targets": [
+        {"file": "Configuration/LoggingRegistrationExtensions.cs", "from": "// log-redaction-registration:begin", "before": "// log-redaction-registration:end", "contains": ["builder.Services.AddNetclawLogRedaction();", "services.Replace("], "mutants": 2},
+        {"file": "Configuration/LoggingRegistrationExtensions.cs", "mutate": false, "text": "builder.Services.AddNetclawLogRedaction();", "mutants": 1, "match": "first-line", "named": [{"mutator": "Statement mutation"}]},
+        {"file": "Configuration/LoggingRegistrationExtensions.cs", "mutate": false, "text": "services.Replace(ServiceDescriptor.Singleton<ILoggerFactory>(", "mutants": 1, "match": "first-line", "named": [{"mutator": "Statement mutation"}]} ] } ] },
+  { "id": "tool-batch-readiness", "group": "session-reliability",
+    "why": "A batch waits for every result, and only the requester approves. The other targets guard history, model stop, passivation, replay, and refused repeats.",
+    "runs": [
+      {"output": "tool-batch-readiness", "project": "Netclaw.Actors", "tests": "Netclaw.Actors.MutationTests", "config": "stryker-config.json", "total": 22, "skip": ["Ignored"], "match": "span", "targets": [
+        {"name": "readiness", "file": "Sessions/ActiveToolBatchTracker.cs", "from": "private bool CanComplete => ExecutionTaskCompleted", "before": "private bool ExecutionTaskCompleted", "mutants": 1, "match": "lines-before-end"},
+        {"name": "requester guard", "file": "Sessions/SessionToolWorkflow.Approvals.cs", "text": "!ApprovalButtonValueCodec.CanApprove(principal, senderId, response.SenderId.Value)", "mutants": 1, "match": "first-line"},
+        {"name": "inspection generation", "file": "Sessions/SessionModelContext.cs", "text": "generation == active", "mutants": 1},
+        {"name": "terminal history", "file": "Sessions/SessionState.cs", "text": "userAlreadyInHistory || evt.ChildContinuation is not null", "mutants": 2},
+        {"name": "model stop identity", "file": "Sessions/Handlers/SessionExecutionLifetime.cs", "text": "message.CallId != _modelCallId", "mutants": 1},
+        {"name": "reap commit", "file": "Sessions/Handlers/SessionExecutionLifetime.cs", "after": "public bool ObserveReapReply(long epoch)", "until": "public PassivationWork ReapCommitted", "text": "reap.AwaitingCommit = true", "pick": "true", "mutants": 1},
+        {"name": "fresh-turn replay", "file": "Sessions/Handlers/SessionInputFlow.cs", "text": "!item.IsReplay", "mutants": 1},
+        {"name": "refused repeat count", "file": "Sessions/Handlers/TurnStateTracker.cs", "from": "private RefusedRepeatAction CountRefusedRepeat(bool repeats)", "before": "private void ObserveGroup", "mutants": 11, "match": "lines-before-end"},
+        {"name": "progress success", "file": "Sessions/Handlers/TurnStateTracker.cs", "text": "_callsSinceProgress = anySuccess || _incompleteBatchHadSuccess", "pick": "anySuccess || _incompleteBatchHadSuccess", "mutants": 1},
+        {"name": "approval re-drive", "file": "Sessions/SessionToolWorkflow.cs", "text": "!recordCompletedCycle", "mutants": 1},
+        {"name": "delivered cause", "file": "Sessions/Handlers/TurnStateTracker.cs", "text": "delivered.Cause == key", "mutants": 1, "match": "first-line"} ] } ] },
+  { "id": "headless-stop-rule", "group": "session-reliability",
+    "why": "netclaw chat -p ends only on a failed turn or on the first completed turn with no open child run. A mutant that waits forever hits the fault ceiling of the tests, and Stryker reports Timeout.",
+    "runs": [
+      {"output": "headless-stop-rule", "project": "Netclaw.Cli", "tests": "Netclaw.Cli.MutationTests", "config": "stryker-config.json", "total": 3, "skip": ["Ignored", "CompileError"], "detected": ["Killed", "Timeout"], "match": "lines-before-end", "targets": [
+        {"file": "HeadlessChannel.cs", "from": "// <headless-stop-rule>", "before": "// </headless-stop-rule>", "mutants": 3} ] } ] },
+  { "id": "open-child-runs", "group": "session-reliability",
+    "why": "The list of open child runs in TurnCompleted.OpenChildRunIds.",
+    "runs": [
+      {"output": "open-child-runs", "project": "Netclaw.Actors", "tests": "Netclaw.Actors.MutationTests", "config": "stryker-config.json", "total": 4, "skip": ["Ignored", "CompileError"], "match": "lines-before-end", "targets": [
+        {"file": "Sessions/SessionState.ChildRuns.cs", "from": "// <open-child-runs>", "before": "// </open-child-runs>", "mutants": 4} ] } ] },
+  { "id": "local-control-proof", "group": "session-reliability",
+    "why": "A local-control proof grants one host operation, and only a refused request counts against the per-source limit.",
+    "runs": [
+      {"output": "local-control-proof", "project": "Netclaw.Daemon", "tests": "Netclaw.Actors.MutationTests", "config": "stryker-config.json", "total": 4, "targets": [
+        {"file": "Security/LocalControlPairingProofValidator.cs", "text": "if (payload.Operation != operation.Code)"},
+        {"file": "Security/LocalControlPairingProofValidator.cs", "text": "return refusal is null ? (request, null) : (null, CountRefusal(httpContext, refusal));"} ] } ] },
+  { "id": "stopped-turn-continuation", "group": "session-reliability",
+    "why": "#2632: the decision that a restart drain keeps a turn that stopped after its tool batch.",
+    "runs": [
+      {"output": "stopped-turn-continuation", "project": "Netclaw.Actors", "tests": "Netclaw.Actors.MutationTests", "config": "stryker-config.json", "total": 10, "skip": ["Ignored", "CompileError"], "match": "lines-before-end", "targets": [
+        {"file": "Sessions/Handlers/SessionExecutionLifetime.cs", "from": "// <stopped-turn-continuation>", "before": "// </stopped-turn-continuation>", "mutants": 10} ] } ] },
+  { "id": "child-owner-and-report", "group": "child-owner-and-report",
+    "why": "One invocation for the four child gates below and the continuing-turn scan. Its config limits the tests to the classes that kill these mutants.",
+    "runs": [
+      {"output": "child-owner-and-report", "project": "Netclaw.Actors", "tests": "Netclaw.Actors.MutationTests", "config": "stryker-child-owner-and-report.json", "total": 75, "skip": ["Ignored", "CompileError"], "match": "lines", "targetsOf": ["child-owner", "child-control", "reminder-report-once", "child-approval-close"], "targets": [
+        {"name": "continuing-turn-scan", "file": "Sessions/Handlers/SessionInputFlow.cs", "text": "_buffer.FindIndex(static queued => queued.IsReplay || !BufferedAuthority(queued.Message).IsChildConsentNotice)", "mutants": 2} ] } ] },
+  { "id": "chat-close-dispatch-expiry", "group": "child-owner-and-report",
+    "why": "#2642: a held bind reply permits text dispatch at 1.5 seconds after Close, but refuses it at two seconds.",
+    "runs": [
+      {"output": "chat-close-dispatch-expiry", "project": "Netclaw.Cli", "tests": "Netclaw.Cli.MutationTests", "config": "stryker-config.json", "total": 2, "match": "span", "targets": [
+        {"file": "Daemon/ChatClientActor.cs", "after": "// chat-close-dispatch-expiry:begin", "until": "// chat-close-dispatch-expiry:end", "text": "_clock.GetElapsedTime(close.StartedAt) >= TimeSpan.FromSeconds(2)", "mutants": 2} ] } ] },
+  { "id": "gateway-retry-stability", "group": "child-owner-and-report",
+    "why": "The stability comparison of the gateway retry policy, without the timestamp arithmetic.",
+    "runs": [
+      {"output": "gateway-retry-stability", "project": "Netclaw.Channels", "tests": "Netclaw.Actors.MutationTests", "config": "stryker-config.json", "total": 2, "match": "span", "targets": [
+        {"file": "GatewayRetryPolicy.cs", "text": "readyDuration >= StabilityWindow", "mutants": 2, "named": [{"replacementNoSpaces": "readyDuration>StabilityWindow"}]} ] } ] },
+  { "id": "session-binding", "group": "child-owner-and-report",
+    "why": "A trusted turn for another session is refused, and old output cannot affect a replacement. xUnit v3 uses a child process, so the environment variable carries the mutant selector across that boundary.",
+    "runs": [
+      {"output": "session-binding", "project": "Netclaw.Channels", "tests": "Netclaw.Actors.Tests", "config": "stryker-session-binding.json", "env": {"STRYKER_MUTANT_ID_CONTROL_VAR": "ACTIVE_MUTATION_0"}, "total": 5, "match": "span", "targets": [
+        {"name": "trusted-session", "file": "ChannelSessionBindingActor.cs", "text": "message.SessionId != _sessionId", "mutants": 1, "named": [{"mutator": "Equality mutation", "replacement": "message.SessionId == _sessionId"}]},
+        {"name": "output-lifetime", "file": "ChannelSessionBindingActor.cs", "text": "incarnation == _incarnation && _handle.IsInitialized && generation == _handle.Generation", "mutants": 4, "named": [{"replacementContains": "||", "count": 2}]} ] } ] },
+  { "id": "loopback-host-origin", "group": "loopback-host-origin",
+    "why": "Loopback operator trust needs a loopback Host name and an Origin that equals it.",
+    "runs": [
+      {"output": "loopback-host-origin", "project": "Netclaw.Daemon", "tests": "Netclaw.Actors.MutationTests", "config": "stryker-config.json", "total": 33, "skip": ["Ignored", "CompileError"], "match": "lines-before-end", "insideTargets": true, "targets": [
+        {"file": "Security/LoopbackAuthenticationHandler.cs", "from": "var refusal = LoopbackHostOriginPolicy.FindRefusal(", "before": "var claims = new[]"},
+        {"file": "Security/LoopbackAuthenticationHandler.cs", "from": "public static string? FindRefusal", "toEnd": true} ] },
+      {"output": "loopback-host-origin/predicate", "project": "Netclaw.Configuration", "tests": "Netclaw.Actors.MutationTests", "config": "stryker-config.json", "total": 8, "targets": [
+        {"file": "LoopbackHostName.cs", "wholeFile": true, "why": "A mutant that widens the strict name test widens request admission."} ] } ] },
+  { "id": "curation-same-name", "group": "loopback-host-origin",
+    "why": "Only the same-name condition. The branch body and its reason string stay outside the span.",
+    "runs": [
+      {"output": "curation-same-name", "project": "Netclaw.Actors", "tests": "Netclaw.Actors.MutationTests", "config": "stryker-config.json", "total": 1, "match": "span", "targets": [
+        {"file": "Memory/CurationRulesEvaluator.cs", "after": "// <curation-same-name-condition>", "until": "// </curation-same-name-condition>", "text": "sameNameMatch is not null", "mutants": 1} ] } ] },
+  { "id": "check-in-withdrawal", "group": "loopback-host-origin",
+    "why": "The request that loses its tools, and the response whose tool calls must never run.",
+    "runs": [
+      {"output": "check-in-withdrawal", "project": "Netclaw.Actors", "tests": "Netclaw.Actors.MutationTests", "config": "stryker-config.json", "total": 12, "skip": ["Ignored", "CompileError"], "match": "lines-before-end", "targets": [
+        {"file": "Sessions/Handlers/TurnSilenceClock.cs", "from": "// <check-in-withdrawal>", "before": "// </check-in-withdrawal>", "mutants": 12} ] } ] },
+  { "id": "child-consent", "group": "child-consent",
+    "why": "Design D5: an open child consent request pauses the session. The drain and the recovery share one hold rule, ChildConsentPause.Holds.",
+    "runs": [
+      {"output": "child-consent", "project": "Netclaw.Actors", "tests": "Netclaw.Actors.MutationTests", "config": "stryker-config.json", "total": 36, "skip": ["Ignored", "CompileError"], "match": "lines", "targets": [
+        {"file": "Sessions/SessionToolWorkflow.Children.cs", "from": "// <child-consent-pause>", "before": "// </child-consent-pause>", "mutants": 4},
+        {"file": "Sessions/SessionToolWorkflow.Recovery.cs", "from": "// <child-consent-hold>", "before": "// </child-consent-hold>", "mutants": 3},
+        {"file": "Sessions/Handlers/SessionInputFlow.cs", "from": "// <child-consent-drain>", "before": "// </child-consent-drain>", "mutants": 19},
+        {"file": "Sessions/ChildConsentPause.cs", "from": "// <child-consent-predicate>", "before": "// </child-consent-predicate>", "mutants": 3},
+        {"file": "Channels/TurnContext.cs", "from": "// <child-consent-notice>", "before": "// </child-consent-notice>", "mutants": 7} ] } ] },
+  { "id": "text-answer-guard", "group": "child-consent",
+    "why": "Design D7: a text answer resolves no prompt when a child prompt is among two or more prompts that the sender can answer.",
+    "runs": [
+      {"output": "text-answer-guard/session", "project": "Netclaw.Actors", "tests": "Netclaw.Actors.MutationTests", "config": "stryker-config.json", "total": 9, "skip": ["Ignored", "CompileError"], "match": "lines", "targets": [
+        {"file": "Sessions/SessionToolWorkflow.Approvals.cs", "from": "// <text-answer-guard>", "before": "// </text-answer-guard>", "mutants": 9} ] },
+      {"output": "text-answer-guard/channel", "project": "Netclaw.Channels", "tests": "Netclaw.Actors.MutationTests", "config": "stryker-config.json", "total": 6, "skip": ["Ignored", "CompileError"], "match": "lines", "targets": [
+        {"file": "PendingApprovalLookup.cs", "from": "// <text-answer-lookup>", "before": "// </text-answer-lookup>", "mutants": 6} ] } ] },
+  { "id": "child-resume-gate", "group": "child-consent",
+    "why": "The pure decisions of a parked child run (ChildParkRules), and the drain acknowledgement wait.",
+    "runs": [
+      {"output": "child-resume-gate", "project": "Netclaw.Actors", "tests": "Netclaw.Actors.MutationTests", "config": "stryker-config.json", "total": 62, "skip": ["Ignored", "CompileError"], "match": "lines", "insideTargets": true, "targets": [
+        {"file": "SubAgents/ChildRunPark.cs", "from": "// <child-resume-gate>", "before": "// </child-resume-gate>"},
+        {"file": "Sessions/Handlers/SessionExecutionLifetime.cs", "from": "// <child-drain-wait>", "before": "// </child-drain-wait>"} ] } ] },
+  { "id": "child-owner", "group": null,
+    "why": "The requester check that owns child status and cancel. A stranger must not own a child, and a later turn of the same requester keeps it.",
+    "runs": [
+      {"output": "child-owner", "project": "Netclaw.Actors", "tests": "Netclaw.Actors.MutationTests", "config": "stryker-config.json", "total": 36, "skip": ["Ignored", "CompileError"], "match": "lines", "targets": [
+        {"name": "owner", "file": "Channels/TurnContext.cs", "from": "internal bool HasSameRequester(TurnContext right)", "to": "&& RequesterPrincipal == right.RequesterPrincipal;", "mutants": 11},
+        {"name": "notice", "file": "Sessions/SessionState.ChildRuns.cs", "from": "var run = ChildRuns.GetValueOrDefault(notice.RunId);", "to": "Only a child run with a working-context delta can carry a reviewed working context.\");", "mutants": 21, "why": "A run gets one notice, and the notice has the authority of the run owner."},
+        {"name": "resume", "file": "Sessions/Handlers/SessionExecutionLifetime.cs", "after": "if (!first.HasSameRequester(candidate))", "from": "if (!first.HasSameRequester(candidate))", "to": "count++;", "mutants": 4, "why": "A restart resume takes the leading inputs of one requester."} ] } ] },
+  { "id": "child-control", "group": null,
+    "why": "#2524: a reminder turn and a person turn of one session manage each other's runs. No turn reaches a run of another session.",
+    "runs": [
+      {"output": "child-control", "project": "Netclaw.Actors", "tests": "Netclaw.Actors.MutationTests", "config": "stryker-config.json", "total": 16, "skip": ["Ignored"], "match": "lines", "targets": [
+        {"name": "control", "file": "Channels/TurnContext.cs", "from": "internal bool CanControlChildRunOf(TurnContext owner)", "to": "ReminderExecutionActor.ReminderSourceKind;", "mutants": 16} ] } ] },
+  { "id": "reminder-report-once", "group": null,
+    "why": "One report for each reminder fire, and the retry link of a delivery.",
+    "runs": [
+      {"output": "reminder-report-once", "project": "Netclaw.Actors", "tests": "Netclaw.Actors.MutationTests", "config": "stryker-config.json", "total": 16, "skip": ["Ignored", "CompileError"], "match": "lines", "targets": [
+        {"file": "Sessions/Handlers/DeliveryRetryHandler.cs", "text": "if (_recordedTurnNumber != turnNumber)\n            return new ReminderLookup(ReminderLookupKind.UnknownTurn, null);", "mutants": 1},
+        {"file": "Sessions/Handlers/DeliveryRetryHandler.cs", "text": "if (_recordedTurnNumber != turnNumber || _recordedTurnReminder is null || _recordedTurnReported)\n            return false;", "mutants": 6},
+        {"file": "Sessions/Handlers/DeliveryRetryHandler.cs", "text": "_recordedTurnReported = true;\n        return true;", "mutants": 2},
+        {"file": "Sessions/Handlers/DeliveryRetryHandler.cs", "text": "_recordedTurnReported = false;", "mutants": 1},
+        {"file": "Sessions/Handlers/DeliveryRetryHandler.cs", "text": "_retryPending = false;\n    }\n\n    /// <summary>\n    /// Mark the given turn", "mutants": 1},
+        {"file": "Sessions/Handlers/DeliveryRetryHandler.cs", "text": "_retryPending = false;\n    }\n\n    /// <summary>\n    /// Which reminder fire", "mutants": 1},
+        {"file": "Sessions/Handlers/DeliveryRetryHandler.cs", "text": "_retryPending = true;", "mutants": 1},
+        {"file": "Sessions/Handlers/DeliveryRetryHandler.cs", "text": "_retryPending ? _recordedTurnReminder : null", "mutants": 2},
+        {"name": "retry-stale", "file": "Sessions/Handlers/DeliveryRetryHandler.cs", "text": "eligible != turn", "mutants": 1, "named": [{"mutator": "Equality mutation", "replacement": "eligible == turn"}]} ] } ] },
+  { "id": "child-approval-close", "group": null,
+    "why": "#2525: a mutant that misses an entry strands it. A mutant that removes too much drops an open prompt.",
+    "runs": [
+      {"output": "child-approval-close", "project": "Netclaw.Actors", "tests": "Netclaw.Actors.MutationTests", "config": "stryker-config.json", "total": 5, "skip": ["Ignored", "CompileError"], "match": "lines-before-end", "targets": [
+        {"name": "close", "file": "Sessions/SessionToolWorkflow.Children.cs", "from": "// <child-approval-close>", "before": "// </child-approval-close>", "mutants": 5} ] } ] }
+] }

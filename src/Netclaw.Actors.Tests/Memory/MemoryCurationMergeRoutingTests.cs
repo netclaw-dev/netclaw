@@ -279,10 +279,10 @@ public sealed class MemoryCurationMergeRoutingTests : IAsyncDisposable
         Assert.Equal("merge-document", stored.Value.UpdateSemantics);
     }
 
-    // ── Consolidate: deterministic tier (no LLM, no merged body) also appends ─
+    // The store checks a structural append against the current document.
 
     [Fact]
-    public async Task DeterministicConsolidate_appendsRatherThanOverwriting()
+    public async Task DeterministicConsolidate_skipsAnIdenticalBody()
     {
         var ct = TestContext.Current.CancellationToken;
         await _store.InitializeAsync(ct);
@@ -304,12 +304,80 @@ public sealed class MemoryCurationMergeRoutingTests : IAsyncDisposable
         var writeOp = await evaluator.ApplyDecisionAsync(operation, evaluation.Decision, evaluation.Candidates, ct);
         Assert.NotNull(writeOp);
         Assert.Equal("doc-akka", writeOp!.MemoryId);
-        await _store.ApplyInlineCurationBatchAsync([writeOp], ct);
-
+        var written = await _store.ApplyInlineCurationBatchAsync([writeOp], ct);
+        Assert.Empty(written);
         var stored = await GetDocumentAsync("doc-akka", ct);
         Assert.NotNull(stored);
-        Assert.StartsWith(originalBody, stored!.Value.Body, StringComparison.Ordinal);
-        Assert.Equal("append-document", stored.Value.UpdateSemantics);
+        Assert.Equal(originalBody, stored.Value.Body);
+        Assert.Equal("merge-document", stored.Value.UpdateSemantics);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SameBatchConsolidations_keepBothTicketsAndSkipReplays(bool checkpoint)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await _store.InitializeAsync(ct);
+        const string initial = "Akka.NET latest release version is 1.5.62. Keep the original release notes, " +
+                               "update the package reference, run integration tests on all supported platforms, " +
+                               "and inform the service owners about each change.";
+        await SeedDocumentAsync("akka-net-latest-release", "doc-akka", initial, freshnessAtMs: 1000, ct);
+        var evaluator = new MemoryCurationEvaluator(_store, (ILoggingAdapter)NoLogger.Instance, new MemoryCurationConfig());
+
+        // Evaluate the proposals before the store applies the batch, as both consumers do.
+        var writes = new List<SQLiteMemoryCurationOperation>();
+        foreach (var ticket in new[] { "1001", "1002", "1001", "1002" })
+        {
+            var op = MakeOperation("akka-net-release", $"{initial} Ticket {ticket}.");
+            var result = await evaluator.EvaluateAsync(op, TestSessionId, ct);
+            Assert.Equal(CurationDecisionKind.Consolidate, result.Decision.Kind);
+            var write = await evaluator.ApplyDecisionAsync(op, result.Decision, result.Candidates, ct);
+            Assert.NotNull(write);
+            writes.Add(write);
+        }
+
+        var written = checkpoint
+            ? await _store.ApplyCurationBatchAsync("cp-tickets", writes, ct)
+            : await _store.ApplyInlineCurationBatchAsync(writes, ct);
+
+        Assert.Equal(2, written.Count);
+        var stored = await GetDocumentAsync("doc-akka", ct);
+        Assert.NotNull(stored);
+        Assert.StartsWith(initial, stored.Value.Body, StringComparison.Ordinal);
+        Assert.Equal(3, stored.Value.Body.Split("_[merged ", StringSplitOptions.None).Length);
+        Assert.Contains("Ticket 1001.", stored.Value.Body);
+        Assert.Contains("Ticket 1002.", stored.Value.Body);
+        Assert.Equal(stored.Value.Body, written[^1].Body);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("short")]
+    public async Task UpdateFallback_preservesASubstringAndSkipsOnlyCompleteEntries(string? mergedBody)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await _store.InitializeAsync(ct);
+        const string initial = "In production do not enable logging";
+        const string proposal = "enable logging";
+        await SeedDocumentAsync(RewriteAnchor, RewriteDocumentId, initial, freshnessAtMs: 1000, ct);
+        var evaluator = new MemoryCurationEvaluator(_store, (ILoggingAdapter)NoLogger.Instance, new MemoryCurationConfig());
+        var decision = new CurationDecision(CurationDecisionKind.Update, RewriteDocumentId, null, null,
+            "synthetic fallback", MergedBody: mergedBody, FromLlmTier: true);
+
+        foreach (var content in new[] { proposal, proposal, initial })
+        {
+            var candidate = Assert.Single(await _store.FindFuzzyAnchorMatchesAsync(RewriteAnchor, ct));
+            var write = await evaluator.ApplyDecisionAsync(MakeOperation(RewriteAnchor, content), decision, [candidate], ct);
+            Assert.NotNull(write);
+            await _store.ApplyInlineCurationBatchAsync([write], ct);
+        }
+
+        var stored = await GetDocumentAsync(RewriteDocumentId, ct);
+        Assert.NotNull(stored);
+        Assert.StartsWith(initial, stored.Value.Body, StringComparison.Ordinal);
+        Assert.EndsWith(proposal, stored.Value.Body, StringComparison.Ordinal);
+        Assert.Equal(2, stored.Value.Body.Split("_[merged ", StringSplitOptions.None).Length);
     }
 
     // ── helpers ──────────────────────────────────────────────────────
@@ -417,19 +485,15 @@ public sealed class MemoryCurationMergeRoutingTests : IAsyncDisposable
     /// </summary>
     private sealed class ScriptedCurationChatClient(string responseText) : IChatClient
     {
-        public int CallCount { get; private set; }
-
         public Task<ChatResponse> GetResponseAsync(
             IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
         {
-            CallCount++;
             return Task.FromResult(new ChatResponse(new AiChatMessage(AiChatRole.Assistant, responseText)));
         }
 
         public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
             IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
         {
-            CallCount++;
             return StreamAsync(cancellationToken);
         }
 

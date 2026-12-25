@@ -50,13 +50,11 @@ public class DiscoveredToolCacheTests
 
         RegisterAndRemember(registry, cache, "notion", "search", retentionTurns: 3, maxCount: 12);
 
-        Assert.Equal(2, cache.BaseToolCount);
         Assert.Equal(1, cache.LoadedToolCount);
         Assert.Equal(3, cache.AvailableTools.Count);
 
         cache.EvictAll();
 
-        Assert.Equal(2, cache.BaseToolCount);
         Assert.Equal(0, cache.LoadedToolCount);
         Assert.Equal(2, cache.AvailableTools.Count);
         Assert.Contains(baseTool1, cache.AvailableTools);
@@ -131,7 +129,7 @@ public class DiscoveredToolCacheTests
         registry.Register(function, "builtin");
         var tool = Assert.IsAssignableFrom<Netclaw.Tools.INetclawTool>(registry.GetByName("set_reminder"));
 
-        cache.Remember(tool.Name, tool, leaseTurns: 2, maxCount: 12);
+        cache.Remember(tool.Name, leaseTurns: 2, maxCount: 12);
         cache.AddIfMissing(tool.ToAITool());
 
         Assert.True(cache.HasTool("set_reminder"));
@@ -173,7 +171,7 @@ public class DiscoveredToolCacheTests
         var fake = AIFunctionFactory.Create(() => "result", toolName, $"Description for {toolName}");
         var adapter = new McpToolAdapter(fake, serverName, toolName);
         registry.Register(adapter);
-        cache.Remember(adapter.Name, adapter, retentionTurns, maxCount);
+        cache.Remember(adapter.Name, retentionTurns, maxCount);
         cache.AddIfMissing(adapter.ToAITool());
         return adapter;
     }

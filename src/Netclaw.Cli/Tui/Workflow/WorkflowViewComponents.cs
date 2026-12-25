@@ -50,35 +50,13 @@ internal static class WorkflowViewComponents
         string title,
         string fieldLabel,
         TextInputNode input,
-        string hint,
-        string? error = null)
-    {
-        var layout = Layouts.Vertical()
+        string hint)
+        => Layouts.Vertical()
             .WithSpacing(1)
             .WithChild(new TextNode($"  {title}").WithForeground(Color.White))
             .WithChild(new TextNode($"  {fieldLabel}").WithForeground(Color.White))
             .WithChild(WizardStepHelpers.BuildTextInputPanel(input, fieldLabel))
             .WithChild(new TextNode($"  {hint}").WithForeground(Color.Gray));
-
-        if (!string.IsNullOrWhiteSpace(error))
-        {
-            layout = layout.WithChild(new TextNode($"  ✗ {error}").WithForeground(Color.Red));
-        }
-
-        return layout;
-    }
-
-    internal static ILayoutNode BuildValidatingScreen(
-        string heading,
-        string message,
-        string? supportText = null)
-        => Layouts.Vertical()
-            .WithSpacing(1)
-            .WithChild(new TextNode($"  {heading}").WithForeground(Color.White))
-            .WithChild(new TextNode($"  {message}").WithForeground(Color.Yellow))
-            .WithChild(string.IsNullOrWhiteSpace(supportText)
-                ? Layouts.Empty()
-                : new TextNode($"  {supportText}").WithForeground(Color.Gray));
 
     internal static ILayoutNode BuildSavedScreen(string successText, string nextStepText)
         => Layouts.Vertical()

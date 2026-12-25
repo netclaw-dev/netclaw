@@ -26,12 +26,9 @@ public sealed class SlackStepView : IWizardStepView
     private TextInputNode? _appTokenInput;
     private TextInputNode? _channelNamesInput;
     private SelectionListNode<string>? _dmEnabledList;
-    private IDisposable? _userAccessChoiceList;
     private TextInputNode? _allowedUserIdsInput;
     private IFocusable? _lastFocusedList;
     private TextInputBaseNode? _lastFocusedInput;
-
-    public string StepId => WizardStepIds.Slack;
 
     public ILayoutNode BuildContent(IWizardStepViewModel stepVm, StepViewCallbacks callbacks)
     {
@@ -244,7 +241,6 @@ public sealed class SlackStepView : IWizardStepView
         var (list, layout) = WizardStepHelpers.BuildUserAccessChoiceSubStep(
             restrict => vm.RestrictToSpecificUsers = restrict, callbacks);
 
-        _userAccessChoiceList = list;
         _lastFocusedList = list;
         _lastFocusedInput = null;
 
@@ -263,7 +259,8 @@ public sealed class SlackStepView : IWizardStepView
         WizardStepHelpers.SyncInputToViewModel(_allowedUserIdsInput, StageFocusedInput, callbacks);
 
         _allowedUserIdsInput.Submitted
-            .Where(text => !string.IsNullOrWhiteSpace(text))
+            // A text such as "," has no ID, and an empty list admits everyone.
+            .Where(static text => ChannelCsv.ParseCsv(text, trimHash: false).Count > 0)
             .Subscribe(text =>
             {
                 vm.AllowedUserIdsInput = text;
@@ -323,7 +320,6 @@ public sealed class SlackStepView : IWizardStepView
         _appTokenInput = null;
         _channelNamesInput = null;
         _dmEnabledList = null;
-        _userAccessChoiceList = null;
         _allowedUserIdsInput = null;
     }
 }

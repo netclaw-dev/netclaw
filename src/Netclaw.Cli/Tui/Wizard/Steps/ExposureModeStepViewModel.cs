@@ -15,11 +15,11 @@ using Netclaw.Configuration;
 namespace Netclaw.Cli.Tui.Wizard.Steps;
 
 /// <summary>
-/// Wizard step for selecting the daemon network exposure mode and inbound webhook enablement.
+/// Wizard step for selecting the daemon network exposure mode.
 /// Sub-step plan by mode:
-///   Local:        mode → webhook (2 sub-steps)
-///   ReverseProxy: mode → bind address → trusted proxies → notice → webhook (5 sub-steps)
-///   Tailscale*/Cloudflare: mode → notice → webhook (3 sub-steps)
+///   Local:        mode (1 sub-step)
+///   ReverseProxy: mode → bind address → trusted proxies → notice (4 sub-steps)
+///   Tailscale*/Cloudflare: mode → notice (2 sub-steps)
 /// One <c>TextInputNode</c> per sub-step matches the established wizard pattern
 /// (see SlackStepView, IdentityStepView).
 /// </summary>
@@ -39,32 +39,7 @@ public sealed class ExposureModeStepViewModel : IWizardStepViewModel, ISectionEd
 
     private int _currentSubStep;
     private int _highWaterSubStep;
-    private readonly TimeProvider _timeProvider;
-
-    // Bootstrap device state — populated during ContributeSecrets for non-Local modes.
-    private string? _bootstrapRawToken;
-    private PairedDevice? _bootstrapDevice;
-
-    public ExposureModeStepViewModel()
-        : this(TimeProvider.System, includeWebhookToggle: true)
-    {
-    }
-
-    public ExposureModeStepViewModel(TimeProvider timeProvider)
-        : this(timeProvider, includeWebhookToggle: true)
-    {
-    }
-
-    internal ExposureModeStepViewModel(bool includeWebhookToggle)
-        : this(TimeProvider.System, includeWebhookToggle)
-    {
-    }
-
-    private ExposureModeStepViewModel(TimeProvider timeProvider, bool includeWebhookToggle)
-    {
-        _timeProvider = timeProvider;
-        IncludeWebhookToggle = includeWebhookToggle;
-    }
+    private readonly TimeProvider _timeProvider = TimeProvider.System;
 
     public string StepId => WizardStepIds.ExposureMode;
     public string DisplayTitle => "Network Exposure";
@@ -74,13 +49,8 @@ public sealed class ExposureModeStepViewModel : IWizardStepViewModel, ISectionEd
     public bool ShowInMenu => true;
     public IReadOnlyList<string> RelevantDoctorChecks => ["Config Schema", "exposure-mode"];
 
-    internal bool IncludeWebhookToggle { get; }
-
     /// <summary>The selected exposure mode. Defaults to <see cref="ExposureMode.Local"/>.</summary>
     public ExposureMode SelectedMode { get; set; } = ExposureMode.Local;
-
-    /// <summary>Whether inbound webhook ingestion is enabled.</summary>
-    public bool WebhooksEnabled { get; set; }
 
     /// <summary>
     /// Bind address collected on the reverse-proxy config sub-step. Loopback / format
@@ -101,14 +71,7 @@ public sealed class ExposureModeStepViewModel : IWizardStepViewModel, ISectionEd
     public int CurrentSubStep => _currentSubStep;
 
     /// <summary>Sub-step count varies by mode — see class summary.</summary>
-    public int SubStepCount
-    {
-        get
-        {
-            var count = IsReverseProxy ? 4 : (NeedsConfirmation ? 2 : 1);
-            return IncludeWebhookToggle ? count + 1 : count;
-        }
-    }
+    public int SubStepCount => IsReverseProxy ? 4 : (NeedsConfirmation ? 2 : 1);
 
     /// <summary>True when the selected mode requires a confirmation or notice screen.</summary>
     internal bool NeedsConfirmation => SelectedMode != ExposureMode.Local;
@@ -129,16 +92,10 @@ public sealed class ExposureModeStepViewModel : IWizardStepViewModel, ISectionEd
     /// <summary>The sub-step index for the confirmation/notice screen. Only valid when <see cref="NeedsConfirmation"/>.</summary>
     internal int NoticeSubStep => IsReverseProxy ? 3 : 1;
 
-    /// <summary>The sub-step index for the inbound webhook toggle (always last in the plan).</summary>
-    internal int WebhookSubStep => IncludeWebhookToggle ? SubStepCount - 1 : -1;
-
     public string GetHelpText()
     {
         if (_currentSubStep == 0)
             return "  Local is safest — daemon only reachable from this machine. Use tunnels for remote access.";
-
-        if (IncludeWebhookToggle && _currentSubStep == WebhookSubStep)
-            return "  Inbound webhooks let external services trigger autonomous runs via HTTP POST.";
 
         if (IsReverseProxy && _currentSubStep == ReverseProxyHostSubStep)
             return "  Bind to a non-loopback address. Loopback auto-auth cannot be inherited through a proxy.";
@@ -162,7 +119,7 @@ public sealed class ExposureModeStepViewModel : IWizardStepViewModel, ISectionEd
         // a config the daemon would refuse. Return true (not false): per IWizardStepViewModel,
         // true means "handled internally — stay in this step." Returning false here would
         // tell the orchestrator the step is complete and to advance to the next wizard step,
-        // which would skip the notice + webhook sub-steps entirely.
+        // which would skip the notice sub-step entirely.
         if (IsReverseProxy
             && _currentSubStep == ReverseProxyTrustedProxiesSubStep
             && TrustedProxies.Count == 0)
@@ -215,66 +172,17 @@ public sealed class ExposureModeStepViewModel : IWizardStepViewModel, ISectionEd
         _currentSubStep = 0;
     }
 
-    /// <summary>
-    /// Writes the Daemon section (non-local modes) and Webhooks section (when enabled).
-    /// For reverse-proxy mode the section also carries the operator-supplied bind address
-    /// and trusted-proxy list — required by <c>DaemonExposureValidator</c> at startup.
-    /// </summary>
+    // This step saves through BuildContribution, and the config editor pairs the client on save.
+    // No init wizard includes this step, so WizardOrchestrator.WriteConfig never reaches these
+    // members. They throw so that a wizard that adds this step fails loudly: an empty body would
+    // drop the exposure mode from the written config with no error.
     public void ContributeConfig(WizardConfigBuilder builder)
-    {
-        if (IncludeWebhookToggle && SelectedMode != ExposureMode.Local)
-        {
-            builder.Daemon = new DaemonConfigSection
-            {
-                ExposureMode = SelectedMode,
-                Host = IsReverseProxy ? Host : null,
-                TrustedProxies = IsReverseProxy ? TrustedProxies : [],
-            };
-        }
-
-        if (IncludeWebhookToggle && WebhooksEnabled)
-        {
-            builder.Webhooks = new WebhooksConfigSection { Enabled = true };
-        }
-    }
+        => throw new InvalidOperationException(
+            "The exposure step does not write wizard config. Save it through BuildContribution.");
 
     public void ContributeSecrets(WizardSecretsBuilder builder)
-    {
-        _bootstrapRawToken = null;
-        _bootstrapDevice = null;
-
-        if (SelectedMode == ExposureMode.Local)
-            return;
-
-        var bootstrapStateStore = new BootstrapStateStore(builder.Paths);
-        if (bootstrapStateStore.HasCompletedNonLocalBootstrap()
-            || File.Exists(builder.Paths.DevicesPath)
-            || HasExistingLocalDeviceToken(builder.Paths))
-        {
-            return;
-        }
-
-        var tokenBytes = RandomNumberGenerator.GetBytes(32);
-        var rawToken = Base64Url.EncodeToString(tokenBytes);
-
-        var saltBytes = RandomNumberGenerator.GetBytes(16);
-        var saltHex = Convert.ToHexString(saltBytes).ToLowerInvariant();
-        var tokenHash = PairedDevice.ComputeTokenHash(rawToken, saltHex);
-
-        var now = _timeProvider.GetUtcNow();
-        _bootstrapDevice = new PairedDevice
-        {
-            Name = Environment.MachineName,
-            IsBootstrapDevice = true,
-            TokenHash = tokenHash,
-            Salt = saltHex,
-            CreatedAt = now,
-            LastUsedAt = now,
-        };
-        _bootstrapRawToken = rawToken;
-
-        builder.AddValue("DeviceToken", rawToken);
-    }
+        => throw new InvalidOperationException(
+            "The exposure step does not write wizard secrets. Save it through BuildContribution.");
 
     public Task ContributeHealthChecksAsync(HealthCheckRunner runner, CancellationToken ct)
         => Task.CompletedTask;
@@ -285,7 +193,7 @@ public sealed class ExposureModeStepViewModel : IWizardStepViewModel, ISectionEd
         => FormatModeLabel(ReadExistingMode(context));
 
     public IWizardStepViewModel CreateEditor(IServiceProvider services)
-        => new ExposureModeStepViewModel(includeWebhookToggle: false);
+        => new ExposureModeStepViewModel();
 
     internal string? GetStructuralValidationError()
     {
@@ -313,8 +221,8 @@ public sealed class ExposureModeStepViewModel : IWizardStepViewModel, ISectionEd
     ///
     /// This replaces an earlier hard "fix pairing via `netclaw doctor` before saving" block: that
     /// block locked the configuring client out of <c>netclaw chat</c> on any leftover/partial pairing
-    /// state. Auto-pairing here mirrors the wizard's bootstrap (<see cref="ContributeSecrets"/>) and
-    /// the daemon's <c>BootstrapDeviceSeeder</c>, which only auto-pair on a fully fresh install.
+    /// state. The daemon's <c>BootstrapDeviceSeeder</c> also auto-pairs, but only on a fully fresh
+    /// install.
     /// </summary>
     public void EnsureCurrentClientPaired(NetclawPaths paths)
     {
@@ -360,7 +268,7 @@ public sealed class ExposureModeStepViewModel : IWizardStepViewModel, ISectionEd
     private static void WriteLocalDeviceTokenValue(NetclawPaths paths, string rawToken)
     {
         var secrets = File.Exists(paths.SecretsPath)
-            ? ConfigFileHelper.LoadJsonDict(paths.SecretsPath)
+            ? ConfigFileHelper.LoadSecrets(paths)
             : new Dictionary<string, object>();
         secrets["configVersion"] = EmbeddedSchemaLoader.CurrentSchemaVersion;
         secrets["DeviceToken"] = rawToken;
@@ -450,42 +358,6 @@ public sealed class ExposureModeStepViewModel : IWizardStepViewModel, ISectionEd
         }
 
         return new SectionContribution(actions, StateActions: stateActions);
-    }
-
-    /// <summary>
-    /// Write the bootstrap paired device to <c>devices.json</c> so the daemon can start
-    /// with at least one paired device. No-op for Local mode.
-    /// Called from <see cref="WizardOrchestrator.WriteConfig"/> after secrets are written.
-    /// </summary>
-    public void WriteBootstrapDevice(NetclawPaths paths)
-    {
-        if (_bootstrapDevice is null)
-            return;
-
-        if (File.Exists(paths.DevicesPath))
-            return;
-
-        var json = JsonSerializer.Serialize(new[] { _bootstrapDevice }, DevicesJsonOptions);
-        AtomicFile.WriteAllText(paths.DevicesPath, json, AtomicFile.HardenOwnerOnly);
-    }
-
-    /// <summary>The raw bootstrap token, exposed for testing.</summary>
-    internal string? BootstrapRawToken => _bootstrapRawToken;
-
-    /// <summary>The bootstrap device, exposed for testing.</summary>
-    internal PairedDevice? BootstrapDevice => _bootstrapDevice;
-
-    private static bool HasExistingLocalDeviceToken(NetclawPaths paths)
-    {
-        if (!File.Exists(paths.SecretsPath))
-            return false;
-
-        var secrets = ConfigFileHelper.LoadJsonDict(paths.SecretsPath);
-        if (!secrets.TryGetValue("DeviceToken", out var rawValue))
-            return false;
-
-        var rawToken = rawValue is JsonElement jsonElement ? jsonElement.GetString() : rawValue?.ToString();
-        return !string.IsNullOrWhiteSpace(ConfigFileHelper.DecryptIfEncrypted(paths, rawToken));
     }
 
     private void TryPrefillFromExisting(WizardContext context)

@@ -220,37 +220,7 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
         }
 
         // ── Recovery handlers ──
-        Recover<TurnRecorded>(RecoverParentTurn);
-        Recover<SessionTitleSet>(evt => _state = _state.Apply(evt));
-        Recover<SessionBackgroundJobsReaped>(evt => _state = _state.Apply(evt));
-        Recover<SessionCompacted>(evt =>
-        {
-            _state = _state.Apply(evt);
-            _toolWorkflow.CompleteTurn();
-            _input.ClearTurnContext();
-        });
-        Recover<ToolBatchStarted>(RecoverParentBatch);
-        Recover<InputAdmitted>(evt =>
-        {
-            _state = _state.Apply(evt);
-            // Live admission of a new input clears the delivery state of the earlier turn. Replay does the same.
-            _deliveryRetry.Clear();
-        });
-        Recover<InputClosed>(RecoverParentClosure);
-        Recover<ContinuationAuthorized>(evt => _authorizedContinuations.Add(evt.InputId));
-        Recover<ChildRunAccepted>(evt => _state = _state.Apply(evt));
-        // Replay does not close child approvals here. RecoveryCompleted closes every child entry that replay left open.
-        Recover<ChildRunEvent>(evt => _state = _state.Apply(evt));
-        Recover<LegacyCoordinationEvent>(ApplyLegacyCoordination);
-        Recover<ToolCallRecorded>(ApplyToolCallRecorded);
-        Recover<ToolApprovalRequested>(ApplyToolApprovalRequested);
-        Recover<ToolApprovalResolved>(ApplyToolApprovalResolved);
-        Recover<ToolBatchAbandoned>(evt =>
-        {
-            // An abandoned batch ends its turn, so the noticed runs of that turn end too.
-            ApplyToolBatchAbandoned(evt);
-            _input.ClearNoticeRuns();
-        });
+        Recover<SessionEvent>(ReplayEvent);
         Recover<SnapshotOffer>(offer =>
         {
             if (offer.Snapshot is SessionSnapshot snapshot)
@@ -554,7 +524,7 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
 
             if (IsRestartResume(cmd))
             {
-                QueueRestartResume(cmd);
+                ResumeAfterRestart(cmd, turnRuns: true);
                 return;
             }
 
@@ -846,7 +816,7 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
             return;
         }
 
-        HandleTextResponse(lastMessage, response.Usage, msg.StreamedText, msg.StreamedThinking);
+        HandleTextResponse(lastMessage, response.Usage);
     }
 
     /// <summary>
@@ -1003,7 +973,7 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
 
             if (IsRestartResume(cmd))
             {
-                QueueRestartResume(cmd);
+                ResumeAfterRestart(cmd, turnRuns: true);
                 return;
             }
 
@@ -1702,7 +1672,7 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
         if (hasText)
         {
             // The normal text path records the text as the reply, sends it, and completes the turn.
-            HandleTextResponse(withoutCalls, usage, streamedText: false, streamedThinking: false);
+            HandleTextResponse(withoutCalls, usage);
             return;
         }
 
@@ -1810,7 +1780,8 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
         // Capture subscriber snapshot for subagent activity notifications.
         // These are emitted directly from the tool execution thread via Tell(),
         // which is thread-safe. The snapshot ensures we don't read _subscribers
-        // from a non-actor thread.
+        // from a non-actor thread. The tool pipeline no longer calls this callback;
+        // it stays because SessionToolWorkflow.CreateBatch still takes it.
         var subscriberSnapshot = _subscribers.Snapshot();
         var logActor = _logActor;
         Action<SubAgentOutput> emitSubAgentOutput = output =>
@@ -1875,9 +1846,7 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
 
     private void HandleTextResponse(
         AiChatMessage lastMessage,
-        UsageDetails? usage,
-        bool streamedText,
-        bool streamedThinking)
+        UsageDetails? usage)
     {
         // Reset tool counters for potential buffer drain (new logical turn)
         _turnState.ResetToolCounters();
@@ -1913,7 +1882,7 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
             _state = _state.Apply(evt, userAlreadyInHistory: true);
             _input.TurnCommitted(evt);
 
-            EmitResponseOutputs(lastMessage, usage, includeText: true, includeThinking: true);
+            EmitResponseOutputs(lastMessage, usage);
 
             // Record the turn before the snapshot, so a snapshot that this turn triggers keeps the delivery state.
             RecordEligibleTurn(evt);
@@ -2258,8 +2227,14 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
             return;
         }
 
-        if (TryCloseExpiredRestartWork(cmd) || TryResumeInterruptedInput(cmd))
+        if (TryCloseExpiredRestartWork(cmd))
             return;
+
+        if (IsRestartResume(cmd))
+        {
+            ResumeAfterRestart(cmd, turnRuns: false);
+            return;
+        }
 
         if (TryRejectIncompatibleInput(cmd.MediaReferences, cmd.Source))
             return;
@@ -2395,7 +2370,7 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
 
         var closed = new InputClosed { SessionId = _sessionId, InputIds = closes, ClosedAtMs = NowMs(), KeepsTurn = true };
         _ = _state.Apply(closed);
-        PersistAll<ISessionEvent>([closed, admitted], committed =>
+        PersistAll<SessionEvent>([closed, admitted], committed =>
         {
             if (committed is InputClosed close)
             {
@@ -2465,13 +2440,60 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
         TryReplyAck();
     }
 
+    // The one replay entry of the journal. It is a switch expression because the compiler checks only an expression for
+    // a missing case. Each arm names the replay of its event. Live code does not call this method: after its own commit
+    // it also emits output, answers a sender, or starts the next step, and several arms here do work that live code
+    // does at another time.
+    private void ReplayEvent(SessionEvent replayed)
+    {
+        Action replay = replayed switch
+        {
+            TurnRecorded evt => () => RecoverParentTurn(evt),
+            InputAdmitted evt => () => RecoverAdmission(evt),
+            InputClosed evt => () => RecoverParentClosure(evt),
+            ToolBatchStarted evt => () => RecoverParentBatch(evt),
+            ToolCallRecorded evt => () => ApplyToolCallRecorded(evt),
+            ToolApprovalRequested evt => () => ApplyToolApprovalRequested(evt),
+            ToolApprovalResolved evt => () => ApplyToolApprovalResolved(evt),
+            ToolBatchAbandoned evt => () => RecoverAbandonment(evt),
+            SessionBackgroundJobsReaped evt => () => _state = _state.Apply(evt),
+            AdoptedContextRecorded evt => () => _state = _state.Apply(evt),
+            ContinuationAuthorized evt => () => _authorizedContinuations.Add(evt.InputId),
+            SessionTitleSet evt => () => _state = _state.Apply(evt),
+            SessionCompacted evt => () => RecoverCompaction(evt),
+            ChildRunAccepted evt => () => _state = _state.Apply(evt),
+            // Replay does not close child approvals here. RecoveryCompleted closes every child entry that replay left open.
+            ChildRunEvent evt => () => _state = _state.Apply(evt),
+            LegacyCoordinationEvent evt => () => ApplyLegacyCoordination(evt)
+        };
+        replay();
+    }
+
+    private void RecoverAdmission(InputAdmitted evt)
+    {
+        _state = _state.Apply(evt);
+        // Live admission of a new input clears the delivery state of the earlier turn. Replay does the same.
+        _deliveryRetry.Clear();
+    }
+
+    private void RecoverCompaction(SessionCompacted evt)
+    {
+        _state = _state.Apply(evt);
+        _toolWorkflow.CompleteTurn();
+        _input.ClearTurnContext();
+    }
+
+    private void RecoverAbandonment(ToolBatchAbandoned evt)
+    {
+        // An abandoned batch ends its turn, so the noticed runs of that turn end too.
+        ApplyToolBatchAbandoned(evt);
+        _input.ClearNoticeRuns();
+    }
+
     private void RecoverParentTurn(TurnRecorded recorded)
     {
         var evt = LegacyCoordinationReplay.TranslateParentDecision(_state, recorded);
-        RestoreConsumedInputs(evt.ConsumedInputIds, evt.UserMessage);
-        var userAlreadyInHistory = evt.ChildContinuation is not null || evt.ConsumedInputIds.Count > 0
-                                   || _state.FindLastUserMessage() == evt.UserMessage;
-        _state = _state.Apply(evt, userAlreadyInHistory);
+        _state = _state.ReplayTurn(evt);
         _toolWorkflow.CompleteTurn();
         _input.ClearTurnContext();
         _input.ClearNoticeRuns();
@@ -2501,7 +2523,7 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
         _input.RestoreNoticeRuns(evt.ConsumedInputIds
             .Select(id => pendingById.TryGetValue(id, out var input) ? input.ChildNotice?.RunId : null)
             .OfType<SubAgentRunId>());
-        RestoreConsumedInputs(evt.ConsumedInputIds, evt.UserMessage);
+        _state = _state.RestoreConsumedInputs(evt.ConsumedInputIds, evt.UserMessage);
         ApplyToolBatchStarted(evt);
     }
 
@@ -2513,25 +2535,6 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
         _state = _state.Apply(closed);
         if (!closed.KeepsTurn)
             _input.ClearNoticeRuns();
-    }
-
-    private void RestoreConsumedInputs(IReadOnlyList<InputId> inputIds, SerializableChatMessage lastUserMessage)
-    {
-        if (inputIds.Count == 0)
-            return;
-
-        var pendingById = _state.PendingInputs.ToDictionary(evt => evt.InputId);
-        for (var index = 0; index < inputIds.Count; index++)
-        {
-            var id = inputIds[index];
-            if (!pendingById.TryGetValue(id, out var input))
-                throw new InvalidOperationException($"Journal input {id} is missing before its terminal event.");
-
-            var message = index == inputIds.Count - 1 ? lastUserMessage : input.UserMessage;
-            _state = _state with { History = _state.History.Add(message) };
-        }
-
-        _state = _state.CloseInputs(inputIds);
     }
 
     private void ContinueIncomingUserMessage(SendUserMessage cmd, bool replyAck)
@@ -2577,34 +2580,6 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
         _input.ResetOverflowRetry();
         FireInitialTurnLlmCall(executableUserContent);
         TransitionTo(SessionPhase.Processing);
-    }
-
-    // The restart reminder arrives while a turn runs, for example the turn of an orphan notice that recovery started.
-    // The one resume path then queues each pending input that no turn selected, and the normal drain runs them after
-    // the running turn, in admission order. The queue keeps one copy of an input that recovery queued already.
-    // No turn of this message runs: each queued input runs later under its own recorded source. So the reply is
-    // RestartResumeNotNeeded, and a caller on the Reminder-origin route (#2491) settles at once. This message resumes
-    // no leading input, so a damaged pending input gets no nack. The session logs it and keeps it pending (#2576).
-    private void QueueRestartResume(SendUserMessage cmd)
-    {
-        var selected = _input.SelectedInputs.Ids;
-        var queued = QueueValidWaitingInputs(
-            cmd, _state.GetExecutablePendingInputs().Where(input => !selected.Contains(input.InputId)));
-        if (queued > 0)
-            _execution.ClearRestartReminderEligibility();
-        _log.Info("restart_resume_queued count={QueuedCount} phase={Phase}", queued, _phase.Current);
-        ReplyRestartResumeNotNeeded();
-    }
-
-    // RestoreWaitingInputs throws for a damaged authority record. A damaged input never runs, so the session logs it,
-    // keeps it pending in the journal, and queues only the valid inputs (#2576).
-    private int QueueValidWaitingInputs(SendUserMessage cmd, IEnumerable<InputAdmitted> waiting)
-    {
-        var (valid, damaged) = SessionInputFlow.SplitByAuthority(waiting);
-        foreach (var input in damaged)
-            _log.Error("Restart reminder {ReminderId}: pending input {InputId} has a damaged authority",
-                cmd.Source?.ReminderId, input.InputId);
-        return _input.RestoreWaitingInputs(valid.Select(static pair => pair.Input).ToArray(), _sessionId);
     }
 
     // The restart reminder is not an input. It only resumes inputs that the journal already holds.
@@ -2682,71 +2657,76 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
         Sender.Tell(new RestartResumeNotNeeded(_sessionId));
     }
 
-    private bool TryResumeInterruptedInput(SendUserMessage cmd)
+    // RestartResume.Decide owns the rule. This method collects the actor-local facts and executes the decision.
+    // Only StartsTurn runs a turn for this message. Each other ack is RestartResumeNotNeeded, so a caller on the
+    // Reminder-origin route (#2491) settles at once.
+    private void ResumeAfterRestart(SendUserMessage cmd, bool turnRuns)
     {
-        if (!IsRestartResume(cmd))
-            return false;
-
-        // The approval check comes before the resume. An open approval owns the next turn: the answer ends the wait,
-        // and the inputs that wait behind it are queued already (RestoreWaitingInputs). A resume now would start a
-        // model turn while the tool batch is parked. No turn runs for this message.
-        if (_toolWorkflow.HasParkedApprovals())
+        var paused = _toolWorkflow.IsChildConsentPaused;
+        var decision = RestartResume.Decide(_state, new ResumeAfterRestart(
+            _sessionId, turnRuns, _toolWorkflow.HasParkedApprovals(), paused,
+            _input.SelectedInputs.Ids, _authorizedContinuations, NowMs()));
+        foreach (var input in decision.Damaged)
         {
-            AckRestartResumeNoOp(cmd);
-            return true;
+            if (paused && !turnRuns)
+                _log.Error("Pending input {InputId} has a damaged authority", input.InputId);
+            else
+                _log.Error("Restart reminder {ReminderId}: pending input {InputId} has a damaged authority",
+                    cmd.Source?.ReminderId, input.InputId);
         }
 
-        var pending = _state.GetExecutablePendingInputs();
-        // N1 (durable-child-park-recovery): an open parked request holds automated input and child notices, also the
-        // continuation of an automation turn. The reminder starts no turn for them. They run after the last answer.
-        // Recovery leaves a held continuation out of the queue, so this fresh reminder queues it (#2659 design D3), and
-        // the journal keeps that authority for a recovery after a passivation.
-        if (_toolWorkflow.IsChildConsentPaused)
+        // The queue keeps one copy of an input that recovery queued already.
+        var queued = _input.RestoreWaitingInputs(decision.Queue, _sessionId);
+        if (decision.Events.Count > 0)
+            PersistAll(decision.Events, committed => _authorizedContinuations.Add(committed.InputId));
+
+        switch (decision.Outcome)
         {
-            var (held, free) = SplitByThePause(pending);
-            AuthorizeHeldContinuations(held);
-            pending = free;
-        }
-        if (pending.Count == 0)
-        {
-            AckRestartResumeNoOp(cmd);
-            return true;
+            case RestartResumeOutcome.WaitsForTurn:
+                if (queued > 0)
+                    _execution.ClearRestartReminderEligibility();
+                _log.Info("restart_resume_queued count={QueuedCount} phase={Phase}", queued, _phase.Current);
+                ReplyRestartResumeNotNeeded();
+                return;
+            case RestartResumeOutcome.NothingToResume:
+                AckRestartResumeNoOp(cmd);
+                return;
+            case RestartResumeOutcome.Refused refused:
+                _log.Warning(
+                    "Restart reminder {ReminderId} cannot restore session {SessionId}: {Reason}.",
+                    cmd.Source!.ReminderId,
+                    _sessionId.Value,
+                    refused.Reason);
+                TryReplyNack("The interrupted input authority is invalid.");
+                return;
+            case RestartResumeOutcome.StartsTurn turn:
+                StartResumedTurn(cmd, turn);
+                return;
         }
 
-        // One turn serves one requester. The resume takes the leading inputs of the first requester. The other inputs
-        // wait in the queue and run in their own turns, in admission order.
-        var restartContext = _execution.ValidateRestartResume(pending);
-        if (restartContext.Context is not { } firstContext)
-        {
-            _log.Warning(
-                "Restart reminder {ReminderId} cannot restore session {SessionId}: {Reason}.",
-                cmd.Source!.ReminderId,
-                _sessionId.Value,
-                restartContext.Reason ?? "invalid stored authority");
-            TryReplyNack("The interrupted input authority is invalid.");
-            return true;
-        }
+        throw new InvalidOperationException("Unknown restart resume outcome.");
+    }
 
-        var waiting = pending.Skip(restartContext.ResumeCount).ToArray();
-        pending = pending.Take(restartContext.ResumeCount).ToArray();
+    private void StartResumedTurn(SendUserMessage cmd, RestartResumeOutcome.StartsTurn turn)
+    {
         _execution.ClearRestartReminderEligibility();
-        _input.ActivateRecoveredInput(cmd.Source, firstContext, _trustContextDeriver);
+        _input.ActivateRecoveredInput(cmd.Source, turn.Authority, _trustContextDeriver);
         UpdateCrashContext();
         _toolWorkflow.StartTurn();
         SetSystemPrompt();
         PrepareFreshTurnState();
 
-        if (TryResumeSlashCommand(pending))
+        if (TryResumeSlashCommand(turn.Leading))
         {
             // A rejected slash command keeps the session in Ready. The close of its input then starts the queue
             // (RejectSlashCommand), so the other requesters are queued in each phase (#2587).
-            QueueValidWaitingInputs(cmd, waiting);
-            return true;
+            _input.RestoreWaitingInputs(turn.Behind, _sessionId);
+            return;
         }
 
-        foreach (var message in _input.ResumePendingInputs(pending))
+        foreach (var message in _input.ResumePendingInputs(turn.Leading))
             _state = _state with { History = _state.History.Add(message) };
-        QueueValidWaitingInputs(cmd, waiting);
+        _input.RestoreWaitingInputs(turn.Behind, _sessionId);
 
         _modelContext.ResetForNewTurn();
         _input.ResetOverflowRetry();
@@ -2754,22 +2734,9 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
         TryReplyAck();
         var recallQuery = string.Join(
             '\n',
-            pending.Select(static item => item.ExecutableText ?? item.UserMessage.Content ?? string.Empty));
+            turn.Leading.Select(static item => item.ExecutableText ?? item.UserMessage.Content ?? string.Empty));
         FireInitialTurnLlmCall(recallQuery);
         TransitionTo(SessionPhase.Processing);
-        return true;
-    }
-
-    private void AuthorizeHeldContinuations(IReadOnlyList<InputAdmitted> held)
-    {
-        var selected = _input.SelectedInputs.Ids;
-        var continuations = held.Where(input => SessionInputFlow.IsContinuation(input) && !selected.Contains(input.InputId)).ToArray();
-        _input.RestoreWaitingInputs(continuations, _sessionId);
-        var authorized = continuations.Where(input => !_authorizedContinuations.Contains(input.InputId))
-            .Select(input => new ContinuationAuthorized { SessionId = _sessionId, InputId = input.InputId, AuthorizedAtMs = NowMs() })
-            .ToArray();
-        if (authorized.Length > 0)
-            PersistAll(authorized, committed => _authorizedContinuations.Add(committed.InputId));
     }
 
     private bool TryResumeSlashCommand(IReadOnlyList<InputAdmitted> pending)
@@ -2865,21 +2832,6 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
                 new InvalidOperationException(msg.ErrorMessage),
                 ErrorCategory.ToolFailure);
         });
-        Command<RoutedSkillSubAgentActivity>(msg =>
-        {
-            EmitOutput(new SubAgentOutput
-            {
-                SessionId = _sessionId,
-                TimestampMs = msg.TimestampMs,
-                AgentName = msg.AgentName,
-                Phase = msg.Phase,
-                ToolCount = msg.ToolCount,
-                Success = msg.Success ?? false,
-                Duration = msg.Duration ?? TimeSpan.Zero,
-                FindingsCount = msg.FindingsCount
-            }, OutputFilter.ToolCalls);
-        });
-
         Command<WarmSession>(cmd =>
         {
             _pendingRestartNotice = cmd.RestartNotice;
@@ -3466,14 +3418,13 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
 
         if (_skillRegistry.TryResolveSlashCommand(userContent, out var skill, out var remainder))
         {
-            var decision = SkillActivationRouter.Resolve(skill!);
-            if (decision.IsError)
-                return RejectSlashCommand(decision.ErrorMessage!, replyAck);
-
-            if (decision.Path == SkillActivationPath.Routed)
-                return TryHandleRoutedSlashCommand(skill!, remainder, mediaRefs, decision.RoutedSubagent!, replyAck);
-
-            return HandleInlineSlashCommand(skill!, remainder, mediaRefs, replyAck);
+            return SkillActivationRouter.Resolve(skill!) switch
+            {
+                SkillActivationDecision.Invalid invalid => RejectSlashCommand(invalid.Reason, replyAck),
+                SkillActivationDecision.Routed routed =>
+                    TryHandleRoutedSlashCommand(skill!, remainder, mediaRefs, routed.Subagent, replyAck),
+                SkillActivationDecision.Inline => HandleInlineSlashCommand(skill!, remainder, mediaRefs, replyAck)
+            };
         }
 
         // Unrecognized slash command — send deterministic error
@@ -3639,17 +3590,6 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
                     timeout: _config.ToolExecutionTimeout,
                     cancellationToken: ct);
             };
-            var outputs = new ToolExecutionOutputs(info =>
-            {
-                self.Tell(new RoutedSkillSubAgentActivity(
-                    _timeProvider.GetUtcNow().ToUnixTimeMilliseconds(),
-                    new AgentName(info.AgentName),
-                    info.IsStarted ? SubAgentPhase.Started : SubAgentPhase.Completed,
-                    info.ToolCount,
-                    info.Success,
-                    info.Duration,
-                    info.Findings.Count), ActorRefs.NoSender);
-            });
             var context = new ToolExecutionContext(new ToolRunScope
             {
                 Session = new ToolSessionScope.Bound(_sessionId.Value, _sessionStorage),
@@ -3664,7 +3604,7 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
                 RecentFiles = _state.WorkingContext.RecentFiles,
                 InteractiveApproval = new InteractiveApprovalCapability.Unavailable(),
                 SpawnChildActor = spawnChildActor,
-            }, new ToolExecutionTimeout(_config.ToolExecutionTimeout), outputs);
+            }, new ToolExecutionTimeout(_config.ToolExecutionTimeout));
 
             var result = await _subAgentSpawner!.StartRunAsync(
                 profile,
@@ -3674,7 +3614,7 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
                 CancellationToken.None,
                 systemPromptOverlay: skillBody);
 
-            self.Tell(new RoutedSkillExecutionCompleted(skill.Name, profile.Name, startKey, result), ActorRefs.NoSender);
+            self.Tell(new RoutedSkillExecutionCompleted(startKey, result), ActorRefs.NoSender);
         }
         catch (Exception ex)
         {
@@ -3735,13 +3675,6 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
         });
     }
 
-    private void MergeSuccessfulSubAgentWorkingContext(ChildRunCompletion completion)
-    {
-        var updated = WorkingContextUpdater.MergeSuccessfulSubAgentWorkingContext(_state.WorkingContext, completion);
-        if (!ReferenceEquals(updated, _state.WorkingContext))
-            _state = _state with { WorkingContext = updated };
-    }
-
     private void EnqueueCheckpointFireAndForget(MemoryCheckpointRequest request)
     {
         var sink = _memoryCheckpointSink;
@@ -3791,8 +3724,7 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
         // alias for MCP, but legacy strings may still arrive). Cache key
         // consistency makes per-tool lease accounting unambiguous.
         var canonicalName = tool.Name;
-        _discoveredToolCache.Remember(canonicalName, tool,
-            _config.Tuning.DiscoveredToolRetentionTurns,
+        _discoveredToolCache.Remember(canonicalName, _config.Tuning.DiscoveredToolRetentionTurns,
             _config.Tuning.DiscoveredToolMaxCount);
         if (_discoveredToolCache.AddIfMissing(tool.ToAITool()))
             _log.Info(
@@ -3925,15 +3857,13 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
 
     private void EmitResponseOutputs(
         AiChatMessage message,
-        UsageDetails? usage,
-        bool includeText = true,
-        bool includeThinking = true)
+        UsageDetails? usage)
     {
         foreach (var content in message.Contents)
         {
             switch (content)
             {
-                case TextReasoningContent thinking when includeThinking:
+                case TextReasoningContent thinking:
                     EmitOutput(new ThinkingOutput(thinking.Text ?? string.Empty)
                     {
                         SessionId = _sessionId
@@ -3958,20 +3888,17 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
         // duplicate posts when ToChatResponse() produces non-contiguous
         // TextContent items (e.g. [text, tool_call, text]). Emitted after
         // thinking to preserve the original content ordering (thinking before text).
-        if (includeText)
-        {
-            var fullText = string.Join("\n\n", message.Contents
-                .OfType<TextContent>()
-                .Select(t => t.Text)
-                .Where(t => !string.IsNullOrWhiteSpace(t)));
+        var fullText = string.Join("\n\n", message.Contents
+            .OfType<TextContent>()
+            .Select(t => t.Text)
+            .Where(t => !string.IsNullOrWhiteSpace(t)));
 
-            if (fullText.Length > 0)
+        if (fullText.Length > 0)
+        {
+            EmitOutput(new TextOutput(fullText)
             {
-                EmitOutput(new TextOutput(fullText)
-                {
-                    SessionId = _sessionId
-                }, OutputFilter.Text);
-            }
+                SessionId = _sessionId
+            }, OutputFilter.Text);
         }
 
         if (usage is not null)
@@ -4515,30 +4442,6 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
     {
         _toolWorkflow.ApplyCorrection(result.ManagedTemporaryCorrectionUpdate);
 
-        var emittedRunIds = ProcessChildFindings(result.CompletedSubAgentRuns, result.AcceptedSubAgentFindings);
-
-        foreach (var run in result.CompletedSubAgentRuns)
-        {
-            MergeSuccessfulSubAgentWorkingContext(run.Completion);
-            if (!emittedRunIds.Add(run.RunId))
-                continue;
-
-            EmitOutput(new SubAgentOutput
-            {
-                SessionId = _sessionId,
-                TimestampMs = _timeProvider.GetUtcNow().ToUnixTimeMilliseconds(),
-                AgentName = run.AgentName,
-                Phase = Netclaw.Actors.SubAgents.SubAgentPhase.Completed,
-                Success = run.Success,
-                Outcome = run.Outcome,
-                OutcomeReason = run.OutcomeReason,
-                Duration = run.Duration,
-                MemoryDecision = run.MemoryDecision,
-                MemoryDecisionReason = run.MemoryDecisionReason,
-                FindingsCount = run.FindingsCount
-            }, OutputFilter.ToolCalls);
-        }
-
         var toolMessage = result.Message;
         var toolCallId = _toolWorkflow.RecordOutcome(result);
 
@@ -4727,8 +4630,6 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
     }
 
     private sealed record RoutedSkillExecutionCompleted(
-        string SkillName,
-        string SubagentName,
         ChildRunStartKey.Slash StartKey,
         ChildRunAcceptance Result) : INoSerializationVerificationNeeded;
 
@@ -4737,15 +4638,6 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
         string SubagentName,
         ChildRunStartKey.Slash StartKey,
         string ErrorMessage) : INoSerializationVerificationNeeded;
-
-    private sealed record RoutedSkillSubAgentActivity(
-        long TimestampMs,
-        AgentName AgentName,
-        SubAgentPhase Phase,
-        int ToolCount,
-        bool? Success,
-        TimeSpan? Duration,
-        int FindingsCount) : INoSerializationVerificationNeeded;
 
     private void UpdateCrashContext()
     {

@@ -11,7 +11,6 @@ using Netclaw.Configuration;
 using Netclaw.Providers;
 using Netclaw.Providers.GitHubCopilot;
 using Netclaw.Providers.OAuth;
-using Netclaw.Tools;
 using R3;
 
 namespace Netclaw.Cli.Tui;
@@ -51,11 +50,6 @@ public sealed class OAuthFlowCoordinator : IDisposable
     public bool BrowserOpenFailed { get; set; }
     internal OAuthDeviceFlowResult? Result { get; set; }
 
-    /// <summary>
-    /// Completes when the current flow finishes (success or failure). Used for testing.
-    /// </summary>
-    internal Task? Completion { get; private set; }
-
     public OAuthFlowCoordinator(
         ProviderDescriptorRegistry registry,
         DeviceFlowServiceFactory? deviceFlowFactory,
@@ -81,23 +75,7 @@ public sealed class OAuthFlowCoordinator : IDisposable
         _activeCallbackFunc = _daemonApi is not null
             ? (code, state, _) => _daemonApi.ProviderOAuthCallbackAsync(code, state)
             : null;
-        Completion = RunBrowserFlowAsync(providerType, onSuccess, _cts.Token);
-        return _cts.Token;
-    }
-
-    /// <summary>
-    /// Start browser-based Authorization Code + PKCE flow for an MCP server.
-    /// Returns a <see cref="CancellationToken"/> that fires when the flow ends.
-    /// </summary>
-    public CancellationToken StartMcpBrowserFlow(
-        McpServerName serverName, Action? onSuccess = null)
-    {
-        Cancel();
-        _cts = new CancellationTokenSource();
-        _activeCallbackFunc = _daemonApi is not null
-            ? (code, state, iss) => _daemonApi.McpOAuthCallbackAsync(code, state, iss)
-            : null;
-        Completion = RunMcpBrowserFlowAsync(serverName, onSuccess, _cts.Token);
+        _ = RunBrowserFlowAsync(providerType, onSuccess, _cts.Token);
         return _cts.Token;
     }
 
@@ -112,7 +90,7 @@ public sealed class OAuthFlowCoordinator : IDisposable
     {
         Cancel();
         _cts = new CancellationTokenSource();
-        Completion = RunDeviceFlowAsync(providerType, onSuccess, entry, _cts.Token);
+        _ = RunDeviceFlowAsync(providerType, onSuccess, entry, _cts.Token);
         return _cts.Token;
     }
 
@@ -238,20 +216,8 @@ public sealed class OAuthFlowCoordinator : IDisposable
             $"The daemon refused the provider OAuth result: {response.Error ?? response.StatusCode.ToString()}");
     }
 
-    private Task RunMcpBrowserFlowAsync(
-        McpServerName serverName, Action? onSuccess, CancellationToken ct)
-    {
-        return RunBrowserFlowCoreAsync(
-            startFlow: async token => await _daemonApi!.StartMcpOAuthAsync(serverName.Value, token),
-            pollStatus: (state, token) => _daemonApi!.GetMcpOAuthStatusByStateAsync(state, token),
-            readResult: (_, _) => Task.FromResult<OAuthDeviceFlowResult?>(null), // MCP tokens are persisted daemon-side
-            onSuccess: _ => onSuccess?.Invoke(),
-            ct);
-    }
-
     /// <summary>
-    /// Shared browser PKCE flow: start → open browser → poll for completion.
-    /// Parameterized by delegates so provider and MCP flows share the same logic.
+    /// Browser PKCE flow: start → open browser → poll for completion.
     /// </summary>
     private async Task RunBrowserFlowCoreAsync(
         Func<CancellationToken, Task<HttpResponseMessage>> startFlow,

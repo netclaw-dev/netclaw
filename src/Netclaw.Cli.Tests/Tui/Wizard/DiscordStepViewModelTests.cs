@@ -17,18 +17,6 @@ public sealed class DiscordStepViewModelTests : WizardStepTestBase
 {
     private readonly FakeDiscordProbe _fakeProbe = new();
 
-    [Theory]
-    [InlineData(false, false, 1)]
-    [InlineData(true, false, 5)]
-    [InlineData(true, true, 6)]
-    public void SubStepCount_MatchesState(bool enabled, bool restrict, int expected)
-    {
-        using var step = new DiscordStepViewModel(_fakeProbe);
-        step.DiscordEnabled = enabled;
-        if (restrict) step.RestrictToSpecificUsers = true;
-        Assert.Equal(expected, step.SubStepCount);
-    }
-
     [Fact]
     public void TryAdvance_ThroughAllSubSteps()
     {
@@ -136,7 +124,7 @@ public sealed class DiscordStepViewModelTests : WizardStepTestBase
 
         Assert.NotNull(builder.Discord);
         Assert.True(builder.Discord!.Enabled);
-        Assert.Equal("129847561203948576", builder.Discord.DefaultChannelId);
+        Assert.Equal("129847561203948576", Assert.Single(builder.Discord.AllowedChannelIds!));
         Assert.True(builder.Discord.AllowDirectMessages);
         Assert.Equal("130111223344556677", Assert.Single(builder.Discord.AllowedUserIds!));
     }

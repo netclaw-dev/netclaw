@@ -71,7 +71,7 @@ The table retains earlier group measurements. Gate notes below describe later ad
 |-------|-------|---------------------|
 | `verb-chain` | `exact-verb-chain` (seven invocations, 53 mutants, 9 to 17.5) | 9.5 to 18 |
 | `reminder` | `reminder-execution` (4.4), `literal-twin` (2.9), `stream-commit-gate` (2.5), `shutdown-notice-identity` (18 mutants, one invocation, 3.4) | 13.7 (estimate) |
-| `authorization-and-directory` | `tool-authorization` (5.8), `approval-directory` (5.2) | 11.3 |
+| `authorization-and-directory` | `tool-authorization` (5.8), `approval-directory` (5.2), `channel-access-writer` (12 mutants, one invocation, 2.4 local) | 13.6 (estimate) |
 | `guard-and-authority` | `skill-manage-guard` (4.6), `no-program` (5.1), `input-one-authority` (3.2), `skill-remove` (2.0 local; hosted cost pending) | About 15.3 with the local addition |
 | `shell-consent` | `shell-once-identity` (2.3 local), `compound-redirect` (2.2 local), `thinking-settings` (74 mutants, three invocations, 6.8 local) | 11.3 local; hosted time pending |
 | `stop-proof` | `stop-proof` (81 mutants, two invocations, 6.9), `secrets-plaintext-leaf` (9 mutants, one invocation, 2 to 3, estimate) | 10 to 11 (estimate) |
@@ -92,9 +92,9 @@ This adds one Security target, from 18 to 19, and keeps six Actors targets.
 The shell-command-analysis B gate stays at 198 mutants and 43 required identities.
 
 The curation gate targets only `sameNameMatch is not null` in `CurationRulesEvaluator`.
-Run `./scripts/run-curation-same-name-mutations.sh` to verify this boundary.
+Run `./scripts/run-mutation-gates.sh curation-same-name` to verify this boundary.
 The paired rules tests reject its one equality mutant, `sameNameMatch is null`.
-The script requires exactly one target mutant with `Killed` status and no other active mutant.
+The gate requires exactly one target mutant with `Killed` status and no other active mutant.
 An absent, ignored, uncovered, surviving, timed-out, or compile-error target fails the gate.
 Reports appear in `artifacts/stryker/curation-same-name`.
 The first local measurement took 128 seconds, including its initial build and tests.
@@ -123,10 +123,10 @@ Contained-alias proof changes B to 198 required mutants and uses two mutation wo
 The source guard now checks 42 alias authority mutants and one zero-residual precision mutant within that total.
 Each required target must execute and reach `Killed` status.
 A missing, ignored, uncovered, compile-error, timed-out, or surviving required target fails the gate.
-The report retains each target identity in `reports/contained-alias-targets.ndjson`.
+The report retains each target identity in `reports/gate-receipt.json`.
 The precision check selects the false-conditional mutant by source span and mutator name.
 It does not require an invalid string-subtraction mutant that cannot compile.
-Use `--verify-b <output-root>` to check a retained B report without a new mutation run.
+Use `./scripts/run-mutation-gates.sh --verify-only shell-command-analysis-b` to check a retained B report without a new mutation run.
 The first local 198-mutant run took 30m36s with one observed worker and retained one precision survivor.
 The next run uses compact boundary fixtures and two workers; both factors affect its duration.
 Hosted CI must still prove the 25-minute job budget.
@@ -164,55 +164,109 @@ Focused mutation tests prove that deterministic tests reject a specific unsafe
 change at a security, authority, or load-bearing reliability boundary. They do not measure general code
 coverage. They do not replace positive and negative behavior tests.
 
+### Runner and Manifest
+
+`scripts/run-mutation-gates.sh` runs every focused gate. `scripts/mutation-gates.json` lists the gates.
+The runner needs `python3` and `jq`, which the Linux CI image supplies.
+
+```bash
+./scripts/run-mutation-gates.sh --list                       # gates, CI groups, expected results
+./scripts/run-mutation-gates.sh --dry-run path-access        # command, spans, and rules without a Stryker run
+./scripts/run-mutation-gates.sh path-access                  # one gate
+./scripts/run-mutation-gates.sh --group stop-proof           # one CI group
+./scripts/run-mutation-gates.sh --verify-only path-access    # check the reports of an earlier run
+```
+
+`--output DIR` writes the reports to a directory other than `artifacts/stryker`.
+Each run also writes `reports/gate-receipt.json`. It holds the selected mutants, all compile errors, and each failure.
+
+A gate has an `id`, a `group` (`null` for a gate that CI does not run alone), a `why`, and one or more `runs`.
+One run is one Stryker invocation. A run has these fields:
+
+| Field | Meaning |
+|-------|---------|
+| `project`, `tests`, `config`, `output` | The mutated project, the test project directory, its Stryker config (with the test filter), and the report directory. |
+| `args`, `env` | Extra Stryker arguments and environment variables. |
+| `total` | A number: exactly this many mutants run, and all die. `{"atLeast": N}`: N or more run, and all die. `"targets-only"`: only the targets count. `"outsideTargets": "unchecked"` with `atLeast`: the gate does not check the status of a mutant outside the targets. |
+| `insideTargets` | `true`: each mutant that runs is inside a target. |
+| `match` | How a mutant belongs to a target: `lines` (starts on a line of the span), `lines-before-end` (the same without the last line), `first-line`, `span` (the full mutant is inside the span), or `exact` (the mutant is the span). |
+| `skip` | The statuses that a target does not count: `Ignored`, `CompileError`. Without this field, each such mutant in a target fails the gate. |
+| `detected` | The statuses that count as dead. The default is `Killed` only. |
+| `targetsOf` | Other gates whose targets this run also selects. |
+| `freshOutput`, `verifySource`, `consoleLog` | Refuse a used report directory. Require the selected source in the report. Keep the console output in `console.log`. |
+
+A target names a `file` of the project and selects a span:
+
+- `text` is the span itself. `from` starts a span, and `to`, `before`, or `toEnd` ends it. `wholeFile` selects the file.
+- `pick` narrows `text` to one part of it.
+- `after` and `until` limit the search. Each occurs once in the file.
+- Without `after`, each marker occurs once in the file. With `after` and `until`, it occurs once between them. With `after` only, the first marker counts.
+- `contains` lists text that the span holds one time each.
+- `once` lists text that the full file holds one time each. A copy outside the span or the `after` and `until` limits fails the gate.
+
+These target fields state the expected result:
+
+- `mutants` is the exact count of dead mutants. `match` replaces the value of the run for this target.
+- `named` lists mutants that must die, by mutator and replacement.
+- `ignored` states the exact duplicates that Stryker removes. `onlyMutator` counts one mutator only.
+- `mutate: false` makes a target that only checks a part of another span.
+
+The runner fails before Stryker starts for an unknown gate, an unknown or missing field, or a missing or repeated marker.
+It fails after the run for a missing report, a wrong count, a survivor, or a mutant that did not run.
+A Stryker failure always fails the gate. `scripts/tests/test_mutation_gates.py` proves these rules without Stryker.
+That test also fails when the CI matrix and the manifest groups differ.
+
 ### Current Targets
 
 | Target | Protected claim | Expected mutants | Command |
 |--------|-----------------|------------------|---------|
-| `ChannelSessionBindingActor.HandleTrustedReminderAsync` session comparison | A trusted turn for another session receives a Nack before the ingress check or queue write. The selected contract also checks closed ingress, unchanged source authority, and the original acknowledgement target. | 1 killed | `./scripts/run-session-binding-mutations.sh` |
-| `ChannelSessionBindingActor.IsCurrentPipeline` incarnation, initialized state, and generation | Old output and termination cannot affect a replacement, a failed replacement, or a fresh actor incarnation. The controlled drain case rejects old text before transport effects. | 4 killed | `./scripts/run-session-binding-mutations.sh` |
-| `SkillCommand.RunRemoveAsync` source, local endpoint, file boundary, and directory boundary | Removal requires a known native source, the local daemon, and two paths within the skills root without links below it. | 5 required | `./scripts/run-skill-remove-mutations.sh` |
-| `TurnSilenceClock.TakeWithdrawal` and `TurnSilenceClock.IsWithdrawnCall` (`// <check-in-withdrawal>` to `// </check-in-withdrawal>`) | Change `tool-loop-check-in`, PRD-001 FR-002: only a silent turn without a pending approval loses its tools, only once, and only the response to that request is stopped from running tool calls | 12 killed | `./scripts/run-check-in-withdrawal-mutations.sh` |
-| `ChatClientActor.Start` (`// chat-close-dispatch-expiry:begin` to `end`) | Issue #2642, PRD-004: a held bind reply permits text dispatch at 1.5 seconds after Close, but refuses it at two seconds | 2 killed | `./scripts/run-chat-close-dispatch-expiry-mutations.sh` |
-| `PathAccessPolicy.AddSessionRoots`, `PathAccessPolicy.IsReadableByAudience`, `PathAccessPolicy.GetEffectiveAccess`, `PathAccessPolicy.IsInOtherTemporaryKeyFolder`, and `ManagedTemporaryEnvironment.CheckFolder` | Only a Personal context receives shared session roots; a reviewed phrase uses the read authority of the audience, attended or not (D2), only for a fully qualified host path of the shell's own style that is not protected; issue #2554: a Personal read or attach follows the write profile and no other audience, operation, or write mode does (write `All` gives `All`, write `Roots` adds its roots, write `None` adds nothing, and a read profile of mode `All` stays `All`); the managed temporary key folder is a session root and the shared base is not; a Team or Public root over the base does not reach another key folder; the shell launch is refused when the base or the key folder is missing, a link, owned by another user, or open to a group or others | 30 killed | `./scripts/run-path-access-mutations.sh` |
-| `ToolAccessPolicy.AdmitMcpAudience` | Server and tool audience grants precede approval | 2 killed | `./scripts/run-tool-authorization-mutations.sh` |
-| `ToolAccessPolicy.ScreenHardDeny` | A shell hard denial precedes approval | 1 killed | `./scripts/run-tool-authorization-mutations.sh` |
-| `ThinkingDialectMap.OfferedLevels`, `ThinkingDialectMap.Apply`, `ThinkingDialectMap.ApplySuppression`, `OutputLimitResolver.Resolve` (precedence and the model-max cap), and the pipeline reuse of `RoleBasedFailoverRouter` (`PipelineKey`) | model-output-and-thinking-settings D2, D4, D5, D8: a level is offered only when the dialect and the capability allow it, each missing level has a reason, a level that the dialect cannot send is rejected and never mapped to another level, each dialect writes its documented wire fields, the suppression intent writes Off only for a body-field dialect, a call-site limit beats the model limit, which beats the default, and the default is min(32000, model max, window / 4). The router shares a pipeline only for the same provider (without case), model ID, and settings. `ApplyThinking` is a private member of the model client that only the wire rows reach, so it stays outside the gate. `ExpressibleLevels` and the rejection message of `Apply` are outside the spans: Stryker reports their mutants as compile errors, or the tests check only part of the message | 72 killed (47 + 15 + 10) | `./scripts/run-thinking-settings-mutations.sh` |
-| `OneTimeApprovalKeys.Create` source identity condition | Shell `Once` consent covers only the exact case-sensitive source. Equal candidate facts do not cover changed source. | 1 killed | `./scripts/run-shell-once-identity-mutations.sh` |
-| `ShellGrantCandidateResult.IsFor` | Approval evidence keeps the requested candidate facts | 1 killed | `./scripts/run-tool-authorization-mutations.sh` |
-| `ShellPolicyEvaluation.CandidateState.ValidateActorEvidence` | Actor evidence cannot replace existing candidate coverage (`Coverage != null`) | 1 killed | `./scripts/run-tool-authorization-mutations.sh` |
-| `ToolAuthorizer` shell rule order (hard deny, trusted root, covering grant) | No rule can move ahead of an earlier rule: hard deny and today's trusted-root check precede a covering grant | 3 killed | `./scripts/run-tool-authorizer-order-mutations.sh` |
-| Shell analysis, denial-only, tree effects, and reviewed-safe gates | Parser-proved regions and authored diagnostic syntax preserve hard denials; only bounded audited non-path values and consistent non-link-following tree facts can use reusable approval; a control-character word gets only the ancestor scope of its clean text; only a word below an absent top-level directory loses its path scope; an unresolved command is one exact candidate, and only decision D1 (an unknown operand with a safe phrase or a grant for anywhere, attended or not) covers it; a glob word gets the decision of each protected path that it can match (D5), and its link walk stays inside the covering directory; a bound value gets the hard-deny decision of its literal twin; a Bash test builtin is data only with proved operand values without `[`; a data command keeps its assignment digest unless each operand is proved data, and only such a data command with no redirect keeps its normal candidate after an unknown directory; a variable word that is not a path word is an unknown operand, so a folder grant cannot cover a loop or an assignment value outside the folder; an option value that the parser splits from its option (`--name=value`, `-p:Name=value`) and that can leave the working directory gets the scope of a path word with the same text, so a folder or repository grant cannot cover it; fixed text on stdin (a quoted heredoc or a proved here string) is data only on stdin and only for a receiver that is not a shell and has no argument that can name one | 356 required | `./scripts/run-shell-command-analysis-mutations.sh` |
-| Shell assignment identity, wrapper fallback, wrapper child source, hard-deny screen, syntax reconciliation, host mode, prompt rollback, Bash sanitation, and Bash launch-value digest | Reusable grants require exact facts, fallback wrappers and wrappers with an assignment prefix must stay one-time, a wrapper child source is the decoded argument value, unresolved Bash source and each list element meet the hard-deny screen, versioned prompts must fail closed, and strong modes require the reviewed launch contract; only an assignment that can reach the program qualifies a grant, a Bash data command keeps every assignment, and the parser names come from the same launch snapshot; an exact effective Bash value can qualify a digest when authored text is unknown, while PowerShell keeps the authored-value check (F3) | 84 killed | `./scripts/run-shell-assignment-mutations.sh` |
-| Filesystem authority folder membership, repository identity, repository persistence, the folder of a new grant, and the link target scope | Folder and repository grants require candidate scope, identity, registration, and containment; a folder grant trusts its own root and refuses a link below it; a `..` after a link makes the shell scope unresolved; a word that names a link also has the scope of its final target, and a target after a `..` that leaves a link is unknown (#2375); a new folder grant uses the directory where its occurrence runs | 25 required | `./scripts/run-approval-directory-mutations.sh` |
-| `ReminderManagerActor.HandleExecutionOutcomeAsync` | Only the current attempt can settle; the manager replies after settlement | 2 killed | `./scripts/run-reminder-execution-mutations.sh` |
-| `ActiveExecutionTracker.TryRemove` | Only the current owner can remove its guard; cleanup removes that guard | 2 killed | `./scripts/run-reminder-execution-mutations.sh` |
-| `SessionInputFlow.PrepareAdmission` drop decision (`TryFindWaitingFire`, `TryReadFireKey`) and `ReminderFireKey.TryParse` | Rule 3: a session drops a newer fire only while an earlier input of the same reminder waits (the definition id matches, the flow's own queue holds that input, and only reminder-kind inputs count; a journal row that nothing will run never blocks); text that is not a fire key is never dropped and never blocks; the parser refuses any text but `{id}:{digits}` | 21 killed | `./scripts/run-reminder-execution-mutations.sh` |
-| `ReminderManagerActor.TombstoneMatches`, `ReminderManagerActor.SettledOccurrenceIsCurrent`, and `ReminderManagerActor.TryRefuseStaleOccurrenceAsync` | A matching tombstone (a one-shot with the same fire time to the millisecond) wins over its definition, and a tombstone never matches a recurring definition; a settlement ends the definition only when its fire time equals the due time of the settled occurrence to the millisecond, so a definition that another save replaced during the run stays; a fire runs only when its due time equals the fire time of the definition, so the occurrence of an earlier definition is refused, and the fire handler returns after the refusal | 8 killed | `./scripts/run-reminder-execution-mutations.sh` |
-| `McpArtifactMaterializer.TryAdmit` | Scanner approval and verified MIME both precede MCP artifact storage | 4 killed | `./scripts/run-mcp-artifact-admission-mutations.sh` |
-| `SkillManageTool.GuardMutationTarget` and the filesystem authority link and protection results | A skill mutation cannot follow a link, write a protected path, or skip the atomic-write temp file | 5 killed | `./scripts/run-skill-manage-guard-mutations.sh` |
-| `ToolAccessPolicy.ReadOnlyOccurrences`, the read relaxation in `ToolAccessPolicy.EnforceKnownShellPaths`, `PathAccessPolicy.EvaluateShellReadPath`, `FileSystemAuthority.HoldsReadProtectedPath`, and the read-operand exemption of the `ToolPathPolicy` text screen | Decision D6: a read-only shell program (`cat`, `head`, `tail`, `wc`, `grep`, `jq`, `diff`) with bounded arguments can read one exact config file; only a write-protected path gets read protection; a redirect that writes keeps write protection; a directory operand that holds a read-protected path, a plain word that names an entry, a glob, a brace or `$'...'` word, a `..`, the config directory itself, and program text that names it in any spelling (`//`, `/./`, `name/../`, split quotes) stay denied | 58 killed | `./scripts/run-shell-config-read-mutations.sh` |
-| `ToolApprovalEntryComparer.CoversCommandWords`, `ShellPolicyCoordinator.SelectCommandWordsCorrection`, `ShellApprovalMatcher.TryResolveProgramPath`, `ShellProgramPath.MatchesLegacyRelative`, `ShellApprovalMatcher.ProjectCommandWords`, `ShellGrantFileWords.TryFindEntry`, and `ToolPathPolicy.PlainWordLinkReachesDeniedPath` | A verb grant (two or more words) covers its command words and any later words, and a program-only grant covers its word alone, so a `gh` grant does not cover `gh auth logout`; an empty grant covers nothing; the matcher and the store hygiene use this one rule; Unknown command words get a rewrite correction; a program path names its file (R1), so a `./tool` grant does not cover another file named `tool` or `mytool`; a word after the verb slot that names an existing file or directory leaves the command words and becomes a path scope, while the program word, the verb slot, a link, a word without a file, and a word that is not one entry of the directory stay; a plain word that names a link to a protected path is denied, command word or argument; the store and the doctor use the same rule | 53 detected | `./scripts/run-exact-verb-chain-mutations.sh` |
-| `ShellCommandAnalysis.TryResolvePlainFileTarget` and `ToolAccessPolicy.ScreenNoProgramRedirects` | Only complete, exact, canonical plain-file targets qualify for the no-program exemption. Unknown targets, forbidden reads, and denied file tools block the call. The separate `shell-once-identity` gate proves exact source identity. | 33 killed; 2 duplicate block removals | `./scripts/run-no-program-mutations.sh` |
-| `ShellPolicyProjection.HasValidCompoundCandidate` and compound path checks in `ToolAccessPolicy.ScreenShellTrustZone` | A source binder must name an owner in this call; a redirect target must pass its path rule; an input may use the read roots while an output still needs the write roots. | 5 killed | `./scripts/run-compound-redirect-mutations.sh` |
-| `BashLiteralTwinSlices.Apply` and the denial check of `ToolAccessPolicy.ScreenScopedSlices` | Decision F1: the strictest literal twin result decides a call. The candidates of every twin replace the candidates of their source command, an unresolved source keeps its exact answer, twins without their source command fail loudly, and one denied twin denies the call | 9 killed | `./scripts/run-literal-twin-mutations.sh` |
-| `SessionInputFlow.DrainBufferedBatch` (turn owner choice), `SessionInputFlow.JoinsTurn`, the person check of `SessionInputFlow.AdvanceAfterToolBatch` and `SessionInputFlow.AdvanceAfterCompaction`, and the automation check of `SessionToolWorkflow.PlanNewInputAbandonment` | A turn has one requester: a drain after a turn adopts the authority of the first buffered input, a drain inside a turn keeps the turn's authority, and only inputs of that requester join the batch; an Operator or TrustedInternal person who waits ends an automation turn at the tool-batch end and at the tool-loop compaction end, and an UntrustedExternal person, a child result notice, and a replay do not; automated input waits behind an open approval, and only input from a person closes it; a child result notice is automated input by its kind, although its principal is a person | 21 killed | `./scripts/run-input-one-authority-mutations.sh` |
-| `LocalControlPairingProofValidator.ValidateAndConsume` operation check and the result of `LocalControlRequests.AuthorizeAsync` | A local-control proof grants only its own operation: a payload with the provider OAuth result purpose and the pairing operation byte is refused; a request without a valid proof is refused, and only a refused request counts against the per-source limit, so a flood of refused requests cannot block a valid proof | 4 killed | `./scripts/run-local-control-proof-mutations.sh` |
-| `StreamCommitGate` | An attempt commits only at its first real output; id-bearing lifecycle updates are held, role-only keepalives pass through, and held updates are released on commit or clean completion | 8 killed | `./scripts/run-stream-commit-gate-mutations.sh` |
-| `LoopbackHostOriginPolicy` (the Host and Origin rule and `IsEmptyOrPortSuffix`), `LoopbackHostName.IsStrictLoopback`, and the refusal call in `LoopbackAuthenticationHandler.HandleAuthenticateAsync` | Loopback operator trust needs a loopback Host name, and an `Origin` header must equal `http://` plus the Host: a foreign page cannot reach the daemon by DNS rebinding or a cross-site request | 41 killed | `./scripts/run-loopback-host-origin-mutations.sh` |
-| `ActiveToolBatchTracker.CanComplete`, `SessionToolWorkflow.ValidateResponse`, `SessionModelContext.IsCurrentInspection`, `SessionState.Apply(TurnRecorded, bool)`, `SessionExecutionLifetime.AcceptModelStop`, `SessionExecutionLifetime.ObserveReapReply`, `SessionInputFlow.DrainBufferedBatch`, and `TurnStateTracker.CountRefusedRepeat` | A batch waits for every result and task completion; another sender cannot approve a call; an old inspection cannot change a later call; terminal history adds the user exactly once; an old model stop cannot settle a new call; one accepted reap reply requests only one journal commit; fresh buffered input starts a new turn; refused repeats 1 to 4 get the nudge, repeat 5 gets the escalated nudge, repeat 6 ends the turn, and a new call does not count | 19 killed | `./scripts/run-tool-batch-readiness-mutations.sh` |
-| `SessionExecutionLifetime.ContinuesStoppedTurn` (`// <stopped-turn-continuation>`) | Issue #2632: a restart drain keeps a turn that stopped after its tool batch (one continuation input) only when no text reached the person, no other input waits, no overflow replay waits, no background job lives, each tool call has a recorded result, and the turn has a channel type. Each fact alone refuses the continuation. A wrong yes resumes a turn over an incomplete history or starts a killed job again; a wrong no loses the turn | 10 killed | `./scripts/run-stopped-turn-continuation-mutations.sh` |
-| `HeadlessChannel` stop rule (`EndsRun`) | `netclaw chat -p` ends a run only on a failed turn or on the first completed turn that reports no open child run; a skipped turn with an open run and a turn with one of two open runs each get the right decision (SPEC-004, "Waiting for child runs"). The gate does not cover the missing-field case: `SessionOutputDtoMapper.FromDto` maps a missing field to an empty list, outside the mutated span, and ordinary tests cover it | 3 killed | `./scripts/run-headless-stop-rule-mutations.sh` |
-| `SessionState.GetOpenChildRunIds` and `SessionState.GetExecutableChildRuns` | The list in `TurnCompleted.OpenChildRunIds` holds every run that has no notice, or whose notice input is still pending, and no run that the legacy reader quarantined, in acceptance order. A run missing from the list ends a headless run early and loses the child result. A run that stays in the list makes the run wait for ever (SPEC-004, "Waiting for child runs") | 4 killed | `./scripts/run-open-child-runs-mutations.sh` |
-| `SecretsFileWriter.IsPlaintextLeaf` and `SecretsFileWriter.ShouldEncrypt` (`// <secrets-plaintext-leaf>`) | secrets.json encrypts every string leaf except `Providers.<name>.OAuthTokenExpiry`, a path of exactly three segments that matches without case. A mutant that encrypts the date stops the daemon at startup. A mutant that skips another leaf leaves a credential unencrypted at rest | 8 killed | `./scripts/run-secrets-plaintext-leaf-mutations.sh` |
-| `DaemonConfigurationSources.AddNetclawJsonFile` optional-file expression | A dangling file passed to this helper must fail instead of loading defaults. Missing files remain optional | 1 killed | `./scripts/run-secrets-plaintext-leaf-mutations.sh` |
-| `SessionToolWorkflow.IsChildConsentPaused`, `SessionToolWorkflow.RefusesChildStart`, the pause hold of `SessionToolWorkflow.PlanNewInputAbandonment`, the pause rules of the `SessionInputFlow.DrainBufferedBatch` drain (`PassesPause`, `IsHeldByPause`, `MoveHeldInputBehind`), the hold rule `ChildConsentPause.Holds` that the drain and the recovery share, and `TurnContext.IsChildConsentNotice` | Design D5 of child-approval-events-and-parent-pause: an open child consent request pauses the session, and an answered request does not. While paused, a `spawn_agent` start is refused and a slash start of a person is accepted; automated input and a child result notice wait in Ready and in the drain, never join a running turn, and run after the last close; a person input runs; a replay continues its turn. An approval notice needs the principal `VerifiedAutomation`, the authenticity `LocalProcess`, and the source kind and sender `child-consent`, so a webhook cannot pose as one; a notice is never held, never joins a turn, and nothing joins a notice turn | 36 killed | `./scripts/run-child-consent-mutations.sh` |
-| The guard of `SessionToolWorkflow.TryResolveTextResponse` and the count rule of `PendingApprovalLookup.Resolve` | Design D7 of child-approval-events-and-parent-pause: when a child prompt is among two or more prompts that the sender can answer, a text answer resolves none, and the session and the channel tell the sender to use the buttons; text that answers no prompt keeps the option-unavailable reply; with parent prompts only, the session resolves the latest prompt and the channels the earliest | 15 killed | `./scripts/run-text-answer-guard-mutations.sh` |
-| `TurnContext.HasSameRequester`, `SessionState.RequireNoticeRun`, restart-resume partition, `TurnContext.CanControlChildRunOf`, reminder report and retry state, child approval close, and the continuing-turn notice scan in `SessionInputFlow` | These targets protect child ownership, notice admission, restart order, child control, one-time reminder reports, retry links, and approval cleanup. The continuing-turn scan skips a queued notice while it finds a replay or owner input. | 75 killed | `./scripts/run-child-owner-and-report-mutations.sh` |
-| `ChildParkRules.AcceptPark`, `ResumeGate`, `RecoveryAction`, `ParkFits`, `CountsAsUnreported`, `RejectedEventEnds`, `IgnoredBySnapshot`, `LoopGuardDamage`, `RequesterCanAnswer`, and `ResumeStart` (`// <child-resume-gate>`), and `SessionExecutionLifetime.WaitsForChildren` (`// <child-drain-wait>`) | durable-child-consent-wait: only the owned child of an `Accepted` run opens prompts, a cancelling run ends cancelled, and any other sender gets the stop signal; a parked run resumes only when every request has an answer and no restart drain is pending. durable-child-park-recovery: recovery records a running child as lost and keeps or resumes a park; a park above 4 MiB is refused; a park with an open request does not keep the session in memory; a rejected record ends only the lifecycle that it expected; a child request does not block a snapshot and a parent request does; a damaged loop guard is found by each episode and named. running-child-drain-park: a drain park (no request) needs no requester who can answer, and a consent park still needs one; a resumed child starts with a model call only for a drain park, runs its parked calls only when each request has an answer, and otherwise ends; the drain acknowledgement waits only while a drain is requested, a live child exists, and the child wait has not ended | 62 killed | `./scripts/run-child-resume-gate-mutations.sh` |
-| The identity check of `POST /api/lifecycle/shutdown` (`// shutdown-identity:begin` to `end`) | Rule 1 of #2527: the daemon announces its stop only for a notice with its own PID and its own home. A wrong PID or home gets 409 and no alert; a missing or malformed value gets 400; a folder inside the home is not the home | all tested mutants killed (at least 18) | `./scripts/run-shutdown-notice-identity-mutations.sh` |
-| The proof in `DaemonManager.StopAsync` before the signal (`// stop-proof`, `// stop-notice`, `// stale-pid`) and the home comparison (`// home-match`) | Rule 2 of #2527: a PID gets a signal only when the daemon at the port of this home answers 200 with that PID and this home, or when it does not answer (or answers 200 with no `home`) and the environment of the process shows this home, read as that process reads it (`HOME` and `NETCLAW_HOME` of the target, never of the CLI). A 409, or a 200 with another PID or home, is never overruled; two folders that a `..` in a link target could join are two homes; a home that differs by case, by a folder level, or by a link is another home; a stale PID file signals nothing | all tested mutants killed (at least 32 in `DaemonManager`; at least 49 in `HomeIdentity`, where a `Timeout` counts as killed) | `./scripts/run-stop-proof-mutations.sh` |
-| `DaemonLogRetention.Prune` (`// daemon-log-retention-cutoff:begin` to `end`) | Issue #2484: only daemon segments before the UTC retention cutoff can be deleted. A segment on the cutoff remains. | 2 killed | `./scripts/run-daemon-log-retention-mutations.sh` |
-| The log redaction registration (`// log-redaction-registration:begin` to `end` in `LoggingRegistrationExtensions`) | unify-text-safety D6: the daemon's `ILoggerFactory` is `RedactingLoggerFactory`. If either registration statement is removed, every log record reaches the sinks unredacted. | 2 killed | `./scripts/run-log-redaction-registration-mutations.sh` |
+| `ChannelSessionBindingActor.HandleTrustedReminderAsync` session comparison | A trusted turn for another session receives a Nack before the ingress check or queue write. The selected contract also checks closed ingress, unchanged source authority, and the original acknowledgement target. | 1 killed | `./scripts/run-mutation-gates.sh session-binding` |
+| `ChannelSessionBindingActor.IsCurrentPipeline` incarnation, initialized state, and generation | Old output and termination cannot affect a replacement, a failed replacement, or a fresh actor incarnation. The controlled drain case rejects old text before transport effects. | 4 killed | `./scripts/run-mutation-gates.sh session-binding` |
+| `ChannelsConfigPersistenceMapper` default channel and edited entries | A save keeps the default channel out of `AllowedChannelIds`, a removed channel loses its access and its rules, and a save changes no other entry. | 12 killed | `./scripts/run-mutation-gates.sh channel-access-writer` |
+| `SkillCommand.RunRemoveAsync` source, local endpoint, file boundary, and directory boundary | Removal requires a known native source, the local daemon, and two paths within the skills root without links below it. | 5 required | `./scripts/run-mutation-gates.sh skill-remove` |
+| `TurnSilenceClock.TakeWithdrawal` and `TurnSilenceClock.IsWithdrawnCall` (`// <check-in-withdrawal>` to `// </check-in-withdrawal>`) | Change `tool-loop-check-in`, PRD-001 FR-002: only a silent turn without a pending approval loses its tools, only once, and only the response to that request is stopped from running tool calls | 12 killed | `./scripts/run-mutation-gates.sh check-in-withdrawal` |
+| `ChatClientActor.Start` (`// chat-close-dispatch-expiry:begin` to `end`) | Issue #2642, PRD-004: a held bind reply permits text dispatch at 1.5 seconds after Close, but refuses it at two seconds | 2 killed | `./scripts/run-mutation-gates.sh chat-close-dispatch-expiry` |
+| `PathAccessPolicy.AddSessionRoots`, `PathAccessPolicy.IsReadableByAudience`, `PathAccessPolicy.GetEffectiveAccess`, `PathAccessPolicy.IsInOtherTemporaryKeyFolder`, and `ManagedTemporaryEnvironment.CheckFolder` | Only a Personal context receives shared session roots; a reviewed phrase uses the read authority of the audience, attended or not (D2), only for a fully qualified host path of the shell's own style that is not protected; issue #2554: a Personal read or attach follows the write profile and no other audience, operation, or write mode does (write `All` gives `All`, write `Roots` adds its roots, write `None` adds nothing, and a read profile of mode `All` stays `All`); the managed temporary key folder is a session root and the shared base is not; a Team or Public root over the base does not reach another key folder; the shell launch is refused when the base or the key folder is missing, a link, owned by another user, or open to a group or others | 30 killed | `./scripts/run-mutation-gates.sh path-access` |
+| `ToolAccessPolicy.AdmitMcpAudience` | Server and tool audience grants precede approval | 2 killed | `./scripts/run-mutation-gates.sh tool-authorization` |
+| `ToolAccessPolicy.ScreenHardDeny` | A shell hard denial precedes approval | 1 killed | `./scripts/run-mutation-gates.sh tool-authorization` |
+| `ThinkingDialectMap.OfferedLevels`, `ThinkingDialectMap.Apply`, `ThinkingDialectMap.ApplySuppression`, `OutputLimitResolver.Resolve` (precedence and the model-max cap), and the pipeline reuse of `RoleBasedFailoverRouter` (`PipelineKey`) | model-output-and-thinking-settings D2, D4, D5, D8: a level is offered only when the dialect and the capability allow it, each missing level has a reason, a level that the dialect cannot send is rejected and never mapped to another level, each dialect writes its documented wire fields, the suppression intent writes Off only for a body-field dialect, a call-site limit beats the model limit, which beats the default, and the default is min(32000, model max, window / 4). The router shares a pipeline only for the same provider (without case), model ID, and settings. `ApplyThinking` is a private member of the model client that only the wire rows reach, so it stays outside the gate. `ExpressibleLevels` and the rejection message of `Apply` are outside the spans: Stryker reports their mutants as compile errors, or the tests check only part of the message | 72 killed (47 + 15 + 10) | `./scripts/run-mutation-gates.sh thinking-settings` |
+| `OneTimeApprovalKeys.Create` source identity condition | Shell `Once` consent covers only the exact case-sensitive source. Equal candidate facts do not cover changed source. | 1 killed | `./scripts/run-mutation-gates.sh shell-once-identity` |
+| `ShellGrantCandidateResult.IsFor` | Approval evidence keeps the requested candidate facts | 1 killed | `./scripts/run-mutation-gates.sh tool-authorization` |
+| `ShellPolicyEvaluation.CandidateState.ValidateActorEvidence` | Actor evidence cannot replace existing candidate coverage (`Coverage != null`) | 1 killed | `./scripts/run-mutation-gates.sh tool-authorization` |
+| `ToolAuthorizer` shell rule order (hard deny, trusted root, covering grant) | No rule can move ahead of an earlier rule: hard deny and today's trusted-root check precede a covering grant | 3 killed | `./scripts/run-mutation-gates.sh tool-authorizer-order` |
+| Shell analysis, denial-only, tree effects, and reviewed-safe gates | Parser-proved regions and authored diagnostic syntax preserve hard denials; only bounded audited non-path values and consistent non-link-following tree facts can use reusable approval; a control-character word gets only the ancestor scope of its clean text; only a word below an absent top-level directory loses its path scope; an unresolved command is one exact candidate, and only decision D1 (an unknown operand with a safe phrase or a grant for anywhere, attended or not) covers it; a glob word gets the decision of each protected path that it can match (D5), and its link walk stays inside the covering directory; a bound value gets the hard-deny decision of its literal twin; a Bash test builtin is data only with proved operand values without `[`; a data command keeps its assignment digest unless each operand is proved data, and only such a data command with no redirect keeps its normal candidate after an unknown directory; a variable word that is not a path word is an unknown operand, so a folder grant cannot cover a loop or an assignment value outside the folder; an option value that the parser splits from its option (`--name=value`, `-p:Name=value`) and that can leave the working directory gets the scope of a path word with the same text, so a folder or repository grant cannot cover it; fixed text on stdin (a quoted heredoc or a proved here string) is data only on stdin and only for a receiver that is not a shell and has no argument that can name one | 356 required | `./scripts/run-mutation-gates.sh shell-command-analysis-a shell-command-analysis-b` |
+| Shell assignment identity, wrapper fallback, wrapper child source, hard-deny screen, syntax reconciliation, host mode, prompt rollback, Bash sanitation, and Bash launch-value digest | Reusable grants require exact facts, fallback wrappers and wrappers with an assignment prefix must stay one-time, a wrapper child source is the decoded argument value, unresolved Bash source and each list element meet the hard-deny screen, versioned prompts must fail closed, and strong modes require the reviewed launch contract; only an assignment that can reach the program qualifies a grant, a Bash data command keeps every assignment, and the parser names come from the same launch snapshot; an exact effective Bash value can qualify a digest when authored text is unknown, while PowerShell keeps the authored-value check (F3) | 84 killed | `./scripts/run-mutation-gates.sh shell-assignment` |
+| Filesystem authority folder membership, repository identity, repository persistence, the folder of a new grant, and the link target scope | Folder and repository grants require candidate scope, identity, registration, and containment; a folder grant trusts its own root and refuses a link below it; a `..` after a link makes the shell scope unresolved; a word that names a link also has the scope of its final target, and a target after a `..` that leaves a link is unknown (#2375); a new folder grant uses the directory where its occurrence runs | 25 required | `./scripts/run-mutation-gates.sh approval-directory` |
+| `ReminderManagerActor.HandleExecutionOutcomeAsync` | Only the current attempt can settle; the manager replies after settlement | 2 killed | `./scripts/run-mutation-gates.sh reminder-execution` |
+| `ActiveExecutionTracker.TryRemove` | Only the current owner can remove its guard; cleanup removes that guard | 2 killed | `./scripts/run-mutation-gates.sh reminder-execution` |
+| `SessionInputFlow.PrepareAdmission` drop decision (`TryFindWaitingFire`, `TryReadFireKey`) and `ReminderFireKey.TryParse` | Rule 3: a session drops a newer fire only while an earlier input of the same reminder waits (the definition id matches, the flow's own queue holds that input, and only reminder-kind inputs count; a journal row that nothing will run never blocks); text that is not a fire key is never dropped and never blocks; the parser refuses any text but `{id}:{digits}` | 21 killed | `./scripts/run-mutation-gates.sh reminder-execution` |
+| `ReminderManagerActor.TombstoneMatches`, `ReminderManagerActor.SettledOccurrenceIsCurrent`, and `ReminderManagerActor.TryRefuseStaleOccurrenceAsync` | A matching tombstone (a one-shot with the same fire time to the millisecond) wins over its definition, and a tombstone never matches a recurring definition; a settlement ends the definition only when its fire time equals the due time of the settled occurrence to the millisecond, so a definition that another save replaced during the run stays; a fire runs only when its due time equals the fire time of the definition, so the occurrence of an earlier definition is refused, and the fire handler returns after the refusal | 8 killed | `./scripts/run-mutation-gates.sh reminder-execution` |
+| `ReminderSettlement.CountFailure` | The failure count stops a reminder at the threshold (`FailurePauseThreshold`), and at any count above it; a series at the threshold is saved disabled, and a one-shot is not, because it ends into a tombstone | 4 killed | `./scripts/run-mutation-gates.sh reminder-execution` |
+| `McpArtifactMaterializer.TryAdmit` | Scanner approval and verified MIME both precede MCP artifact storage | 4 killed | `./scripts/run-mutation-gates.sh mcp-artifact-admission` |
+| `SkillManageTool.GuardMutationTarget` and the filesystem authority link and protection results | A skill mutation cannot follow a link, write a protected path, or skip the atomic-write temp file | 5 killed | `./scripts/run-mutation-gates.sh skill-manage-guard` |
+| `ToolAccessPolicy.ReadOnlyOccurrences`, the read relaxation in `ToolAccessPolicy.EnforceKnownShellPaths`, `PathAccessPolicy.EvaluateShellReadPath`, `FileSystemAuthority.HoldsReadProtectedPath`, and the read-operand exemption of the `ToolPathPolicy` text screen | Decision D6: a read-only shell program (`cat`, `head`, `tail`, `wc`, `grep`, `jq`, `diff`) with bounded arguments can read one exact config file; only a write-protected path gets read protection; a redirect that writes keeps write protection; a directory operand that holds a read-protected path, a plain word that names an entry, a glob, a brace or `$'...'` word, a `..`, the config directory itself, and program text that names it in any spelling (`//`, `/./`, `name/../`, split quotes) stay denied | 58 killed | `./scripts/run-mutation-gates.sh shell-config-read` |
+| `ToolApprovalEntryComparer.CoversCommandWords`, `ShellPolicyCoordinator.SelectCommandWordsCorrection`, `ShellApprovalMatcher.TryResolveProgramPath`, `ShellProgramPath.MatchesLegacyRelative`, `ShellApprovalMatcher.ProjectCommandWords`, `ShellGrantFileWords.TryFindEntry`, and `ToolPathPolicy.PlainWordLinkReachesDeniedPath` | A verb grant (two or more words) covers its command words and any later words, and a program-only grant covers its word alone, so a `gh` grant does not cover `gh auth logout`; an empty grant covers nothing; the matcher and the store hygiene use this one rule; Unknown command words get a rewrite correction; a program path names its file (R1), so a `./tool` grant does not cover another file named `tool` or `mytool`; a word after the verb slot that names an existing file or directory leaves the command words and becomes a path scope, while the program word, the verb slot, a link, a word without a file, and a word that is not one entry of the directory stay; a plain word that names a link to a protected path is denied, command word or argument; the store and the doctor use the same rule | 53 detected | `./scripts/run-mutation-gates.sh exact-verb-chain` |
+| `ShellCommandAnalysis.TryResolvePlainFileTarget` and `ToolAccessPolicy.ScreenNoProgramRedirects` | Only complete, exact, canonical plain-file targets qualify for the no-program exemption. Unknown targets, forbidden reads, and denied file tools block the call. The separate `shell-once-identity` gate proves exact source identity. | 33 killed; 2 duplicate block removals | `./scripts/run-mutation-gates.sh no-program` |
+| `ShellPolicyProjection.HasValidCompoundCandidate` and compound path checks in `ToolAccessPolicy.ScreenShellTrustZone` | A source binder must name an owner in this call; a redirect target must pass its path rule; an input may use the read roots while an output still needs the write roots. | 5 killed | `./scripts/run-mutation-gates.sh compound-redirect` |
+| `BashLiteralTwinSlices.Apply` and the denial check of `ToolAccessPolicy.ScreenScopedSlices` | Decision F1: the strictest literal twin result decides a call. The candidates of every twin replace the candidates of their source command, an unresolved source keeps its exact answer, twins without their source command fail loudly, and one denied twin denies the call | 9 killed | `./scripts/run-mutation-gates.sh literal-twin` |
+| `SessionInputFlow.DrainBufferedBatch` (turn owner choice), `SessionInputFlow.JoinsTurn`, the person check of `SessionInputFlow.AdvanceAfterToolBatch` and `SessionInputFlow.AdvanceAfterCompaction`, and the automation check of `SessionToolWorkflow.PlanNewInputAbandonment` | A turn has one requester: a drain after a turn adopts the authority of the first buffered input, a drain inside a turn keeps the turn's authority, and only inputs of that requester join the batch; an Operator or TrustedInternal person who waits ends an automation turn at the tool-batch end and at the tool-loop compaction end, and an UntrustedExternal person, a child result notice, and a replay do not; automated input waits behind an open approval, and only input from a person closes it; a child result notice is automated input by its kind, although its principal is a person | 21 killed | `./scripts/run-mutation-gates.sh input-one-authority` |
+| `LocalControlPairingProofValidator.ValidateAndConsume` operation check and the result of `LocalControlRequests.AuthorizeAsync` | A local-control proof grants only its own operation: a payload with the provider OAuth result purpose and the pairing operation byte is refused; a request without a valid proof is refused, and only a refused request counts against the per-source limit, so a flood of refused requests cannot block a valid proof | 4 killed | `./scripts/run-mutation-gates.sh local-control-proof` |
+| `StreamCommitGate` | An attempt commits only at its first real output; id-bearing lifecycle updates are held, role-only keepalives pass through, and held updates are released on commit or clean completion | 8 killed | `./scripts/run-mutation-gates.sh stream-commit-gate` |
+| `LoopbackHostOriginPolicy` (the Host and Origin rule and `IsEmptyOrPortSuffix`), `LoopbackHostName.IsStrictLoopback`, and the refusal call in `LoopbackAuthenticationHandler.HandleAuthenticateAsync` | Loopback operator trust needs a loopback Host name, and an `Origin` header must equal `http://` plus the Host: a foreign page cannot reach the daemon by DNS rebinding or a cross-site request | 41 killed | `./scripts/run-mutation-gates.sh loopback-host-origin` |
+| `ActiveToolBatchTracker.CanComplete`, `SessionToolWorkflow.ValidateResponse`, `SessionModelContext.IsCurrentInspection`, `SessionState.Apply(TurnRecorded, bool)`, `SessionExecutionLifetime.AcceptModelStop`, `SessionExecutionLifetime.ObserveReapReply`, `SessionInputFlow.DrainBufferedBatch`, and `TurnStateTracker.CountRefusedRepeat` | A batch waits for every result and task completion; another sender cannot approve a call; an old inspection cannot change a later call; terminal history adds the user exactly once; an old model stop cannot settle a new call; one accepted reap reply requests only one journal commit; fresh buffered input starts a new turn; refused repeats 1 to 4 get the nudge, repeat 5 gets the escalated nudge, repeat 6 ends the turn, and a new call does not count | 19 killed | `./scripts/run-mutation-gates.sh tool-batch-readiness` |
+| `SessionExecutionLifetime.ContinuesStoppedTurn` (`// <stopped-turn-continuation>`) | Issue #2632: a restart drain keeps a turn that stopped after its tool batch (one continuation input) only when no text reached the person, no other input waits, no overflow replay waits, no background job lives, each tool call has a recorded result, and the turn has a channel type. Each fact alone refuses the continuation. A wrong yes resumes a turn over an incomplete history or starts a killed job again; a wrong no loses the turn | 10 killed | `./scripts/run-mutation-gates.sh stopped-turn-continuation` |
+| `HeadlessChannel` stop rule (`EndsRun`) | `netclaw chat -p` ends a run only on a failed turn or on the first completed turn that reports no open child run; a skipped turn with an open run and a turn with one of two open runs each get the right decision (SPEC-004, "Waiting for child runs"). The gate does not cover the missing-field case: `SessionOutputDtoMapper.FromDto` maps a missing field to an empty list, outside the mutated span, and ordinary tests cover it | 3 killed | `./scripts/run-mutation-gates.sh headless-stop-rule` |
+| `SessionState.GetOpenChildRunIds` and `SessionState.GetExecutableChildRuns` | The list in `TurnCompleted.OpenChildRunIds` holds every run that has no notice, or whose notice input is still pending, and no run that the legacy reader quarantined, in acceptance order. A run missing from the list ends a headless run early and loses the child result. A run that stays in the list makes the run wait for ever (SPEC-004, "Waiting for child runs") | 4 killed | `./scripts/run-mutation-gates.sh open-child-runs` |
+| `SecretsFileWriter.IsPlaintextLeaf` and `SecretsFileWriter.ShouldEncrypt` (`// <secrets-plaintext-leaf>`) | secrets.json encrypts every string leaf except `Providers.<name>.OAuthTokenExpiry`, a path of exactly three segments that matches without case. A mutant that encrypts the date stops the daemon at startup. A mutant that skips another leaf leaves a credential unencrypted at rest | 8 killed | `./scripts/run-mutation-gates.sh secrets-plaintext-leaf` |
+| `DaemonConfigurationSources.AddNetclawJsonFile` optional-file expression | A dangling file passed to this helper must fail instead of loading defaults. Missing files remain optional | 1 killed | `./scripts/run-mutation-gates.sh secrets-plaintext-leaf` |
+| `SessionToolWorkflow.IsChildConsentPaused`, `SessionToolWorkflow.RefusesChildStart`, the pause hold of `SessionToolWorkflow.PlanNewInputAbandonment`, the pause rules of the `SessionInputFlow.DrainBufferedBatch` drain (`PassesPause`, `IsHeldByPause`, `MoveHeldInputBehind`), the hold rule `ChildConsentPause.Holds` that the drain and the recovery share, and `TurnContext.IsChildConsentNotice` | Design D5 of child-approval-events-and-parent-pause: an open child consent request pauses the session, and an answered request does not. While paused, a `spawn_agent` start is refused and a slash start of a person is accepted; automated input and a child result notice wait in Ready and in the drain, never join a running turn, and run after the last close; a person input runs; a replay continues its turn. An approval notice needs the principal `VerifiedAutomation`, the authenticity `LocalProcess`, and the source kind and sender `child-consent`, so a webhook cannot pose as one; a notice is never held, never joins a turn, and nothing joins a notice turn | 36 killed | `./scripts/run-mutation-gates.sh child-consent` |
+| The guard of `SessionToolWorkflow.TryResolveTextResponse` and the count rule of `PendingApprovalLookup.Resolve` | Design D7 of child-approval-events-and-parent-pause: when a child prompt is among two or more prompts that the sender can answer, a text answer resolves none, and the session and the channel tell the sender to use the buttons; text that answers no prompt keeps the option-unavailable reply; with parent prompts only, the session resolves the latest prompt and the channels the earliest | 15 killed | `./scripts/run-mutation-gates.sh text-answer-guard` |
+| `TurnContext.HasSameRequester`, `SessionState.RequireNoticeRun`, restart-resume partition, `TurnContext.CanControlChildRunOf`, reminder report and retry state, child approval close, and the continuing-turn notice scan in `SessionInputFlow` | These targets protect child ownership, notice admission, restart order, child control, one-time reminder reports, retry links, and approval cleanup. The continuing-turn scan skips a queued notice while it finds a replay or owner input. | 75 killed | `./scripts/run-mutation-gates.sh child-owner-and-report` |
+| `ChildParkRules.AcceptPark`, `ResumeGate`, `RecoveryAction`, `ParkFits`, `CountsAsUnreported`, `RejectedEventEnds`, `IgnoredBySnapshot`, `LoopGuardDamage`, `RequesterCanAnswer`, and `ResumeStart` (`// <child-resume-gate>`), and `SessionExecutionLifetime.WaitsForChildren` (`// <child-drain-wait>`) | durable-child-consent-wait: only the owned child of an `Accepted` run opens prompts, a cancelling run ends cancelled, and any other sender gets the stop signal; a parked run resumes only when every request has an answer and no restart drain is pending. durable-child-park-recovery: recovery records a running child as lost and keeps or resumes a park; a park above 4 MiB is refused; a park with an open request does not keep the session in memory; a rejected record ends only the lifecycle that it expected; a child request does not block a snapshot and a parent request does; a damaged loop guard is found by each episode and named. running-child-drain-park: a drain park (no request) needs no requester who can answer, and a consent park still needs one; a resumed child starts with a model call only for a drain park, runs its parked calls only when each request has an answer, and otherwise ends; the drain acknowledgement waits only while a drain is requested, a live child exists, and the child wait has not ended | 62 killed | `./scripts/run-mutation-gates.sh child-resume-gate` |
+| The identity check of `POST /api/lifecycle/shutdown` (`// shutdown-identity:begin` to `end`) | Rule 1 of #2527: the daemon announces its stop only for a notice with its own PID and its own home. A wrong PID or home gets 409 and no alert; a missing or malformed value gets 400; a folder inside the home is not the home | all tested mutants killed (at least 18) | `./scripts/run-mutation-gates.sh shutdown-notice-identity` |
+| The proof in `DaemonManager.StopAsync` before the signal (`// stop-proof`, `// stop-notice`, `// stale-pid`) and the home comparison (`// home-match`) | Rule 2 of #2527: a PID gets a signal only when the daemon at the port of this home answers 200 with that PID and this home, or when it does not answer (or answers 200 with no `home`) and the environment of the process shows this home, read as that process reads it (`HOME` and `NETCLAW_HOME` of the target, never of the CLI). A 409, or a 200 with another PID or home, is never overruled; two folders that a `..` in a link target could join are two homes; a home that differs by case, by a folder level, or by a link is another home; a stale PID file signals nothing | all tested mutants killed (at least 32 in `DaemonManager`; at least 49 in `HomeIdentity`, where a `Timeout` counts as killed) | `./scripts/run-mutation-gates.sh stop-proof` |
+| `DaemonLogRetention.Prune` (`// daemon-log-retention-cutoff:begin` to `end`) | Issue #2484: only daemon segments before the UTC retention cutoff can be deleted. A segment on the cutoff remains. | 2 killed | `./scripts/run-mutation-gates.sh daemon-log-retention` |
+| The log redaction registration (`// log-redaction-registration:begin` to `end` in `LoggingRegistrationExtensions`) | unify-text-safety D6: the daemon's `ILoggerFactory` is `RedactingLoggerFactory`. If either registration statement is removed, every log record reaches the sinks unredacted. | 2 killed | `./scripts/run-mutation-gates.sh log-redaction-registration` |
 
 ### Daemon Log Retention Cutoff
 
@@ -247,10 +301,10 @@ that group.
 Run the path-access check locally:
 
 ```bash
-./scripts/run-path-access-mutations.sh
+./scripts/run-mutation-gates.sh path-access
 ```
 
-The script tests 30 mutants in six spans:
+The gate tests 30 mutants in six spans:
 
 - the shared session-root boundary and the read branch of the reviewed-safe path check (two
   mutants each). `Reviewed_shell_path_uses_the_read_authority_of_the_audience` kills the branch
@@ -276,11 +330,10 @@ The local prototype took 1 minute 28 seconds after package restore.
 A cold CI runner should take two to four minutes.
 
 The harness uses xUnit 2 because Stryker's VSTest adapter does not support xUnit 3 correctly.
-The script requires `perl` and `jq`, which the Linux CI image supplies.
 
 ### Gateway retry stability mutation target
 
-Run `./scripts/run-gateway-retry-stability-mutations.sh` to check the retry reset boundary.
+Run `./scripts/run-mutation-gates.sh gateway-retry-stability` to check the retry reset boundary.
 The target selects only `readyDuration >= StabilityWindow` in `GatewayRetryPolicy`.
 The linked `GatewayRetryPolicyTests` cover 59,999 ms and 60,000 ms.
 The gate expects two killed comparison mutants and requires the strict `>` replacement to be killed.
@@ -307,11 +360,11 @@ The parent removed only the `Start` expiry guard in a manual mutation check.
 The expired row failed on an actual `SendMessage` RPC; the positive row passed.
 That check justifies this narrow target. It does not establish a Stryker count or cost.
 
-Run `./scripts/run-chat-close-dispatch-expiry-mutations.sh` after the required disk check.
+Run `./scripts/run-mutation-gates.sh chat-close-dispatch-expiry` after the required disk check.
 On a shared host, hold the build lock through Stryker's initial SDK build.
 Release it when Stryker prints `Initial test run started`.
 Keep the lock free during mutation analysis and test waits.
-The script uses the existing CLI mutation project and its Stryker configuration.
+The gate uses the existing CLI mutation project and its Stryker configuration.
 It selects only the elapsed-time comparison within the marked guard.
 The two expected mutants replace `>=` with `<` and `>`; both must have status `Killed`.
 Missing, extra, untested, ignored, compile-error, and surviving target mutants fail the gate.
@@ -330,11 +383,11 @@ Issue #2485 protects the startup hash check after `ConfigWatcherActor` starts it
 The host hashes the exact `netclaw.json` bytes that its JSON source consumes.
 The [restart contract](docs/spec/SPEC-011-daemon-architecture.md) follows PRD-001 FR-016.
 
-Run `./scripts/run-config-startup-reconciliation-mutations.sh` with a fresh output directory.
+Run `./scripts/run-mutation-gates.sh config-startup-reconciliation` with a fresh output directory.
 The linked `DaemonConfigurationSourcesTests` table must kill the exact `loadedHash != currentHash` to `loadedHash == currentHash` mutation.
 The gate checks the source, UTF-16 location, Equality mutator, replacement, count, and `Killed` status.
 An ignored, uncovered, timed-out, compile-error, missing, extra, or surviving target fails.
-An active outside mutant also fails. Compiler artifacts outside the span remain in a separate report.
+An active outside mutant also fails. The receipt records compiler artifacts outside the span.
 The ordinary actor tests prove readiness and timer behavior; three process rows prove actual next-host configuration.
 
 CI runs this gate with `daemon-log-retention` in the existing group.
@@ -349,17 +402,17 @@ Hosted group cost remains unverified.
 Run the gate for commands that run no program:
 
 ```bash
-./scripts/run-no-program-mutations.sh
+./scripts/run-mutation-gates.sh no-program
 ```
 
-The script runs Stryker two times. The first run selects
+The gate runs Stryker two times. The first run selects
 `ShellCommandAnalysis.TryResolvePlainFileTarget` (15 killed mutants). The resolver rejects an
 incomplete redirect, an unknown target, and an invalid path. The second run
 selects the redirect checks of
 `ToolAccessPolicy.ScreenNoProgramRedirects` (18 killed mutants and one exact
 ignored duplicate block-removal record). A mutant there lets `: < /etc/passwd`
 run for an audience that may not read that path, or lets a redirect run when
-`file_write` has the `Deny` mode. The script rejects any other ignored mutant,
+`file_write` has the `Deny` mode. The gate rejects any other ignored mutant,
 compile error, or survivor in the selected span.
 The same gate covers the transient fact for a program with composed scratch redirects.
 The `shell-once-identity` target in the separate `shell-consent` group proves that a Once key keeps
@@ -378,7 +431,7 @@ ran. CI runs it in the `guard-and-authority` group of the
 Run the gate for the parser owner and the outer file effects of Bash compounds:
 
 ```bash
-./scripts/run-compound-redirect-mutations.sh
+./scripts/run-mutation-gates.sh compound-redirect
 ```
 
 The gate tests five mutants in three spans. The owner-membership check has two
@@ -387,7 +440,7 @@ kills both. The target-denial check has one mutant. The launch-bound target test
 kills it. The read selector has two mutants. The Team read-root control kills
 both: input may use a read root, but output still needs a write root.
 
-The script fails if a selected mutant does not run, survives, or causes a
+The gate fails if a selected mutant does not run, survives, or causes a
 compile error. The local run took 2 minutes 14 seconds after package restore.
 The run used the xUnit 2 mutation project and tested 956 tests before mutation.
 CI runs the gate with `shell-once-identity` in the `shell-consent` group.
@@ -399,10 +452,10 @@ The existing groups keep their headroom under the 15-minute fast-runner target.
 Run the MCP artifact admission gate:
 
 ```bash
-./scripts/run-mcp-artifact-admission-mutations.sh
+./scripts/run-mutation-gates.sh mcp-artifact-admission
 ```
 
-The script selects the two fail-closed checks in
+The gate selects the two fail-closed checks in
 `McpArtifactMaterializer.TryAdmit`. It requires two killed mutants for scanner
 approval and two killed mutants for verified MIME presence.
 
@@ -422,10 +475,10 @@ job retains a 10-minute timeout and uploads `mcp-artifact-admission-mutation-rep
 Run the local-control proof gate:
 
 ```bash
-./scripts/run-local-control-proof-mutations.sh
+./scripts/run-mutation-gates.sh local-control-proof
 ```
 
-The script runs Stryker one time on two spans. The first span is the
+The gate runs Stryker one time on two spans. The first span is the
 operation byte check of `LocalControlPairingProofValidator.ValidateAndConsume`.
 A mutant that inverts the check lets a payload for one operation pass as
 another operation when the purpose chain matches.
@@ -448,10 +501,10 @@ directory is `artifacts/stryker/local-control-proof`.
 Run the shutdown notice identity gate:
 
 ```bash
-./scripts/run-shutdown-notice-identity-mutations.sh
+./scripts/run-mutation-gates.sh shutdown-notice-identity
 ```
 
-The script selects the identity block of the shutdown endpoint, between the
+The gate selects the identity block of the shutdown endpoint, between the
 markers `// shutdown-identity:begin` and `// shutdown-identity:end`. A missing
 or duplicated marker fails before Stryker starts. The tests in
 `ShutdownNoticeIdentityMutationTests` run the real endpoint in a test host and
@@ -467,10 +520,10 @@ CI runs it in the `reminder` group of the `mutation-gates` job. It took 3.4 minu
 Run the stop proof gate:
 
 ```bash
-./scripts/run-stop-proof-mutations.sh
+./scripts/run-mutation-gates.sh stop-proof
 ```
 
-The script runs Stryker two times: on the marked spans of `DaemonManager.cs`
+The gate runs Stryker two times: on the marked spans of `DaemonManager.cs`
 (`stale-pid`, `stop-notice`, `stop-proof`) and on the `home-match` span of
 `HomeIdentity.cs`. A missing or duplicated marker fails before Stryker starts.
 `StopProofMutationTests` start a stand-in daemon (a process that shows as
@@ -492,13 +545,13 @@ The gate took 6.9 minutes on a hosted runner, and it made `guard-and-authority` 
 Run the strict local address gate:
 
 ```bash
-./scripts/run-local-daemon-address-mutations.sh
+./scripts/run-mutation-gates.sh local-daemon-address
 ```
 
 `DaemonApi.ResolveLocalControlEndpoint` must reject an unreadable local config source.
 The gate selects only `false` in `ResolveDaemonConfigEndpoint(paths, lenient: false)`.
 The `local-control-strict-config:begin/end` markers must each occur once.
-The script verifies the complete decision between those markers before Stryker starts.
+The gate verifies the complete decision between those markers before Stryker starts.
 
 `LocalDaemonAddressMutationTests` calls the real resolver without HTTP or a PID file.
 Its five xUnit 2 rows cover malformed config, a config directory, malformed secrets,
@@ -507,9 +560,9 @@ The malformed secrets row also supplies valid config, so partial source omission
 
 The expected mutant count is **one**, with the exact replacement `false` to `true`.
 Only `Killed` passes. A missing, ignored, untested, survived, timeout, or target compile-error mutant fails.
-The script checks the exact source, literal location, replacement, and count.
+The gate checks the exact source, literal location, replacement, and count.
 It rejects any executed mutant outside the literal.
-It records all compile errors in `reports/local-daemon-address-compile-errors.json` before it excludes artifacts outside the literal.
+It records all compile errors in `reports/gate-receipt.json`, also those outside the literal.
 The full Stryker report remains in `reports/mutation-report.json`.
 The score threshold does not decide acceptance; the exact mutant check does.
 
@@ -525,17 +578,17 @@ Move the gate to another group if the measured group cost exceeds the scope-revi
 On a shared host, hold the shared build lock for Stryker's initial build.
 Release it when `Initial test run started` appears. Keep it free during mutation analysis.
 The report directory defaults to `artifacts/stryker/local-daemon-address`.
-Pass an absolute artifact directory as the first argument to retain local evidence elsewhere.
+Use `--output` with an absolute directory to retain local evidence elsewhere.
 
 ### Secrets Plaintext Leaf Gate
 
 Run the secrets plaintext leaf gate:
 
 ```bash
-./scripts/run-secrets-plaintext-leaf-mutations.sh
+./scripts/run-mutation-gates.sh secrets-plaintext-leaf
 ```
 
-The script selects the policy in `SecretsFileWriter.cs` between `// <secrets-plaintext-leaf>` and
+The gate selects the policy in `SecretsFileWriter.cs` between `// <secrets-plaintext-leaf>` and
 `// </secrets-plaintext-leaf>`. The span holds `IsPlaintextLeaf` and `ShouldEncrypt`. The selector
 rejects a missing or repeated marker before Stryker starts. It runs one Stryker invocation, with
 `Netclaw.Actors.MutationTests` as the test project and `Netclaw.Configuration.csproj` as the mutated project.
@@ -566,10 +619,10 @@ runner. CI runs it in the `stop-proof` group of the `mutation-gates` job. Its re
 Run the streaming commit gate:
 
 ```bash
-./scripts/run-stream-commit-gate-mutations.sh
+./scripts/run-mutation-gates.sh stream-commit-gate
 ```
 
-The script selects the commit and hold logic in
+The gate selects the commit and hold logic in
 `Netclaw.Daemon.Configuration.StreamCommitGate`. The OpenAI Responses adapter
 yields content-free updates (`response.created`, `response.in_progress`,
 `output_item.added`) before any output. An attempt must commit only at its
@@ -597,10 +650,10 @@ directory is `artifacts/stryker/stream-commit-gate`.
 Run the loopback Host and Origin gate:
 
 ```bash
-./scripts/run-loopback-host-origin-mutations.sh
+./scripts/run-mutation-gates.sh loopback-host-origin
 ```
 
-The script runs Stryker twice. The first run selects two spans of `LoopbackAuthenticationHandler.cs`:
+The gate runs Stryker twice. The first run selects two spans of `LoopbackAuthenticationHandler.cs`:
 
 - the call in `HandleAuthenticateAsync` that fails authentication when the policy returns a refusal
 - all of `LoopbackHostOriginPolicy`: `FindRefusal`, the loopback name test, and `IsEmptyOrPortSuffix`
@@ -639,31 +692,31 @@ The local run took 2 to 3 minutes after package restore. CI runs it in the
 Run the session reliability gate:
 
 ```bash
-./scripts/run-tool-batch-readiness-mutations.sh
+./scripts/run-mutation-gates.sh tool-batch-readiness
 ```
 
-The script selects the `CanComplete` expression in `ActiveToolBatchTracker`.
+The gate selects the `CanComplete` expression in `ActiveToolBatchTracker`.
 Stryker changes `ExecutionTaskCompleted && HasAllResults` to `ExecutionTaskCompleted || HasAllResults`.
 The linked `ActiveToolBatchTrackerTests` source kills this one mutant when the task completes before all results arrive.
-The script also selects the requester check in `SessionToolWorkflow.ValidateResponse`.
+The gate also selects the requester check in `SessionToolWorkflow.ValidateResponse`.
 Stryker removes `!` from the `ApprovalButtonValueCodec.CanApprove` result.
 The linked `SessionToolWorkflowRequesterTests` source kills this mutant when another sender answers a recovered prompt.
-The script also selects the generation equality in `SessionModelContext.IsCurrentInspection`.
+The gate also selects the generation equality in `SessionModelContext.IsCurrentInspection`.
 Stryker changes `generation == active` to `generation != active`.
 The linked `SessionModelContextStaleInspectionTests` source kills this mutant when an old reply cannot alter a later call.
-The script also selects the history choice in `SessionState.Apply(TurnRecorded, bool)`.
+The gate also selects the history choice in `SessionState.Apply(TurnRecorded, bool)`.
 Stryker forces each branch of `userAlreadyInHistory ? closed.History : closed.History.Add(evt.UserMessage)`.
 The linked `SessionStateTests` source kills both mutants when one branch duplicates a user or the other branch omits one.
-The script also selects the call-ID inequality in `SessionExecutionLifetime.AcceptModelStop`.
+The gate also selects the call-ID inequality in `SessionExecutionLifetime.AcceptModelStop`.
 Stryker changes `message.CallId != _modelCallId` to equality.
 The shared `SessionExecutionLifetimeStopIdentityTests` source kills this mutant when a stop reply has the wrong call ID.
-The script also selects the `true` literal in `SessionExecutionLifetime.ObserveReapReply`.
+The gate also selects the `true` literal in `SessionExecutionLifetime.ObserveReapReply`.
 Stryker changes `reap.AwaitingCommit = true` to `reap.AwaitingCommit = false`.
 The linked `SessionExecutionLifetimeStopPolicyTests` source kills this mutant when a duplicate reply arrives before journal commit.
-The script also selects the replay check in `SessionInputFlow.DrainBufferedBatch`.
+The gate also selects the replay check in `SessionInputFlow.DrainBufferedBatch`.
 Stryker changes `!item.IsReplay` to `item.IsReplay`.
 The linked `SessionInputFlowTests` source kills this mutant when fresh buffered input must start a new turn.
-The script also selects the whole `TurnStateTracker.CountRefusedRepeat` method.
+The gate also selects the whole `TurnStateTracker.CountRefusedRepeat` method.
 Stryker changes the increment, the cap, the two thresholds, and the repeat test.
 The `RefusedRepeatCountMutationTests` source kills all 11 mutants when the count moves the escalation or the end by one response.
 The linked `ProcessingWatchdogTests` source supplies the existing timer fake without an actor test host.
@@ -674,7 +727,7 @@ It fails for no mutant, a survivor, or a compile error in a selected span.
 The gate also selects `!recordCompletedCycle` in `SessionToolWorkflow.StartDispatch`.
 One expected mutant replaces the re-drive path with a fresh batch.
 `Recovered_parent_approval_keeps_all_sibling_outcomes_once` rejects that loss of sibling results.
-The script requires the mutant to run and die.
+The gate requires the mutant to run and die.
 
 The combined local calibration took 1 minute 56 seconds with a warm build cache.
 The earlier readiness-only run took 5 minutes 44 seconds after tool restore.
@@ -695,10 +748,10 @@ Its report directory is `artifacts/stryker/tool-batch-readiness`.
 Run the headless stop rule gate:
 
 ```bash
-./scripts/run-headless-stop-rule-mutations.sh
+./scripts/run-mutation-gates.sh headless-stop-rule
 ```
 
-The script selects the stop decision in `HeadlessChannel`. The source marks it with
+The gate selects the stop decision in `HeadlessChannel`. The source marks it with
 `// <headless-stop-rule>` and `// </headless-stop-rule>`. The selector rejects a missing or repeated
 marker before Stryker starts. The gate expects the decision in this form:
 
@@ -742,10 +795,10 @@ Hosted CI must measure the gate on a cold runner. CI runs it in the `session-rel
 Run the open child runs gate:
 
 ```bash
-./scripts/run-open-child-runs-mutations.sh
+./scripts/run-mutation-gates.sh open-child-runs
 ```
 
-The script selects the producer of `TurnCompleted.OpenChildRunIds` in `SessionState.ChildRuns.cs`. The source marks
+The gate selects the producer of `TurnCompleted.OpenChildRunIds` in `SessionState.ChildRuns.cs`. The source marks
 it with `// <open-child-runs>` and `// </open-child-runs>`. The span holds `GetExecutableChildRuns` and
 `GetOpenChildRunIds`. The selector rejects a missing or repeated marker before Stryker starts.
 
@@ -774,20 +827,20 @@ and report-once gates run in the `child-owner-and-report` group. The open-child-
 Run the child owner gate:
 
 ```bash
-./scripts/run-child-owner-and-report-mutations.sh
+./scripts/run-mutation-gates.sh child-owner-and-report
 ```
 
-The script selects the body of `TurnContext.HasSameRequester`.
+The gate selects the body of `TurnContext.HasSameRequester`.
 `LlmSessionActor.ControlChild` uses this check for child status and cancel.
 Stryker inverts each of the six field comparisons and changes each of the five `&&` operators to `||`.
 The linked `TurnContextRequesterTests` source must kill all 11 mutants.
 A stranger that differs in one requester field must not own the child.
 A later turn of the owner that differs only in per-turn fields must keep the child.
-The script also selects the body of `SessionState.RequireNoticeRun`, the guard of a child result notice.
+The gate also selects the body of `SessionState.RequireNoticeRun`, the guard of a child result notice.
 The linked `ChildNoticeReducerTests` source must kill all 21 mutants there.
 A run gets one notice, only an ended run gets one, and the notice must be a user message with the recorded authority of the run owner.
-The script also selects the requester loop of `SessionExecutionLifetime.ValidateRestartResume`, from the `HasSameRequester` check to `count++`.
-The linked `RestartResumePartitionTests` source must kill all four mutants there.
+The gate also selects the requester loop of `SessionExecutionLifetime.ValidateRestartResume`, from the `HasSameRequester` check to `count++`.
+The linked `RestartResumeTests` source must kill all four mutants there.
 A restart resume takes the leading inputs of one requester, and the inputs of another requester wait in the queue.
 The selector rejects a missing or repeated source marker before Stryker starts.
 The gate fails for a survivor, a changed mutant count, or a compile error in the span.
@@ -795,7 +848,7 @@ The gate fails for a survivor, a changed mutant count, or a compile error in the
 The span does not include the `HasSameRequester(right) &&` line in `TurnContext.HasSameAuthority` or the call in `ControlChild`.
 Unit tests and actor tests cover those two lines.
 
-The script collects selectors from the owner, control, report-once, and approval-close gates.
+The manifest takes the targets of the owner, control, report-once, and approval-close gates (`targetsOf`).
 It adds the continuing-turn scan span and runs one Actors Stryker invocation.
 The test filter is the union of those target tests and the new scan tests.
 The report must contain exactly the expected mutants, and every target span must report `Killed`.
@@ -812,7 +865,7 @@ The scan tests prove these cases:
 
 The child approval close span runs in the combined child owner and report gate above.
 
-The script selects the span in `SessionToolWorkflow.Children.cs` between `// <child-approval-close>` and
+The gate selects the span in `SessionToolWorkflow.Children.cs` between `// <child-approval-close>` and
 `// </child-approval-close>`. The span holds `ExpireRecoveredChildApprovals` and `CloseChildApprovals`. The selector
 rejects a missing or repeated marker before Stryker starts.
 
@@ -841,10 +894,10 @@ CI uses the combined report at `artifacts/stryker/child-owner-and-report`.
 Run the child consent gate:
 
 ```bash
-./scripts/run-child-consent-mutations.sh
+./scripts/run-mutation-gates.sh child-consent
 ```
 
-The script selects five spans by marker pairs: `// <child-consent-pause>` in `SessionToolWorkflow.Children.cs` (4
+The gate selects five spans by marker pairs: `// <child-consent-pause>` in `SessionToolWorkflow.Children.cs` (4
 mutants), `// <child-consent-hold>` in `SessionToolWorkflow.Recovery.cs` (3), `// <child-consent-drain>` in
 `SessionInputFlow.cs` (19), `// <child-consent-predicate>` in `ChildConsentPause.cs` (3), and
 `// <child-consent-notice>` in `TurnContext.cs` (7). The drain and the recovery call one hold rule,
@@ -874,10 +927,10 @@ job. Its report directory is `artifacts/stryker/child-consent`.
 Run the text answer guard gate:
 
 ```bash
-./scripts/run-text-answer-guard-mutations.sh
+./scripts/run-mutation-gates.sh text-answer-guard
 ```
 
-The script runs Stryker two times. The first invocation mutates the span `// <text-answer-guard>` in
+The gate runs Stryker two times. The first invocation mutates the span `// <text-answer-guard>` in
 `SessionToolWorkflow.Approvals.cs` (`Netclaw.Actors`, 9 mutants). The second invocation mutates the span
 `// <text-answer-lookup>` in `PendingApprovalLookup.cs` (`Netclaw.Channels`, 6 mutants). The selector rejects a
 missing or repeated marker before Stryker starts. The gate fails for a survivor or a changed count.
@@ -903,10 +956,10 @@ group of the `mutation-gates` job. Its report directory is `artifacts/stryker/te
 ### Child Resume Gate
 
 ```bash
-./scripts/run-child-resume-gate-mutations.sh
+./scripts/run-mutation-gates.sh child-resume-gate
 ```
 
-The script runs Stryker one time over two spans of `Netclaw.Actors`: `// <child-resume-gate>` in
+The gate runs Stryker one time over two spans of `Netclaw.Actors`: `// <child-resume-gate>` in
 `SubAgents/ChildRunPark.cs` and `// <child-drain-wait>` in `Sessions/Handlers/SessionExecutionLifetime.cs` (62 killed mutants
 together). The target row above lists the rules. `ChildParkRulesTests` (linked into
 `Netclaw.Actors.MutationTests`) covers them as tables, with no actor, no timer, and no delay. The selector rejects a
@@ -918,7 +971,7 @@ gate in the `child-consent` group of the `mutation-gates` job. Its report direct
 
 The child control span runs in the combined child owner and report gate above.
 
-The script selects the body of `TurnContext.CanControlChildRunOf` and the property `IsReminderTurn`, from the start of the method to the end of the property.
+The gate selects the body of `TurnContext.CanControlChildRunOf` and the property `IsReminderTurn`, from the start of the method to the end of the property.
 `LlmSessionActor.ControlChild` uses this check for child status and cancel (issue #2524).
 The `HasSameRequester` gate does not cover it, because the input join rule also uses `HasSameRequester`.
 Stryker makes 16 mutants: the choice between the relaxed rule and the six-fact rule (two mutants), the two `||` operators between the three sides (two), each of the four kept facts (four equality mutants and three `&&` mutants), and the three parts of the reminder test (one equality mutant for each part and two `&&` mutants).
@@ -946,12 +999,12 @@ Measure the group on a cold hosted runner and update the table.
 Run the tool authorization gate:
 
 ```bash
-./scripts/run-tool-authorization-mutations.sh
+./scripts/run-mutation-gates.sh tool-authorization
 ```
 
-The script selects three conditions in `ToolAccessPolicy`.
+The gate selects three conditions in `ToolAccessPolicy`.
 Each mutant removes a logical negation.
-The script requires one killed mutant at each selected source location and exactly three tested mutants overall.
+The gate requires one killed mutant at each selected source location and exactly three tested mutants overall.
 The gate fails if a target is absent, survives, exceeds its time limit, or cannot compile.
 Stryker can report unrelated compiler errors before it applies the source filter.
 Those errors do not count as tested mutants.
@@ -980,23 +1033,23 @@ Its report directory is `artifacts/stryker/tool-authorization`.
 Run the input authority gate:
 
 ```bash
-./scripts/run-input-one-authority-mutations.sh
+./scripts/run-mutation-gates.sh input-one-authority
 ```
 
-The script selects two spans in `SessionInputFlow`.
+The gate selects two spans in `SessionInputFlow`.
 The first span is the turn owner choice in `DrainBufferedBatch`: `adoptsAuthority` and `owner`.
 The second span is the join rule in `JoinsTurn`.
 Stryker makes five mutants in the first span and three mutants in the second span.
 The linked `SessionInputFlowRequesterTests` source must kill all eight mutants.
 A follow-up turn must serve one requester, a running turn must admit only its own requester, and a replay must continue its turn.
-The script also selects two spans in `SessionToolWorkflow.Recovery.cs`: the check `isChildNotice || IsAutomation(inputPrincipal)` in
+The gate also selects two spans in `SessionToolWorkflow.Recovery.cs`: the check `isChildNotice || IsAutomation(inputPrincipal)` in
 `PlanNewInputAbandonment`, and the automation test in `IsAutomation`.
 Stryker makes two mutants in the first span and one in the second. The linked `NewInputAbandonmentPlanTests` and
 `ChildNoticeReducerTests` sources must kill all three.
 Automated input (`VerifiedAutomation`, `SystemProcess`) must wait, and a person or a null principal must close the approval.
 A child result notice is automated input by its kind: it waits whatever its principal is, because it carries the principal of the person who owns the child.
 Stryker also makes an "or" to "and" pattern mutant in the principal set. That mutant does not compile, so the counts exclude it.
-The script also selects three spans of the person check in `SessionInputFlow`: the call site in `AdvanceAfterToolBatch`,
+The gate also selects three spans of the person check in `SessionInputFlow`: the call site in `AdvanceAfterToolBatch`,
 the call site in `AdvanceAfterCompaction`, and the predicate `PersonWaitsBehindAutomation`. Stryker makes one mutant in
 the first span, three in the second, and six in the third. The `ChildConsentPauseMutationTests` table must kill all ten.
 An Operator or TrustedInternal person who waits must end an automation turn at a tool-batch end and at a tool-loop
@@ -1020,16 +1073,16 @@ Its report directory is `artifacts/stryker/input-one-authority`.
 Run the rule-order gate of the linear authorizer:
 
 ```bash
-./scripts/run-tool-authorizer-order-mutations.sh
+./scripts/run-mutation-gates.sh tool-authorizer-order
 ```
 
 `ToolAuthorizer` (authorization PR 6a) states its rule order as one
 `decision ??= Rule(call);` line per rule (`decision ??= await RuleAsync(call, ct);`
-for a rule that reads the grant store). The script selects three lines of the
+for a rule that reads the grant store). The gate selects three lines of the
 shell rule list: hard deny, the trusted-root check, and the covering grant.
 Stryker turns `??=` into `=` on each line. The rule then runs after an earlier
 decision and replaces it, so the rule moves ahead of every earlier rule. The
-script requires one killed mutant on each line and three tested mutants overall.
+gate requires one killed mutant on each line and three tested mutants overall.
 A missing or duplicated rule line fails before Stryker starts.
 
 `ToolAuthorizerOrderMutationTests` kills the mutants. A covering grant exists in
@@ -1056,10 +1109,10 @@ pass in the normal Windows and macOS test jobs. The local run took about
 Run the exact verb chain gate:
 
 ```bash
-./scripts/run-exact-verb-chain-mutations.sh
+./scripts/run-mutation-gates.sh exact-verb-chain
 ```
 
-The script runs Stryker seven times. The first run selects the length checks in
+The gate runs Stryker seven times. The first run selects the length checks in
 `ToolApprovalEntryComparer.CoversCommandWords` (11 mutants). A verb grant (two
 or more words) covers its words and any later words, and a program-only grant
 covers its word alone. A mutant that drops the one-word check lets a `gh` grant
@@ -1096,10 +1149,10 @@ directory is `artifacts/stryker/exact-verb-chain`.
 Run the approval directory gate:
 
 ```bash
-./scripts/run-approval-directory-mutations.sh
+./scripts/run-mutation-gates.sh approval-directory
 ```
 
-The script reuses the xUnit 2 harness.
+The gate reuses the xUnit 2 harness.
 It selects thirteen security source regions, three approval actor conditions, and the folder rule of the grant builder.
 Folder containment and link checks are in the filesystem authority
 (`src/Netclaw.Security/Authorization/Filesystem`). Bash and PowerShell grants use
@@ -1126,7 +1179,7 @@ replaces the two shell-specific targets.
 | Persistence worktree root | 1 killed: remove the logical negation |
 | Folder of a new grant (`GrantBuilder`, `candidate.Directory ?? workingDirectory`) | 3 killed: swap the operands or keep only one side |
 
-The script requires these counts at their exact source locations and 24 tested mutants overall (18 Security, 6 Actors).
+The gate requires these counts at their exact source locations and 24 tested mutants overall (18 Security, 6 Actors).
 It fails if a target is absent, survives, exceeds its time limit, or cannot compile.
 The source selector rejects an absent or duplicate boundary before Stryker starts.
 This protects the gate when the authorization code and diagnostic code contain similar conditions.
@@ -1158,7 +1211,7 @@ The durable actor report is below its `actor` directory.
 
 The reminder report-once spans run in the combined child owner and report gate above.
 
-The standalone script reuses the xUnit 2 harness of `Netclaw.Actors.MutationTests` and selects nine spans of `DeliveryRetryHandler`:
+The standalone gate reuses the xUnit 2 harness of `Netclaw.Actors.MutationTests` and selects nine spans of `DeliveryRetryHandler`:
 
 | Boundary | Expected mutants | Killed |
 |----------|------------------|--------|
@@ -1193,10 +1246,10 @@ CI uses the combined report at `artifacts/stryker/child-owner-and-report`.
 Run the reminder execution gate:
 
 ```bash
-./scripts/run-reminder-execution-mutations.sh
+./scripts/run-mutation-gates.sh reminder-execution
 ```
 
-The script reuses the xUnit 2 harness and selects these spans:
+The gate reuses the xUnit 2 harness and selects these spans:
 
 | Boundary | Expected mutant | Killed |
 |----------|-----------------|--------|
@@ -1214,9 +1267,12 @@ The script reuses the xUnit 2 harness and selects these spans:
 | Settled occurrence check | Change the fire-time comparison of the settlement | 1 |
 | Stale occurrence refusal | Negate the fire-path check of the due time, or flip its result | 2 |
 | Stale occurrence return | Remove the `return` after the refusal, or negate its condition | 2 |
+| Failure threshold | Change the comparison of the count with the threshold | 2 |
+| Disable rule | Change the series test, or the operator that joins it to the threshold | 2 |
 
-Each location must kill all of its mutants. The report must contain exactly 34 tested mutants.
-`ReminderFireDropRuleTests` and `ReminderFireKeyTests` kill the five locations before the last two.
+Each location must kill all of its mutants. The report must contain exactly 38 tested mutants.
+`ReminderFireDropRuleTests` and `ReminderFireKeyTests` kill the five locations from the drop decision call to the fire key parser.
+`ReminderSettlementTests` kills the failure threshold and the disable rule with cases that use no actor.
 `OneShotEndMutationTests` kills the tombstone match, the settled occurrence check, and the stale occurrence refusal.
 Each case there reads the files that the manager leaves behind, and none depends on a timer.
 The gate fails if a target is absent, ignored, survives, exceeds its time limit, or cannot compile.
@@ -1233,6 +1289,7 @@ Each wait that a mutant can starve has a signal for the bad outcome:
 
 - The completion goes through the query barrier. The health reply comes after any acceptance reply, so a missing acceptance fails at once.
 - A dispatch that the guard blocks logs `reminder_skipped_duplicate_execution`. The dispatch observer fails the wait when it sees that warning.
+- A fire goes through the query barrier. The health reply shows at once a fire that started no run, for example the fire of a reminder that a mutant disabled.
 - `OneShotEndMutationTests` sends its fires and its completions through the same query barrier. The health reply shows at once a fire that started no run.
 
 The one 30-second bound only stops a real hang.
@@ -1270,10 +1327,10 @@ Its report directory is `artifacts/stryker/reminder-execution`.
 Run the skill_manage guard gate:
 
 ```bash
-./scripts/run-skill-manage-guard-mutations.sh
+./scripts/run-mutation-gates.sh skill-manage-guard
 ```
 
-The script reuses the xUnit 2 harness. `SkillManageTool.GuardMutationTarget`
+The gate reuses the xUnit 2 harness. `SkillManageTool.GuardMutationTarget`
 asks the filesystem authority for the link and protection decisions, so two
 targets are in `FileSystemAuthority` (project `Netclaw.Security`) and one is in
 `SkillManageTool` (project `Netclaw.Actors`):
@@ -1310,10 +1367,10 @@ Its report directory is `artifacts/stryker/skill-manage-guard`.
 Run the shell analysis gate:
 
 ```bash
-./scripts/run-shell-command-analysis-mutations.sh
+./scripts/run-mutation-gates.sh shell-command-analysis-a shell-command-analysis-b
 ```
 
-The script tests 330 mutants across execution-region accounting, denial-only
+The gate tests 330 mutants across execution-region accounting, denial-only
 matching, tree traversal and root correspondence, bounded non-filesystem
 values, data operands of output commands and test builtins, candidate extraction, approval
 mode, path facts, and reviewed-safe policy. The job fails unless every mutant
@@ -1434,10 +1491,10 @@ string on stdin is data. These forms stay unresolved:
 `Fixed_stdin_text_fails_closed_for_an_argument_that_can_name_a_shell` kill the
 mutants. The gate now kills 303 Security and 27 Actors mutants.
 
-The script splits 303 Security mutants into A (131) and B (172). Group A also runs
+The gate splits 303 Security mutants into A (131) and B (172). Group A also runs
 the 27 Actors mutants. The expected counts must sum to 330.
-The default local command runs both Security parts and the Actors part.
-Use `--part a` or `--part b` to run one CI part locally.
+The local command above runs both Security parts and the Actors part.
+Name one gate, `shell-command-analysis-a` or `shell-command-analysis-b`, to run one CI part locally.
 
 Scope review for authorization PR 4 (shell facts): ShellSyntaxTree now supplies
 the approval units, the candidate verbs, and the bundled-wrapper child source.
@@ -1459,10 +1516,10 @@ hosted-runner variance and report upload. The report directory is
 Run the shell assignment gate:
 
 ```bash
-./scripts/run-shell-assignment-mutations.sh
+./scripts/run-mutation-gates.sh shell-assignment
 ```
 
-The script tests 84 mutants across eighteen narrow targets.
+The gate tests 84 mutants across eighteen narrow targets.
 It covers grant identity, wrapper fallback, wrapper child source, the hard-deny screen, prompt rollback, reviewed-safe exclusion, source spans, Bash host selection, and environment sanitation.
 The prompt rollback target is `ConsentAnswerCodec.IsOffered` in `src/Netclaw.Actors/Authorization/Consent/ConsentAnswer.cs`.
 It decides whether the prompt offered the selected option key before the key becomes a `ConsentAnswer`.
@@ -1504,7 +1561,7 @@ Use this procedure:
 1. State the protected claim and the unsafe mutation.
 2. Apply the mutation in a disposable worktree.
 3. Confirm that the applicable tests fail for the expected reason.
-4. Configure Stryker for the smallest source span that contains the decision.
+4. Add the smallest source span that contains the decision to `scripts/mutation-gates.json`.
 5. Pin the expected mutant count and require each mutant to die.
 6. Record the target, claim, count, command, and measured cost in this section.
 7. Use another parallel matrix group if the total group approaches its timeout or exceeds the Windows test duration.

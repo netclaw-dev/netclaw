@@ -122,39 +122,26 @@ public sealed class SlackThreadBackfillIntegrationTests : TestKit, IAsyncDisposa
 
         // Fake thread history fetcher returns root + prior replies and includes
         // the triggering message to verify it gets excluded from backfill.
-        var fetcher = new SlackThreadHistoryFetcher(
+        var fetcher = CreateFetcher(
             FakeRepliesFetcher,
-            new SlackChannelOptions { BotToken = new SensitiveString("xoxb-fake") },
-            httpClient,
-            new NullContentScanner(),
-            ToolAudienceProfileDefaults.CreateProfiles(),
-            TestSlackGatewayDeps.DefaultVisionCapableModel,
-            NullLogger<SlackThreadHistoryFetcher>.Instance,
-            Netclaw.Actors.Protocol.TestSessionStorageResolver.Instance);
+            httpClient, new NullContentScanner(), ToolAudienceProfileDefaults.CreateProfiles());
 
-        var deps = new SlackGatewayDependencies(
-            Pipeline: pipeline,
-            IngressGate: null,
-            ActorSystem: Sys,
-            TimeProvider: TimeProvider.System,
-            Options: new SlackChannelOptions
+        var deps = TestSlackGatewayDeps.Create(
+            _paths, _replyClient, pipeline,
+            options: new SlackChannelOptions
             {
                 Enabled = true,
                 MentionOnly = true,
                 AllowedChannelIds = ["C_BACKFILL"],
                 BotToken = new SensitiveString("xoxb-fake-token")
             },
-            BotUserId: new SlackUserId("UBOT"),
-            DefaultChannelId: null,
-            ChannelRegistry: TestSlackGatewayDeps.DefaultChannelRegistry,
-            ReplyClient: _replyClient,
-            ContentScanner: new NullContentScanner(),
-            HttpClient: httpClient,
-            ThreadHistoryFetcher: fetcher,
-            AudienceProfiles: TestSlackGatewayDeps.DefaultAudienceProfiles,
-            ModelCapabilities: TestSlackGatewayDeps.DefaultVisionCapableModel,
-            StorageResolver: new Netclaw.Actors.Protocol.TestSessionStorageResolver(_paths),
-            PromptInjectionDetector: SafePromptInjectionDetector.Instance);
+            ingressGate: null,
+            defaultChannelId: null,
+            audienceProfiles: TestSlackGatewayDeps.DefaultAudienceProfiles,
+            contentScanner: new NullContentScanner(),
+            promptInjectionDetector: SafePromptInjectionDetector.Instance,
+            threadHistoryFetcher: fetcher,
+            httpClient: httpClient);
 
         var gateway = Sys.ActorOf(SlackGatewayActor.CreateProps(deps), "slack-gw-backfill");
 
@@ -210,43 +197,30 @@ public sealed class SlackThreadBackfillIntegrationTests : TestKit, IAsyncDisposa
         var httpClient = new HttpClient(_httpHandler);
 
         var fetchCount = 0;
-        var countingFetcher = new SlackThreadHistoryFetcher(
+        var countingFetcher = CreateFetcher(
             (channelId, threadTs, limit, cursor, ct) =>
             {
                 Interlocked.Increment(ref fetchCount);
                 return FakeRepliesFetcher(channelId, threadTs, limit, cursor, ct);
             },
-            new SlackChannelOptions { BotToken = new SensitiveString("xoxb-fake") },
-            httpClient,
-            new NullContentScanner(),
-            ToolAudienceProfileDefaults.CreateProfiles(),
-            TestSlackGatewayDeps.DefaultVisionCapableModel,
-            NullLogger<SlackThreadHistoryFetcher>.Instance,
-            Netclaw.Actors.Protocol.TestSessionStorageResolver.Instance);
+            httpClient, new NullContentScanner(), ToolAudienceProfileDefaults.CreateProfiles());
 
-        var deps = new SlackGatewayDependencies(
-            Pipeline: pipeline,
-            IngressGate: null,
-            ActorSystem: Sys,
-            TimeProvider: TimeProvider.System,
-            Options: new SlackChannelOptions
+        var deps = TestSlackGatewayDeps.Create(
+            _paths, _replyClient, pipeline,
+            options: new SlackChannelOptions
             {
                 Enabled = true,
                 MentionOnly = true,
                 AllowedChannelIds = ["C_RECOVERY"],
                 BotToken = new SensitiveString("xoxb-fake-token")
             },
-            BotUserId: new SlackUserId("UBOT"),
-            DefaultChannelId: null,
-            ChannelRegistry: TestSlackGatewayDeps.DefaultChannelRegistry,
-            ReplyClient: _replyClient,
-            ContentScanner: new NullContentScanner(),
-            HttpClient: httpClient,
-            ThreadHistoryFetcher: countingFetcher,
-            AudienceProfiles: TestSlackGatewayDeps.DefaultAudienceProfiles,
-            ModelCapabilities: TestSlackGatewayDeps.DefaultVisionCapableModel,
-            StorageResolver: new Netclaw.Actors.Protocol.TestSessionStorageResolver(_paths),
-            PromptInjectionDetector: SafePromptInjectionDetector.Instance);
+            ingressGate: null,
+            defaultChannelId: null,
+            audienceProfiles: TestSlackGatewayDeps.DefaultAudienceProfiles,
+            contentScanner: new NullContentScanner(),
+            promptInjectionDetector: SafePromptInjectionDetector.Instance,
+            threadHistoryFetcher: countingFetcher,
+            httpClient: httpClient);
 
         var gateway = Sys.ActorOf(SlackGatewayActor.CreateProps(deps), "slack-gw-recovery");
 
@@ -330,7 +304,7 @@ public sealed class SlackThreadBackfillIntegrationTests : TestKit, IAsyncDisposa
         var pipeline = Host.Services.GetRequiredService<SessionPipeline>();
         var httpClient = new HttpClient(_httpHandler);
 
-        var fetcher = new SlackThreadHistoryFetcher(
+        var fetcher = CreateFetcher(
             (channelId, threadTs, limit, cursor, ct) =>
             {
                 var ts = threadTs.Value;
@@ -353,37 +327,24 @@ public sealed class SlackThreadBackfillIntegrationTests : TestKit, IAsyncDisposa
                     ]
                 });
             },
-            new SlackChannelOptions { BotToken = new SensitiveString("xoxb-fake") },
-            httpClient,
-            new NullContentScanner(),
-            ToolAudienceProfileDefaults.CreateProfiles(),
-            TestSlackGatewayDeps.DefaultVisionCapableModel,
-            NullLogger<SlackThreadHistoryFetcher>.Instance,
-            Netclaw.Actors.Protocol.TestSessionStorageResolver.Instance);
+            httpClient, new NullContentScanner(), ToolAudienceProfileDefaults.CreateProfiles());
 
-        var deps = new SlackGatewayDependencies(
-            Pipeline: pipeline,
-            IngressGate: null,
-            ActorSystem: Sys,
-            TimeProvider: TimeProvider.System,
-            Options: new SlackChannelOptions
+        var deps = TestSlackGatewayDeps.Create(
+            _paths, _replyClient, pipeline,
+            options: new SlackChannelOptions
             {
                 Enabled = true,
                 MentionOnly = true,
                 AllowedChannelIds = ["C_RISK"],
                 BotToken = new SensitiveString("xoxb-fake-token")
             },
-            BotUserId: new SlackUserId("UBOT"),
-            DefaultChannelId: null,
-            ChannelRegistry: TestSlackGatewayDeps.DefaultChannelRegistry,
-            ReplyClient: _replyClient,
-            ContentScanner: new NullContentScanner(),
-            ThreadHistoryFetcher: fetcher,
-            AudienceProfiles: TestSlackGatewayDeps.DefaultAudienceProfiles,
-            ModelCapabilities: TestSlackGatewayDeps.DefaultVisionCapableModel,
-            StorageResolver: new Netclaw.Actors.Protocol.TestSessionStorageResolver(_paths),
-            HttpClient: httpClient,
-            PromptInjectionDetector: new ContainsIgnorePromptInjectionDetector());
+            ingressGate: null,
+            defaultChannelId: null,
+            audienceProfiles: TestSlackGatewayDeps.DefaultAudienceProfiles,
+            contentScanner: new NullContentScanner(),
+            promptInjectionDetector: new ContainsIgnorePromptInjectionDetector(),
+            threadHistoryFetcher: fetcher,
+            httpClient: httpClient);
 
         var gateway = Sys.ActorOf(SlackGatewayActor.CreateProps(deps), "slack-gw-risk-backfill");
 
@@ -427,7 +388,7 @@ public sealed class SlackThreadBackfillIntegrationTests : TestKit, IAsyncDisposa
         var pipeline = Host.Services.GetRequiredService<SessionPipeline>();
         var httpClient = new HttpClient(_httpHandler);
 
-        var fetcher = new SlackThreadHistoryFetcher(
+        var fetcher = CreateFetcher(
             (channelId, threadTs, limit, cursor, ct) =>
             {
                 var ts = threadTs.Value;
@@ -478,37 +439,24 @@ public sealed class SlackThreadBackfillIntegrationTests : TestKit, IAsyncDisposa
                     ]
                 });
             },
-            new SlackChannelOptions { BotToken = new SensitiveString("xoxb-fake") },
-            httpClient,
-            new NullContentScanner(),
-            ToolAudienceProfileDefaults.CreateProfiles(),
-            TestSlackGatewayDeps.DefaultVisionCapableModel,
-            NullLogger<SlackThreadHistoryFetcher>.Instance,
-            Netclaw.Actors.Protocol.TestSessionStorageResolver.Instance);
+            httpClient, new NullContentScanner(), ToolAudienceProfileDefaults.CreateProfiles());
 
-        var deps = new SlackGatewayDependencies(
-            Pipeline: pipeline,
-            IngressGate: null,
-            ActorSystem: Sys,
-            TimeProvider: TimeProvider.System,
-            Options: new SlackChannelOptions
+        var deps = TestSlackGatewayDeps.Create(
+            _paths, _replyClient, pipeline,
+            options: new SlackChannelOptions
             {
                 Enabled = true,
                 MentionOnly = true,
                 AllowedChannelIds = ["C_BOT_EXCLUDE"],
                 BotToken = new SensitiveString("xoxb-fake-token")
             },
-            BotUserId: new SlackUserId("UBOT"),
-            DefaultChannelId: null,
-            ChannelRegistry: TestSlackGatewayDeps.DefaultChannelRegistry,
-            ReplyClient: _replyClient,
-            ContentScanner: new NullContentScanner(),
-            HttpClient: httpClient,
-            ThreadHistoryFetcher: fetcher,
-            AudienceProfiles: TestSlackGatewayDeps.DefaultAudienceProfiles,
-            ModelCapabilities: TestSlackGatewayDeps.DefaultVisionCapableModel,
-            StorageResolver: new Netclaw.Actors.Protocol.TestSessionStorageResolver(_paths),
-            PromptInjectionDetector: SafePromptInjectionDetector.Instance);
+            ingressGate: null,
+            defaultChannelId: null,
+            audienceProfiles: TestSlackGatewayDeps.DefaultAudienceProfiles,
+            contentScanner: new NullContentScanner(),
+            promptInjectionDetector: SafePromptInjectionDetector.Instance,
+            threadHistoryFetcher: fetcher,
+            httpClient: httpClient);
 
         var gateway = Sys.ActorOf(SlackGatewayActor.CreateProps(deps), "slack-gw-bot-exclude");
 
@@ -563,7 +511,7 @@ public sealed class SlackThreadBackfillIntegrationTests : TestKit, IAsyncDisposa
         var pipeline = Host.Services.GetRequiredService<SessionPipeline>();
         var httpClient = new HttpClient(_httpHandler);
 
-        var fetcher = new SlackThreadHistoryFetcher(
+        var fetcher = CreateFetcher(
             (channelId, threadTs, limit, cursor, ct) =>
             {
                 var ts = threadTs.Value;
@@ -589,37 +537,24 @@ public sealed class SlackThreadBackfillIntegrationTests : TestKit, IAsyncDisposa
                     ]
                 });
             },
-            new SlackChannelOptions { BotToken = new SensitiveString("xoxb-fake") },
-            httpClient,
-            new NullContentScanner(),
-            ToolAudienceProfileDefaults.CreateProfiles(),
-            TestSlackGatewayDeps.DefaultVisionCapableModel,
-            NullLogger<SlackThreadHistoryFetcher>.Instance,
-            Netclaw.Actors.Protocol.TestSessionStorageResolver.Instance);
+            httpClient, new NullContentScanner(), ToolAudienceProfileDefaults.CreateProfiles());
 
-        var deps = new SlackGatewayDependencies(
-            Pipeline: pipeline,
-            IngressGate: null,
-            ActorSystem: Sys,
-            TimeProvider: TimeProvider.System,
-            Options: new SlackChannelOptions
+        var deps = TestSlackGatewayDeps.Create(
+            _paths, _replyClient, pipeline,
+            options: new SlackChannelOptions
             {
                 Enabled = true,
                 MentionOnly = true,
                 AllowedChannelIds = ["C_PROACTIVE"],
                 BotToken = new SensitiveString("xoxb-fake-token")
             },
-            BotUserId: new SlackUserId("UBOT"),
-            DefaultChannelId: null,
-            ChannelRegistry: TestSlackGatewayDeps.DefaultChannelRegistry,
-            ReplyClient: _replyClient,
-            ContentScanner: new NullContentScanner(),
-            HttpClient: httpClient,
-            ThreadHistoryFetcher: fetcher,
-            AudienceProfiles: TestSlackGatewayDeps.DefaultAudienceProfiles,
-            ModelCapabilities: TestSlackGatewayDeps.DefaultVisionCapableModel,
-            StorageResolver: new Netclaw.Actors.Protocol.TestSessionStorageResolver(_paths),
-            PromptInjectionDetector: SafePromptInjectionDetector.Instance);
+            ingressGate: null,
+            defaultChannelId: null,
+            audienceProfiles: TestSlackGatewayDeps.DefaultAudienceProfiles,
+            contentScanner: new NullContentScanner(),
+            promptInjectionDetector: SafePromptInjectionDetector.Instance,
+            threadHistoryFetcher: fetcher,
+            httpClient: httpClient);
 
         var gateway = Sys.ActorOf(SlackGatewayActor.CreateProps(deps), "slack-gw-proactive-root");
 
@@ -680,7 +615,7 @@ public sealed class SlackThreadBackfillIntegrationTests : TestKit, IAsyncDisposa
         // only the bot root; the re-armed hydration after the reply (fetch #2)
         // sees the root plus the reply. The binding actor serializes the two.
         var fetchCount = 0;
-        var fetcher = new SlackThreadHistoryFetcher(
+        var fetcher = CreateFetcher(
             (channelId, threadTs, limit, cursor, ct) =>
             {
                 var n = Interlocked.Increment(ref fetchCount);
@@ -704,20 +639,11 @@ public sealed class SlackThreadBackfillIntegrationTests : TestKit, IAsyncDisposa
                     Messages = messages
                 });
             },
-            new SlackChannelOptions { BotToken = new SensitiveString("xoxb-fake") },
-            httpClient,
-            new NullContentScanner(),
-            ToolAudienceProfileDefaults.CreateProfiles(),
-            TestSlackGatewayDeps.DefaultVisionCapableModel,
-            NullLogger<SlackThreadHistoryFetcher>.Instance,
-            Netclaw.Actors.Protocol.TestSessionStorageResolver.Instance);
+            httpClient, new NullContentScanner(), ToolAudienceProfileDefaults.CreateProfiles());
 
-        var deps = new SlackGatewayDependencies(
-            Pipeline: pipeline,
-            IngressGate: null,
-            ActorSystem: Sys,
-            TimeProvider: TimeProvider.System,
-            Options: new SlackChannelOptions
+        var deps = TestSlackGatewayDeps.Create(
+            _paths, _replyClient, pipeline,
+            options: new SlackChannelOptions
             {
                 Enabled = true,
                 MentionOnly = true,
@@ -728,17 +654,13 @@ public sealed class SlackThreadBackfillIntegrationTests : TestKit, IAsyncDisposa
                 AllowedUserIds = ["U_REPLIER"],
                 BotToken = new SensitiveString("xoxb-fake-token")
             },
-            BotUserId: new SlackUserId("UBOT"),
-            DefaultChannelId: null,
-            ChannelRegistry: TestSlackGatewayDeps.DefaultChannelRegistry,
-            ReplyClient: _replyClient,
-            ContentScanner: new NullContentScanner(),
-            HttpClient: httpClient,
-            ThreadHistoryFetcher: fetcher,
-            AudienceProfiles: TestSlackGatewayDeps.DefaultAudienceProfiles,
-            ModelCapabilities: TestSlackGatewayDeps.DefaultVisionCapableModel,
-            StorageResolver: new Netclaw.Actors.Protocol.TestSessionStorageResolver(_paths),
-            PromptInjectionDetector: SafePromptInjectionDetector.Instance);
+            ingressGate: null,
+            defaultChannelId: null,
+            audienceProfiles: TestSlackGatewayDeps.DefaultAudienceProfiles,
+            contentScanner: new NullContentScanner(),
+            promptInjectionDetector: SafePromptInjectionDetector.Instance,
+            threadHistoryFetcher: fetcher,
+            httpClient: httpClient);
 
         var gateway = Sys.ActorOf(SlackGatewayActor.CreateProps(deps), "slack-gw-rearm");
 
@@ -794,39 +716,26 @@ public sealed class SlackThreadBackfillIntegrationTests : TestKit, IAsyncDisposa
         var pipeline = Host.Services.GetRequiredService<SessionPipeline>();
         var httpClient = new HttpClient(_httpHandler);
 
-        var fetcher = new SlackThreadHistoryFetcher(
+        var fetcher = CreateFetcher(
             FakeRepliesFetcher,
-            new SlackChannelOptions { BotToken = new SensitiveString("xoxb-fake") },
-            httpClient,
-            new NullContentScanner(),
-            ToolAudienceProfileDefaults.CreateProfiles(),
-            TestSlackGatewayDeps.DefaultVisionCapableModel,
-            NullLogger<SlackThreadHistoryFetcher>.Instance,
-            Netclaw.Actors.Protocol.TestSessionStorageResolver.Instance);
+            httpClient, new NullContentScanner(), ToolAudienceProfileDefaults.CreateProfiles());
 
-        var deps = new SlackGatewayDependencies(
-            Pipeline: pipeline,
-            IngressGate: null,
-            ActorSystem: Sys,
-            TimeProvider: TimeProvider.System,
-            Options: new SlackChannelOptions
+        var deps = TestSlackGatewayDeps.Create(
+            _paths, _replyClient, pipeline,
+            options: new SlackChannelOptions
             {
                 Enabled = true,
                 MentionOnly = true,
                 AllowedChannelIds = ["C_STALE"],
                 BotToken = new SensitiveString("xoxb-fake-token")
             },
-            BotUserId: new SlackUserId("UBOT"),
-            DefaultChannelId: null,
-            ChannelRegistry: TestSlackGatewayDeps.DefaultChannelRegistry,
-            ReplyClient: _replyClient,
-            ContentScanner: new NullContentScanner(),
-            HttpClient: httpClient,
-            ThreadHistoryFetcher: fetcher,
-            AudienceProfiles: TestSlackGatewayDeps.DefaultAudienceProfiles,
-            ModelCapabilities: TestSlackGatewayDeps.DefaultVisionCapableModel,
-            StorageResolver: new Netclaw.Actors.Protocol.TestSessionStorageResolver(_paths),
-            PromptInjectionDetector: SafePromptInjectionDetector.Instance);
+            ingressGate: null,
+            defaultChannelId: null,
+            audienceProfiles: TestSlackGatewayDeps.DefaultAudienceProfiles,
+            contentScanner: new NullContentScanner(),
+            promptInjectionDetector: SafePromptInjectionDetector.Instance,
+            threadHistoryFetcher: fetcher,
+            httpClient: httpClient);
 
         var gateway = Sys.ActorOf(SlackGatewayActor.CreateProps(deps), "slack-gw-stale-ordering");
 
@@ -893,9 +802,14 @@ public sealed class SlackThreadBackfillIntegrationTests : TestKit, IAsyncDisposa
                     .OfType<TextContent>().Any(content => content.Text.Contains("after stale sentinel", StringComparison.Ordinal)) == true),
             cancellationToken: TestContext.Current.CancellationToken);
         Assert.Equal(callsBeforeStale + 1, _chatClient.CallCount);
-        Assert.DoesNotContain(_chatClient.ReceivedMessagesByCall, messages =>
-            messages.LastOrDefault(message => message.Role == AiChatRole.User)?.Contents
-                .OfType<TextContent>().Any(content => content.Text.Contains("stale event", StringComparison.Ordinal)) == true);
+        // The stale event and the sentinel can join one batch, and the call count then stays correct. So check every
+        // user message of every call, and not only the last one.
+        Assert.DoesNotContain(
+            _chatClient.ReceivedMessagesByCall
+                .SelectMany(messages => messages)
+                .Where(message => message.Role == AiChatRole.User)
+                .SelectMany(message => message.Contents.OfType<TextContent>()),
+            content => content.Text.Contains("stale event", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -906,7 +820,7 @@ public sealed class SlackThreadBackfillIntegrationTests : TestKit, IAsyncDisposa
         var profiles = ToolAudienceProfileDefaults.CreateProfiles();
         profiles.Public.ChannelAttachments = ToolAudienceProfileDefaults.CreatePublicChannelAttachments();
 
-        var fetcher = new SlackThreadHistoryFetcher(
+        var fetcher = CreateFetcher(
             (channelId, threadTs, limit, cursor, ct) =>
             {
                 var ts = threadTs.Value;
@@ -940,20 +854,11 @@ public sealed class SlackThreadBackfillIntegrationTests : TestKit, IAsyncDisposa
                     ]
                 });
             },
-            new SlackChannelOptions { BotToken = new SensitiveString("xoxb-fake") },
-            httpClient,
-            new NullContentScanner(),
-            profiles,
-            TestSlackGatewayDeps.DefaultVisionCapableModel,
-            NullLogger<SlackThreadHistoryFetcher>.Instance,
-            Netclaw.Actors.Protocol.TestSessionStorageResolver.Instance);
+            httpClient, new NullContentScanner(), profiles);
 
-        var deps = new SlackGatewayDependencies(
-            Pipeline: pipeline,
-            IngressGate: null,
-            ActorSystem: Sys,
-            TimeProvider: TimeProvider.System,
-            Options: new SlackChannelOptions
+        var deps = TestSlackGatewayDeps.Create(
+            _paths, _replyClient, pipeline,
+            options: new SlackChannelOptions
             {
                 Enabled = true,
                 MentionOnly = true,
@@ -964,17 +869,13 @@ public sealed class SlackThreadBackfillIntegrationTests : TestKit, IAsyncDisposa
                 },
                 BotToken = new SensitiveString("xoxb-fake-token")
             },
-            BotUserId: new SlackUserId("UBOT"),
-            DefaultChannelId: null,
-            ChannelRegistry: TestSlackGatewayDeps.DefaultChannelRegistry,
-            ReplyClient: _replyClient,
-            ContentScanner: new NullContentScanner(),
-            HttpClient: httpClient,
-            ThreadHistoryFetcher: fetcher,
-            AudienceProfiles: profiles,
-            ModelCapabilities: TestSlackGatewayDeps.DefaultVisionCapableModel,
-            StorageResolver: new Netclaw.Actors.Protocol.TestSessionStorageResolver(_paths),
-            PromptInjectionDetector: SafePromptInjectionDetector.Instance);
+            ingressGate: null,
+            defaultChannelId: null,
+            audienceProfiles: profiles,
+            contentScanner: new NullContentScanner(),
+            promptInjectionDetector: SafePromptInjectionDetector.Instance,
+            threadHistoryFetcher: fetcher,
+            httpClient: httpClient);
 
         var gateway = Sys.ActorOf(SlackGatewayActor.CreateProps(deps), "slack-gw-backfill-public-doc");
 
@@ -1031,27 +932,18 @@ public sealed class SlackThreadBackfillIntegrationTests : TestKit, IAsyncDisposa
         var httpClient = new HttpClient(_httpHandler);
 
         var fetchCount = 0;
-        var countingFetcher = new SlackThreadHistoryFetcher(
+        var countingFetcher = CreateFetcher(
             (channelId, threadTs, limit, cursor, ct) =>
             {
                 if (Interlocked.Increment(ref fetchCount) == 1)
                     return Task.FromResult(new SlackNet.WebApi.ConversationMessagesResponse { Messages = [] });
                 return FakeRepliesFetcher(channelId, threadTs, limit, cursor, ct);
             },
-            new SlackChannelOptions { BotToken = new SensitiveString("xoxb-fake") },
-            httpClient,
-            new NullContentScanner(),
-            ToolAudienceProfileDefaults.CreateProfiles(),
-            TestSlackGatewayDeps.DefaultVisionCapableModel,
-            NullLogger<SlackThreadHistoryFetcher>.Instance,
-            Netclaw.Actors.Protocol.TestSessionStorageResolver.Instance);
+            httpClient, new NullContentScanner(), ToolAudienceProfileDefaults.CreateProfiles());
 
-        var deps = new SlackGatewayDependencies(
-            Pipeline: pipeline,
-            IngressGate: null,
-            ActorSystem: Sys,
-            TimeProvider: TimeProvider.System,
-            Options: new SlackChannelOptions
+        var deps = TestSlackGatewayDeps.Create(
+            _paths, _replyClient, pipeline,
+            options: new SlackChannelOptions
             {
                 Enabled = true,
                 MentionOnly = true,
@@ -1059,17 +951,13 @@ public sealed class SlackThreadBackfillIntegrationTests : TestKit, IAsyncDisposa
                 MentionRequiredInThreadByChannel = new(StringComparer.Ordinal) { ["C_TAP"] = true },
                 BotToken = new SensitiveString("xoxb-fake-token")
             },
-            BotUserId: new SlackUserId("UBOT"),
-            DefaultChannelId: null,
-            ChannelRegistry: TestSlackGatewayDeps.DefaultChannelRegistry,
-            ReplyClient: _replyClient,
-            ContentScanner: new NullContentScanner(),
-            HttpClient: httpClient,
-            ThreadHistoryFetcher: countingFetcher,
-            AudienceProfiles: TestSlackGatewayDeps.DefaultAudienceProfiles,
-            ModelCapabilities: TestSlackGatewayDeps.DefaultVisionCapableModel,
-            StorageResolver: new Netclaw.Actors.Protocol.TestSessionStorageResolver(_paths),
-            PromptInjectionDetector: SafePromptInjectionDetector.Instance);
+            ingressGate: null,
+            defaultChannelId: null,
+            audienceProfiles: TestSlackGatewayDeps.DefaultAudienceProfiles,
+            contentScanner: new NullContentScanner(),
+            promptInjectionDetector: SafePromptInjectionDetector.Instance,
+            threadHistoryFetcher: countingFetcher,
+            httpClient: httpClient);
 
         var gateway = Sys.ActorOf(SlackGatewayActor.CreateProps(deps), "slack-gw-tap-rehydrate");
 
@@ -1117,6 +1005,21 @@ public sealed class SlackThreadBackfillIntegrationTests : TestKit, IAsyncDisposa
             Assert.Equal(3, Volatile.Read(ref fetchCount));
         }, duration: TimeSpan.FromSeconds(10), cancellationToken: TestContext.Current.CancellationToken);
     }
+
+    private static SlackThreadHistoryFetcher CreateFetcher(
+        SlackThreadHistoryFetcher.RepliesFetcher replies,
+        HttpClient httpClient,
+        IContentScanner contentScanner,
+        ToolAudienceProfiles audienceProfiles)
+        => new(
+            replies,
+            new SlackChannelOptions { BotToken = new SensitiveString("xoxb-fake") },
+            httpClient,
+            contentScanner,
+            audienceProfiles,
+            TestSlackGatewayDeps.DefaultVisionCapableModel,
+            NullLogger<SlackThreadHistoryFetcher>.Instance,
+            Netclaw.Actors.Protocol.TestSessionStorageResolver.Instance);
 
     // --- Fake replies fetcher ---
 
@@ -1187,7 +1090,6 @@ public sealed class SlackThreadBackfillIntegrationTests : TestKit, IAsyncDisposa
     private sealed class FakeSlackFileHandler : DelegatingHandler
     {
         private int _requestCount;
-        public int RequestCount => _requestCount;
 
         protected override Task<HttpResponseMessage> SendAsync(
             HttpRequestMessage request, CancellationToken cancellationToken)

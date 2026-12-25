@@ -144,18 +144,6 @@ public class GetReminderHistoryToolTests : TestKit, IAsyncDisposable
             new TestToolExecutionContextOptions { Audience = TrustAudience.Personal });
 
     [Fact]
-    public async Task Returns_empty_message_for_unknown_reminder_id()
-    {
-        var tool = await GetToolAsync();
-
-        var result = await tool.ExecuteAsync(
-            new Dictionary<string, object?> { ["ReminderId"] = "no-such-reminder" }, CreateContext(), TestContext.Current.CancellationToken);
-
-        Assert.Contains("No execution history found", result);
-        Assert.Contains("no-such-reminder", result);
-    }
-
-    [Fact]
     public async Task Returns_formatted_history_for_existing_reminder()
     {
         var tool = await GetToolAsync();
@@ -220,7 +208,6 @@ public class GetReminderHistoryToolTests : TestKit, IAsyncDisposable
         Assert.Contains("status:      failed", result);
         Assert.Contains("Notification tool returned an unspecified error.", result);
     }
-
     [Fact]
     public async Task Denied_run_is_shown_as_denied()
     {
@@ -240,6 +227,7 @@ public class GetReminderHistoryToolTests : TestKit, IAsyncDisposable
 
         Assert.Contains("status:      denied", result);
     }
+
 
     /// <summary>
     /// Fails any call — this suite never re-enters a session, so the pipeline

@@ -149,37 +149,6 @@ public sealed class OpenAiCompatibleHttpTests
     [Theory]
     [InlineData("test-key", "Bearer test-key")]
     [InlineData(null, null)]
-    public async Task ModelsClient_UsesConfiguredBearerHeader(
-        string? apiKey,
-        string? expectedAuthorization)
-    {
-        string? authorization = null;
-        using var handler = new FakeHttpMessageHandler(request =>
-        {
-            authorization = request.Headers.Authorization?.ToString();
-            return FakeHttpMessageHandler.JsonResponse(new
-            {
-                data = new[] { new { id = "test-model" } }
-            });
-        });
-        using var httpClient = new HttpClient(handler)
-        {
-            BaseAddress = new Uri("https://gateway.example.test")
-        };
-        var endpoint = OpenAiCompatibleEndpoint.FromBaseUrl(
-            "https://gateway.example.test/v1",
-            apiKey);
-        var client = new OpenAiCompatibleModelsClient(httpClient, endpoint);
-
-        var models = await client.ListModelIdsAsync(TestContext.Current.CancellationToken);
-
-        Assert.Equal(["test-model"], models);
-        Assert.Equal(expectedAuthorization, authorization);
-    }
-
-    [Theory]
-    [InlineData("test-key", "Bearer test-key")]
-    [InlineData(null, null)]
     public async Task CapabilityResolver_UsesConfiguredBearerHeaderForBothRequests(
         string? apiKey,
         string? expectedAuthorization)

@@ -164,7 +164,6 @@ internal abstract class ChannelSessionBindingActor<TPromptId> : ReceivePersisten
     protected virtual void BeforeDrain() { }
     protected virtual void BeforePipelineReinitialize() { }
     protected abstract TimeSpan InitializationTimeout { get; }
-    protected abstract void PersistCursor(CursorAdvanced value, Action<CursorAdvanced> apply);
     protected virtual Task PostPromptUnavailableNoticeAsync(ToolInteractionRequest request) => Task.CompletedTask;
 
     protected override void PreStart()
@@ -482,7 +481,12 @@ internal abstract class ChannelSessionBindingActor<TPromptId> : ReceivePersisten
             _log.Debug("Session cursor did not advance session={Session} postId={PostId}", _sessionId.Value, candidate);
             return;
         }
-        PersistCursor(new CursorAdvanced(candidate), ApplyCursorAdvanced);
+
+        // Invariant: an older event must stay stale between the turn end and the durable cursor write. The turn end
+        // clears the pending cursor, and only the journal callback moves _cursor. Persist stashes each command until
+        // that callback, so no command reads the old cursor. PersistAsync does not stash: an older event then passes
+        // IsStaleCursor, and a mention adopts history that the session already has.
+        Persist(new CursorAdvanced(candidate), ApplyCursorAdvanced);
     }
 
     protected bool IsStaleCursor(string? candidate)

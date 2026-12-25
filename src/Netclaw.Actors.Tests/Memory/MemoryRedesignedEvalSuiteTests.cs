@@ -118,7 +118,7 @@ public sealed class MemoryRedesignedEvalSuiteTests : IAsyncDisposable
 
         await _store.ApplyCurationBatchAsync("cp-formation-iah", gateResult.MemoryOperations, TestContext.Current.CancellationToken);
 
-        var stored = await _store.SearchAutoRecallDocumentsAsync("airport IAH fly", 5, ct: TestContext.Current.CancellationToken);
+        var stored = await _store.SearchByPlanAsync(["airport", "IAH", "fly"], ["durable_fact"], 5, TrustBoundary.TrustedInstanceValue, TrustAudience.Personal, false, TestContext.Current.CancellationToken);
         var storedDoc = Assert.Single(stored, x => x.Title == "Travel Profile: Primary Origin Airport");
         Assert.Contains("IAH", storedDoc.AliasesJson ?? string.Empty, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("travel_profile", storedDoc.FacetsJson ?? string.Empty, StringComparison.OrdinalIgnoreCase);
@@ -180,7 +180,7 @@ public sealed class MemoryRedesignedEvalSuiteTests : IAsyncDisposable
 
         await _store.ApplyCurationBatchAsync("cp-formation-united", gateResult.MemoryOperations, TestContext.Current.CancellationToken);
 
-        var stored = await _store.SearchAutoRecallDocumentsAsync("airline United status", 5, ct: TestContext.Current.CancellationToken);
+        var stored = await _store.SearchByPlanAsync(["airline", "United", "status"], ["durable_fact"], 5, TrustBoundary.TrustedInstanceValue, TrustAudience.Personal, false, TestContext.Current.CancellationToken);
         var storedDoc = Assert.Single(stored, x => x.Title == "Travel Profile: Preferred Airline");
         Assert.Contains("United Airlines", storedDoc.AliasesJson ?? string.Empty, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("travel_profile", storedDoc.FacetsJson ?? string.Empty, StringComparison.OrdinalIgnoreCase);
@@ -364,7 +364,7 @@ public sealed class MemoryRedesignedEvalSuiteTests : IAsyncDisposable
         var now = _timeProvider.GetUtcNow().ToUnixTimeMilliseconds();
         var gate = new MemoryProposalGate();
 
-        var accepted = gate.Accept(
+        var accepted = gate.Evaluate(
         [
             MemoryProposalTestFactory.FromWire(
                 "upsert_document",
@@ -405,7 +405,7 @@ public sealed class MemoryRedesignedEvalSuiteTests : IAsyncDisposable
                 null,
                 "project fact")
         ],
-        now);
+        now).MemoryOperations;
 
         await _store.ApplyCurationBatchAsync("cp-eval-3", accepted, CancellationToken.None);
         var items = await _store.SearchByPlanAsync(["deploys", "east-2"], ["durable_fact"], 5, TrustBoundary.TrustedInstanceValue, TrustAudience.Public, false, TestContext.Current.CancellationToken);
@@ -483,7 +483,7 @@ public sealed class MemoryRedesignedEvalSuiteTests : IAsyncDisposable
             _timeProvider,
             sessionTuning: new SessionTuning());
 
-        var acceptedFact = proposalGate.Accept(
+        var acceptedFact = proposalGate.Evaluate(
         [
             MemoryProposalTestFactory.FromWire(
                 "upsert_document",
@@ -505,7 +505,7 @@ public sealed class MemoryRedesignedEvalSuiteTests : IAsyncDisposable
                 null,
                 "strong user assertion")
         ],
-        now);
+        now).MemoryOperations;
         await _store.ApplyCurationBatchAsync("cp-report-1", acceptedFact, CancellationToken.None);
 
         await _store.ApplyCurationBatchAsync(

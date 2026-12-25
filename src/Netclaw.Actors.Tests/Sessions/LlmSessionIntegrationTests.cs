@@ -80,12 +80,7 @@ public class LlmSessionIntegrationTests : LlmSessionTestBase
             ReceivedAt = _timeProvider.GetUtcNow()
         };
 
-        await manager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Finish the operator task",
-            Source = source
-        }, TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Finish the operator task", source);
 
         await subscriber.FishForMessageAsync<TurnCompleted>(
             _ => true,
@@ -93,12 +88,7 @@ public class LlmSessionIntegrationTests : LlmSessionTestBase
             cancellationToken: TestContext.Current.CancellationToken);
         var callCount = _fakeChatClient.CallCount;
 
-        var duplicateAck = await manager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Finish the operator task",
-            Source = source
-        }, TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
+        var duplicateAck = await SendAsync(sessionId, "Finish the operator task", source);
 
         Assert.Equal(sessionId, duplicateAck.SessionId);
         await subscriber.ExpectNoMsgAsync(
@@ -205,41 +195,29 @@ public class LlmSessionIntegrationTests : LlmSessionTestBase
     public async Task Session_emits_one_payload_free_tool_exposure_diagnostic()
     {
         var sessionId = new SessionId("signalr/tool-exposure-test");
-        var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("tool-exposure-probe");
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.TextOnly
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(
-            cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.TextOnly);
 
         await EventFilter.Info(
                 message: "Session tool exposure core=2 deferredVisible=1 loaded=0")
             .ExpectAsync(1, async () =>
             {
-                await sessionManager.Ask<CommandAck>(new SendUserMessage
+                await SendAsync(sessionId, "private-payload-marker", new MessageSource
                 {
-                    SessionId = sessionId,
-                    Content = "private-payload-marker",
-                    Source = new MessageSource
-                    {
-                        ChannelType = ChannelType.SignalR,
-                        SenderId = new SenderId("synthetic-operator"),
-                        ChannelId = "synthetic-channel",
-                        MessageId = "synthetic-message",
-                        TurnId = new Netclaw.Actors.Protocol.TurnId("synthetic-turn"),
-                        Audience = TrustAudience.Personal,
-                        Boundary = TrustBoundary.Personal,
-                        Principal = PrincipalClassification.Operator,
-                        Provenance = new SourceProvenance(
-                            TransportAuthenticity.Verified,
-                            PayloadTaint.Trusted),
-                        ReceivedAt = _timeProvider.GetUtcNow()
-                    }
-                }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
+                    ChannelType = ChannelType.SignalR,
+                    SenderId = new SenderId("synthetic-operator"),
+                    ChannelId = "synthetic-channel",
+                    MessageId = "synthetic-message",
+                    TurnId = new Netclaw.Actors.Protocol.TurnId("synthetic-turn"),
+                    Audience = TrustAudience.Personal,
+                    Boundary = TrustBoundary.Personal,
+                    Principal = PrincipalClassification.Operator,
+                    Provenance = new SourceProvenance(
+                        TransportAuthenticity.Verified,
+                        PayloadTaint.Trusted),
+                    ReceivedAt = _timeProvider.GetUtcNow()
+                });
 
                 await subscriber.ExpectMsgAsync<TextOutput>(
                     TimeSpan.FromSeconds(3),
@@ -308,37 +286,26 @@ public class LlmSessionIntegrationTests : LlmSessionTestBase
     public async Task Slack_source_rebuilds_system_prompt_with_team_audience_on_first_turn()
     {
         var sessionId = new SessionId("C1234567890/1712700000.000500");
-        var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("slack-audience-probe");
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.TextOnly
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.TextOnly);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
+        await SendAsync(sessionId, "hello from slack", new MessageSource
         {
-            SessionId = sessionId,
-            Content = "hello from slack",
-            Source = new MessageSource
+            ChannelType = ChannelType.Slack,
+            SenderId = new SenderId("U123"),
+            ChannelId = "C1234567890",
+            MessageId = "evt-1",
+            TurnId = new Netclaw.Actors.Protocol.TurnId("turn-1"),
+            Audience = TrustAudience.Team,
+            Boundary = SecurityPolicyDefaults.ResolveBoundaryFromAudience(TrustAudience.Team),
+            Principal = PrincipalClassification.TrustedInternal,
+            Provenance = new SourceProvenance(TransportAuthenticity.Verified, PayloadTaint.Trusted)
             {
-                ChannelType = ChannelType.Slack,
-                SenderId = new SenderId("U123"),
-                ChannelId = "C1234567890",
-                MessageId = "evt-1",
-                TurnId = new Netclaw.Actors.Protocol.TurnId("turn-1"),
-                Audience = TrustAudience.Team,
-                Boundary = SecurityPolicyDefaults.ResolveBoundaryFromAudience(TrustAudience.Team),
-                Principal = PrincipalClassification.TrustedInternal,
-                Provenance = new SourceProvenance(TransportAuthenticity.Verified, PayloadTaint.Trusted)
-                {
-                    SourceKind = new Netclaw.Actors.Channels.SourceKind("slack")
-                },
-                ReceivedAt = _timeProvider.GetUtcNow()
-            }
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
+                SourceKind = new Netclaw.Actors.Channels.SourceKind("slack")
+            },
+            ReceivedAt = _timeProvider.GetUtcNow()
+        });
 
         await subscriber.ExpectMsgAsync<TextOutput>(TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
 
@@ -354,21 +321,11 @@ public class LlmSessionIntegrationTests : LlmSessionTestBase
     public async Task SendUserMessage_delivers_TextOutput_and_TurnCompleted()
     {
         var sessionId = new SessionId("test-channel/test-thread");
-        var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("adapter-probe");
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.TextOnly
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken); // Drain subscriber notification
+        await JoinAsync(subscriber, sessionId, OutputFilter.TextOnly);
 
-        var ack = await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Hello, Netclaw!"
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
+        var ack = await SendAsync(sessionId, "Hello, Netclaw!", null);
         Assert.Equal(sessionId, ack.SessionId);
 
         // Subscriber receives typed output events
@@ -391,21 +348,11 @@ public class LlmSessionIntegrationTests : LlmSessionTestBase
             _fakeChatClient.PlannedResponses.Enqueue([]);
 
         var sessionId = new SessionId("test-channel/pre-tool-empty");
-        var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("pre-tool-empty-sub");
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Please answer"
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Please answer", null);
 
         var error = await subscriber.ExpectMsgAsync<ErrorOutput>(TimeSpan.FromSeconds(6), cancellationToken: TestContext.Current.CancellationToken);
         Assert.Equal(sessionId, error.SessionId);
@@ -415,11 +362,7 @@ public class LlmSessionIntegrationTests : LlmSessionTestBase
         var completed = await subscriber.ExpectMsgAsync<TurnCompleted>(TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
         Assert.Equal(sessionId, completed.SessionId);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Try again"
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Try again", null);
 
         var text = await subscriber.ExpectMsgAsync<TextOutput>(TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
         Assert.Contains("[fake] Response #7", text.Text, StringComparison.OrdinalIgnoreCase);
@@ -441,21 +384,11 @@ public class LlmSessionIntegrationTests : LlmSessionTestBase
             _fakeChatClient.PlannedResponses.Enqueue([]);
 
         var sessionId = new SessionId("test-channel/post-tool-empty");
-        var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("post-tool-empty-sub");
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Search for something"
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Search for something", null);
 
         await subscriber.ExpectMsgAsync<ToolCallOutput>(TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
         await subscriber.ExpectMsgAsync<ToolResultOutput>(TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
@@ -465,11 +398,7 @@ public class LlmSessionIntegrationTests : LlmSessionTestBase
 
         await subscriber.ExpectMsgAsync<TurnCompleted>(TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Try again after the failure"
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Try again after the failure", null);
 
         var text = await subscriber.ExpectMsgAsync<TextOutput>(TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
         Assert.Contains("[fake] Response #11", text.Text, StringComparison.OrdinalIgnoreCase);
@@ -485,11 +414,7 @@ public class LlmSessionIntegrationTests : LlmSessionTestBase
 
         await JoinSessionAsync(sessionManager, subscriber, sessionId);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Say hello"
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Say hello", null);
 
         await subscriber.ExpectMsgAsync<TextOutput>(TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
         var completed = await subscriber.ExpectMsgAsync<TurnCompleted>(TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
@@ -522,20 +447,12 @@ public class LlmSessionIntegrationTests : LlmSessionTestBase
 
         await JoinSessionAsync(sessionManager, subscriber, sessionId);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "first"
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "first", null);
 
         await subscriber.ExpectMsgAsync<TextOutput>(TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
         var firstCompleted = await subscriber.ExpectMsgAsync<TurnCompleted>(TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "second"
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "second", null);
 
         await subscriber.ExpectMsgAsync<TextOutput>(TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
         await subscriber.ExpectMsgAsync<TurnCompleted>(TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
@@ -561,11 +478,7 @@ public class LlmSessionIntegrationTests : LlmSessionTestBase
 
         await JoinSessionAsync(sessionManager, subscriber, sessionId);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "first"
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "first", null);
 
         await subscriber.ExpectMsgAsync<TextOutput>(TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
         var firstCompleted = await subscriber.ExpectMsgAsync<TurnCompleted>(TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
@@ -573,11 +486,7 @@ public class LlmSessionIntegrationTests : LlmSessionTestBase
         var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _fakeChatClient.NextResponseGate = gate;
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "second"
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "second", null);
 
         sessionManager.Tell(new DeliveryFailed
         {
@@ -605,11 +514,7 @@ public class LlmSessionIntegrationTests : LlmSessionTestBase
 
         await JoinSessionAsync(sessionManager, subscriber, sessionId);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "first"
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "first", null);
 
         await subscriber.ExpectMsgAsync<TextOutput>(TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
         var completed = await subscriber.ExpectMsgAsync<TurnCompleted>(TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
@@ -650,11 +555,7 @@ public class LlmSessionIntegrationTests : LlmSessionTestBase
 
         await JoinSessionAsync(sessionManager, subscriber, sessionId);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Say hello"
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Say hello", null);
 
         await subscriber.ExpectMsgAsync<TextOutput>(TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
         var completed = await subscriber.ExpectMsgAsync<TurnCompleted>(TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
@@ -673,11 +574,7 @@ public class LlmSessionIntegrationTests : LlmSessionTestBase
         await subscriber.ExpectNoMsgAsync(TimeSpan.FromMilliseconds(300), cancellationToken: TestContext.Current.CancellationToken);
 
         // On the next user message, the LLM should see the transport failure nudge
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Are you there?"
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Are you there?", null);
 
         await subscriber.ExpectMsgAsync<TextOutput>(TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
         await subscriber.ExpectMsgAsync<TurnCompleted>(TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
@@ -693,37 +590,17 @@ public class LlmSessionIntegrationTests : LlmSessionTestBase
     {
         _fakeChatClient.IncludeThinking = true;
         var sessionId = new SessionId("test-channel/filter-test");
-        var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var textOnlySub = CreateTestProbe("text-only");
         var textAndUsageSub = CreateTestProbe("text-usage");
         var fullSub = CreateTestProbe("full");
 
         // Three subscribers with different filter bitmasks — sequential Ask
         // ensures each join is fully processed before the next
-        await sessionManager.Ask<SessionJoined>(new JoinSession(textOnlySub)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.TextOnly
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
-        await textOnlySub.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken); // Drain subscriber notification
-        await sessionManager.Ask<SessionJoined>(new JoinSession(textAndUsageSub)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.TextAndUsage
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
-        await textAndUsageSub.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken); // Drain subscriber notification
-        await sessionManager.Ask<SessionJoined>(new JoinSession(fullSub)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
-        await fullSub.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken); // Drain subscriber notification
+        await JoinAsync(textOnlySub, sessionId, OutputFilter.TextOnly);
+        await JoinAsync(textAndUsageSub, sessionId, OutputFilter.TextAndUsage);
+        await JoinAsync(fullSub, sessionId, OutputFilter.Full);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Think about this"
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Think about this", null);
 
         // TextOnly: TextOutput + TurnCompleted (lifecycle always delivered)
         await textOnlySub.ExpectMsgAsync<TextOutput>(TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
@@ -752,34 +629,15 @@ public class LlmSessionIntegrationTests : LlmSessionTestBase
     {
         var session1 = new SessionId("channel-A/thread-1");
         var session2 = new SessionId("channel-B/thread-2");
-        var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var sub1 = CreateTestProbe("adapter-1");
         var sub2 = CreateTestProbe("adapter-2");
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(sub1)
-        {
-            SessionId = session1,
-            Filter = OutputFilter.TextOnly
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
-        await sub1.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken); // Drain subscriber notification
-        await sessionManager.Ask<SessionJoined>(new JoinSession(sub2)
-        {
-            SessionId = session2,
-            Filter = OutputFilter.TextOnly
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
-        await sub2.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken); // Drain subscriber notification
+        await JoinAsync(sub1, session1, OutputFilter.TextOnly);
+        await JoinAsync(sub2, session2, OutputFilter.TextOnly);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = session1,
-            Content = "Message for session 1",
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
+        await SendAsync(session1, "Message for session 1", null);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = session2,
-            Content = "Message for session 2"
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
+        await SendAsync(session2, "Message for session 2", null);
 
         // Each subscriber only gets its own session's output
         var text1 = await sub1.ExpectMsgAsync<TextOutput>(TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
@@ -803,7 +661,6 @@ public class LlmSessionIntegrationTests : LlmSessionTestBase
         var firstResponseGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _fakeChatClient.NextResponseGate = firstResponseGate;
         var sessionId = new SessionId("channel-C/thread-3");
-        var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("adapter-batch");
         (string Content, TrustAudience Audience)[] queued = mixedAuthority
             ?
@@ -823,34 +680,21 @@ public class LlmSessionIntegrationTests : LlmSessionTestBase
             ? [["Personal buffer one"], ["Public buffer"], ["Personal buffer two"]]
             : [["Second message", "Third message"]];
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.TextOnly
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken); // Drain subscriber notification
+        await JoinAsync(subscriber, sessionId, OutputFilter.TextOnly);
 
         // Act
         try
         {
-            var ack1 = await sessionManager.Ask<CommandAck>(new SendUserMessage
-            {
-                SessionId = sessionId,
-                Content = "First message",
-                Source = mixedAuthority ? SourceFor("first", TrustAudience.Personal) : null
-            }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
+            var ack1 = await SendAsync(
+                sessionId, "First message", mixedAuthority ? SourceFor("first", TrustAudience.Personal) : null);
             Assert.Equal(sessionId, ack1.SessionId);
             await _fakeChatClient.FirstCallEntered.Task.WaitAsync(
                 TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
 
             foreach (var (content, audience) in queued)
             {
-                await sessionManager.Ask<CommandAck>(new SendUserMessage
-                {
-                    SessionId = sessionId,
-                    Content = content,
-                    Source = mixedAuthority ? SourceFor(content.Replace(' ', '-'), audience) : null
-                }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
+                await SendAsync(
+                    sessionId, content, mixedAuthority ? SourceFor(content.Replace(' ', '-'), audience) : null);
             }
             firstResponseGate.TrySetResult();
 
@@ -900,21 +744,11 @@ public class LlmSessionIntegrationTests : LlmSessionTestBase
     public async Task Initial_model_call_contains_core_tools_but_not_deferred_tools()
     {
         var sessionId = new SessionId("channel-discovery/core-contract");
-        var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("core-contract-sub");
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Use the initial tool set"
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Use the initial tool set", null);
 
         await subscriber.ExpectMsgAsync<TextOutput>(TimeSpan.FromSeconds(6), cancellationToken: TestContext.Current.CancellationToken);
         await subscriber.ExpectMsgAsync<TurnCompleted>(TimeSpan.FromSeconds(6), cancellationToken: TestContext.Current.CancellationToken);
@@ -955,14 +789,9 @@ public class LlmSessionIntegrationTests : LlmSessionTestBase
         }
         _fakeChatClient.PlannedResponses.Enqueue([new TextContent("Done.")]);
         var sessionId = new SessionId($"cause-repair/{failures}");
-        var manager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe();
-        await manager.Ask<SessionJoined>(new JoinSession(subscriber)
-            { SessionId = sessionId, Filter = OutputFilter.Full }, TimeSpan.FromSeconds(3),
-            cancellationToken: TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
-        await manager.Ask<CommandAck>(new SendUserMessage { SessionId = sessionId, Content = "Do the work." },
-            TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
+        await SendAsync(sessionId, "Do the work.", null);
         var completed = await subscriber.FishForMessageAsync<object>(message => message is TurnCompleted,
             TimeSpan.FromSeconds(10), cancellationToken: TestContext.Current.CancellationToken);
         Assert.Equal(TurnOutcome.Completed, Assert.IsType<TurnCompleted>(completed).Outcome);
@@ -982,20 +811,10 @@ public class LlmSessionIntegrationTests : LlmSessionTestBase
         _fakeChatClient.PlannedResponses.Enqueue([new TextContent("I keep failing the same way.")]);
 
         var sessionId = new SessionId("channel-cause/repeated-cause");
-        var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("repeated-cause-sub");
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Do the thing."
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Do the thing.", null);
 
         var outputs = new List<object>();
         await subscriber.FishForMessageAsync<object>(message =>
@@ -1031,20 +850,10 @@ public class LlmSessionIntegrationTests : LlmSessionTestBase
         _fakeToolExecutor.Results["search_tools"] = "same result";
 
         var sessionId = new SessionId("channel-cycle/repeat-nudge");
-        var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("repeat-nudge-sub");
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Repeat the same search."
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Repeat the same search.", null);
 
         var outputs = new List<object>();
         await subscriber.FishForMessageAsync<object>(message =>
@@ -1117,20 +926,10 @@ public class LlmSessionIntegrationTests : LlmSessionTestBase
         };
 
         var sessionId = new SessionId("channel-cycle/refused-sibling");
-        var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("refused-sibling-sub");
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Repeat one search and run a new diagnostic."
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Repeat one search and run a new diagnostic.", null);
 
         var callOutputs = new List<ToolCallOutput>();
         var resultOutputs = new List<ToolResultOutput>();
@@ -1184,12 +983,7 @@ public class LlmSessionIntegrationTests : LlmSessionTestBase
     {
         var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe();
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
         return (subscriber, sessionManager);
     }
 
@@ -1456,21 +1250,11 @@ public class LlmSessionIntegrationTests : LlmSessionTestBase
         _fakeToolExecutor.Results["search_tools"] = "same result";
 
         var sessionId = new SessionId("channel-cycle/parallel-pairs");
-        var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("parallel-cycle-sub");
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
 
         // Act
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Repeat the parallel search."
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Repeat the parallel search.", null);
 
         var correctionResults = new List<ToolResultOutput>();
         for (var batch = 0; batch < 4; batch++)
@@ -1535,21 +1319,11 @@ public class LlmSessionIntegrationTests : LlmSessionTestBase
             new ToolCorrection.NativeToolSuggested(new ToolName(deferredToolName));
 
         var sessionId = new SessionId("channel-discovery/native-correction-recovery");
-        var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("native-correction-recovery-sub");
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Inspect with the native tool."
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Inspect with the native tool.", null);
 
         await subscriber.ExpectMsgAsync<ToolCallOutput>(
             TimeSpan.FromSeconds(3),
@@ -1572,26 +1346,11 @@ public class LlmSessionIntegrationTests : LlmSessionTestBase
             .Single(result => result.CallId == "call-native-correction");
         Assert.Equal(correction.Result, recordedCorrection.Result?.ToString());
 
-        var escapedId = Uri.EscapeDataString(sessionId.Value);
-        var child = await Sys.ActorSelection($"/user/session-manager/{escapedId}")
-            .ResolveOne(TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
-        Watch(child);
-        Sys.Stop(child);
-        await ExpectTerminatedAsync(child, cancellationToken: TestContext.Current.CancellationToken);
+        await StopSessionAsync(sessionId);
 
         var recoveredSubscriber = CreateTestProbe("native-correction-recovered-sub");
-        await sessionManager.Ask<SessionJoined>(new JoinSession(recoveredSubscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
-        await recoveredSubscriber.ExpectMsgAsync<SessionJoined>(
-            cancellationToken: TestContext.Current.CancellationToken);
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Continue after recovery."
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(recoveredSubscriber, sessionId, OutputFilter.Full);
+        await SendAsync(sessionId, "Continue after recovery.", null);
         await recoveredSubscriber.ExpectMsgAsync<TextOutput>(
             TimeSpan.FromSeconds(6),
             cancellationToken: TestContext.Current.CancellationToken);
@@ -1614,20 +1373,10 @@ public class LlmSessionIntegrationTests : LlmSessionTestBase
         _fakeToolExecutor.Results["load_tool"] = "browser_chrome_devtools/navigate_page";
 
         var sessionId = new SessionId("channel-discovery/overflow-eviction");
-        var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("overflow-eviction-sub");
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Load the browser tool."
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Load the browser tool.", null);
         await subscriber.ExpectMsgAsync<ToolCallOutput>(cancellationToken: TestContext.Current.CancellationToken);
         await subscriber.ExpectMsgAsync<ToolResultOutput>(cancellationToken: TestContext.Current.CancellationToken);
         await subscriber.ExpectMsgAsync<TextOutput>(cancellationToken: TestContext.Current.CancellationToken);
@@ -1639,11 +1388,7 @@ public class LlmSessionIntegrationTests : LlmSessionTestBase
             "HTTP 400: maximum context length exceeded",
             statusCode: 400));
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Continue after the overflow."
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Continue after the overflow.", null);
         await subscriber.ExpectMsgAsync<ErrorOutput>(
             TimeSpan.FromSeconds(5),
             cancellationToken: TestContext.Current.CancellationToken);
@@ -1672,19 +1417,9 @@ public class LlmSessionIntegrationTests : LlmSessionTestBase
             new ToolCorrection.NativeToolSuggested(new ToolName("load_tool"));
 
         var sessionId = new SessionId("channel-discovery/native-core-noop");
-        var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("native-core-noop-sub");
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Inspect the loader."
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
+        await SendAsync(sessionId, "Inspect the loader.", null);
         await subscriber.ExpectMsgAsync<ToolCallOutput>(
             TimeSpan.FromSeconds(3),
             cancellationToken: TestContext.Current.CancellationToken);
@@ -1751,20 +1486,9 @@ public class LlmSessionIntegrationTests : LlmSessionTestBase
             new ToolCorrection.NativeToolSuggested(new ToolName(toolName));
 
         var sessionId = new SessionId("channel-discovery/" + sessionSuffix);
-        var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe(sessionSuffix + "-sub");
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(
-            cancellationToken: TestContext.Current.CancellationToken);
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Use the named native tool."
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
+        await SendAsync(sessionId, "Use the named native tool.", null);
         await subscriber.ExpectMsgAsync<ToolCallOutput>(
             TimeSpan.FromSeconds(3),
             cancellationToken: TestContext.Current.CancellationToken);
@@ -1794,21 +1518,11 @@ public class LlmSessionIntegrationTests : LlmSessionTestBase
         _fakeToolExecutor.Results["load_tool"] = "browser_chrome_devtools/navigate_page";
 
         var sessionId = new SessionId("channel-discovery/thread-retention");
-        var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("discovery-retention-sub");
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Find browser tools"
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Find browser tools", null);
 
         await subscriber.ExpectMsgAsync<ToolCallOutput>(TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
         await subscriber.ExpectMsgAsync<ToolResultOutput>(TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
@@ -1817,11 +1531,7 @@ public class LlmSessionIntegrationTests : LlmSessionTestBase
 
         for (var i = 0; i < 4; i++)
         {
-            await sessionManager.Ask<CommandAck>(new SendUserMessage
-            {
-                SessionId = sessionId,
-                Content = $"Follow-up turn {i + 1}"
-            }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
+            await SendAsync(sessionId, $"Follow-up turn {i + 1}", null);
 
             await subscriber.ExpectMsgAsync<TextOutput>(TimeSpan.FromSeconds(6), cancellationToken: TestContext.Current.CancellationToken);
             await subscriber.ExpectMsgAsync<TurnCompleted>(TimeSpan.FromSeconds(6), cancellationToken: TestContext.Current.CancellationToken);
@@ -1851,21 +1561,11 @@ public class LlmSessionIntegrationTests : LlmSessionTestBase
         _fakeToolExecutor.Results["browser_chrome_devtools/navigate_page"] = "page loaded";
 
         var sessionId = new SessionId("test-channel/preamble-test");
-        var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("preamble-sub");
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Search for something"
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Search for something", null);
 
         // Preamble text should arrive before tool calls
         var preamble = await subscriber.ExpectMsgAsync<TextOutput>(TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
@@ -1906,23 +1606,13 @@ public class LlmSessionIntegrationTests : LlmSessionTestBase
         _fakeToolExecutor.Results["browser_chrome_devtools/navigate_page"] = "page loaded";
 
         var sessionId = new SessionId("test-channel/non-contiguous-text");
-        var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("nc-sub");
 
         // Subscribe to Text + ToolCalls only (not TextStreaming) to match
         // Slack adapter behavior and avoid streaming delta noise.
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Text | OutputFilter.ToolCalls
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Text | OutputFilter.ToolCalls);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Do something with tools"
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Do something with tools", null);
 
         // Should receive exactly ONE consolidated TextOutput for the preamble
         var preamble = await subscriber.ExpectMsgAsync<TextOutput>(TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
@@ -1951,36 +1641,18 @@ public class LlmSessionIntegrationTests : LlmSessionTestBase
         var subscriber = CreateTestProbe("recovery-sub");
 
         // Phase 1: Build up state — two completed turns
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.TextOnly
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken); // Drain subscriber notification
+        await JoinAsync(subscriber, sessionId, OutputFilter.TextOnly);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "First message"
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "First message", null);
         await subscriber.ExpectMsgAsync<TextOutput>(TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
         await subscriber.ExpectMsgAsync<TurnCompleted>(TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Second message"
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Second message", null);
         await subscriber.ExpectMsgAsync<TextOutput>(TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
         await subscriber.ExpectMsgAsync<TurnCompleted>(TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
 
         // Phase 2: Kill the session actor child
-        var escapedId = Uri.EscapeDataString(sessionId.Value);
-        var childPath = $"/user/session-manager/{escapedId}";
-        var child = await Sys.ActorSelection(childPath).ResolveOne(TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
-        Watch(child);
-        Sys.Stop(child);
-        await ExpectTerminatedAsync(child, cancellationToken: TestContext.Current.CancellationToken);
+        await StopSessionAsync(sessionId);
 
         // Phase 3: Recover — send JoinSession to the same session ID.
         // GenericChildPerEntityParent creates a new actor that recovers from journal.
@@ -1995,11 +1667,7 @@ public class LlmSessionIntegrationTests : LlmSessionTestBase
         Assert.Equal(2, recovered.TurnCount); // Both turns recovered
 
         // Phase 4: Verify the session still works — send a third message
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Third message after recovery"
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Third message after recovery", null);
         var text = await recoverSub.ExpectMsgAsync<TextOutput>(TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
         Assert.Contains("fake", text.Text, StringComparison.OrdinalIgnoreCase);
 
@@ -2015,12 +1683,7 @@ public class LlmSessionIntegrationTests : LlmSessionTestBase
         var subscriber = CreateTestProbe("rejoin-sub");
 
         // First join — subscriber receives SessionJoined
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.TextOnly
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.TextOnly);
 
         // Re-join via Tell (piggybacked path) — subscriber should NOT get a duplicate
         sessionManager.Tell(new JoinSession(subscriber)
@@ -2047,15 +1710,9 @@ public class LlmSessionIntegrationTests : LlmSessionTestBase
     public async Task Session_passivates_with_an_active_subscriber_when_idle()
     {
         var sessionId = new SessionId("test-channel/no-passivate-sub");
-        var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("active-sub");
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.TextOnly
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.TextOnly);
 
         // Resolve session actor
         var escapedId = Uri.EscapeDataString(sessionId.Value);
@@ -2076,30 +1733,15 @@ public class LlmSessionIntegrationTests : LlmSessionTestBase
     public async Task Processing_turn_ignores_idle_timeout_then_passivates_after_return_to_ready()
     {
         var sessionId = new SessionId("test-channel/deactivate-on-passivate");
-        var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("deactivate-passivate-sub");
         var busy = CreateTestProbe("processing-busy-state");
-        await sessionManager.Ask<SessionJoined>(new JoinSession(busy)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.ProcessingState
-        }, TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
-        await busy.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(busy, sessionId, OutputFilter.ProcessingState);
         var responseGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _fakeChatClient.NextResponseGate = responseGate;
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.TextOnly
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.TextOnly);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Keep processing while idle timeout arrives"
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Keep processing while idle timeout arrives", null);
 
         await _fakeChatClient.FirstCallEntered.Task.WaitAsync(
             TimeSpan.FromSeconds(3),
@@ -2158,12 +1800,7 @@ public class LlmSessionIntegrationTests : LlmSessionTestBase
         var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("restart-drain-ready-sub");
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.TextOnly | OutputFilter.ProcessingState
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.TextOnly | OutputFilter.ProcessingState);
 
         var escapedId = Uri.EscapeDataString(sessionId.Value);
         var child = await Sys.ActorSelection($"/user/session-manager/{escapedId}").ResolveOne(TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
@@ -2186,18 +1823,9 @@ public class LlmSessionIntegrationTests : LlmSessionTestBase
         var responseGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _fakeChatClient.NextResponseGate = responseGate;
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.TextOnly
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.TextOnly);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "First message"
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "First message", null);
 
         var escapedId = Uri.EscapeDataString(sessionId.Value);
         var child = await Sys.ActorSelection($"/user/session-manager/{escapedId}").ResolveOne(TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
@@ -2256,12 +1884,7 @@ public class LlmSessionIntegrationTests : LlmSessionTestBase
             ReceivedAt = _timeProvider.GetUtcNow()
         };
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Finish the interrupted task",
-            Source = source
-        }, TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Finish the interrupted task", source);
         await _fakeChatClient.FirstCallEntered.Task.WaitAsync(TestContext.Current.CancellationToken);
 
         var child = await Sys.ActorSelection($"/user/session-manager/{Uri.EscapeDataString(sessionId.Value)}")
@@ -2285,26 +1908,21 @@ public class LlmSessionIntegrationTests : LlmSessionTestBase
         var subscriber = CreateTestProbe("restart-resume-subscriber");
         await JoinSessionAsync(sessionManager, subscriber, sessionId);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
+        await SendAsync(sessionId, reminder.Instructions, new MessageSource
         {
-            SessionId = sessionId,
-            Content = reminder.Instructions,
-            Source = new MessageSource
-            {
-                ChannelType = ChannelType.SignalR,
-                SenderId = new SenderId("reminder-system"),
-                MessageId = $"{reminder.Id}:1",
-                TurnId = new Netclaw.Actors.Protocol.TurnId($"{reminder.Id}:1"),
-                Audience = reminder.Audience,
-                Boundary = reminder.Boundary,
-                Principal = PrincipalClassification.VerifiedAutomation,
-                Provenance = new SourceProvenance(
-                    TransportAuthenticity.LocalProcess,
-                    PayloadTaint.Trusted),
-                ReceivedAt = _timeProvider.GetUtcNow(),
-                ReminderId = new ReminderId($"{reminder.Id}:1")
-            }
-        }, TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
+            ChannelType = ChannelType.SignalR,
+            SenderId = new SenderId("reminder-system"),
+            MessageId = $"{reminder.Id}:1",
+            TurnId = new Netclaw.Actors.Protocol.TurnId($"{reminder.Id}:1"),
+            Audience = reminder.Audience,
+            Boundary = reminder.Boundary,
+            Principal = PrincipalClassification.VerifiedAutomation,
+            Provenance = new SourceProvenance(
+                TransportAuthenticity.LocalProcess,
+                PayloadTaint.Trusted),
+            ReceivedAt = _timeProvider.GetUtcNow(),
+            ReminderId = new ReminderId($"{reminder.Id}:1")
+        });
 
         await subscriber.ExpectMsgAsync<TextOutput>(
             TimeSpan.FromSeconds(3),
@@ -2334,23 +1952,18 @@ public class LlmSessionIntegrationTests : LlmSessionTestBase
         _fakeChatClient.StreamCompletionGate = new TaskCompletionSource(
             TaskCreationOptions.RunContinuationsAsynchronously);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
+        await SendAsync(sessionId, "Do not repeat a partial reply", new MessageSource
         {
-            SessionId = sessionId,
-            Content = "Do not repeat a partial reply",
-            Source = new MessageSource
-            {
-                ChannelType = ChannelType.SignalR,
-                SenderId = new SenderId("operator-1"),
-                Audience = TrustAudience.Personal,
-                Boundary = TrustBoundary.Personal,
-                Principal = PrincipalClassification.Operator,
-                Provenance = new SourceProvenance(
-                    TransportAuthenticity.Verified,
-                    PayloadTaint.Trusted),
-                ReceivedAt = _timeProvider.GetUtcNow()
-            }
-        }, TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
+            ChannelType = ChannelType.SignalR,
+            SenderId = new SenderId("operator-1"),
+            Audience = TrustAudience.Personal,
+            Boundary = TrustBoundary.Personal,
+            Principal = PrincipalClassification.Operator,
+            Provenance = new SourceProvenance(
+                TransportAuthenticity.Verified,
+                PayloadTaint.Trusted),
+            ReceivedAt = _timeProvider.GetUtcNow()
+        });
         await subscriber.ExpectMsgAsync<TextDeltaOutput>(
             TimeSpan.FromSeconds(3),
             cancellationToken: TestContext.Current.CancellationToken);
@@ -2370,28 +1983,14 @@ public class LlmSessionIntegrationTests : LlmSessionTestBase
         var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("restart-drain-compacting-sub");
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.TextOnly
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.TextOnly);
 
         var busy = CreateTestProbe("compaction-busy-state");
-        await sessionManager.Ask<SessionJoined>(new JoinSession(busy)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.ProcessingState
-        }, TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
-        await busy.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(busy, sessionId, OutputFilter.ProcessingState);
 
         for (var turn = 1; turn <= 3; turn++)
         {
-            await sessionManager.Ask<CommandAck>(new SendUserMessage
-            {
-                SessionId = sessionId,
-                Content = $"Build compaction history {turn}"
-            }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
+            await SendAsync(sessionId, $"Build compaction history {turn}", null);
 
             await subscriber.ExpectMsgAsync<TextOutput>(TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
             await subscriber.ExpectMsgAsync<TurnCompleted>(TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
@@ -2411,11 +2010,7 @@ public class LlmSessionIntegrationTests : LlmSessionTestBase
         var observationGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _fakeChatClient.ObservationResponseGate = observationGate;
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Trigger compaction"
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Trigger compaction", null);
 
         await subscriber.ExpectMsgAsync<TextOutput>(TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
         await subscriber.ExpectMsgAsync<TurnCompleted>(TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
@@ -2483,18 +2078,9 @@ public class LlmSessionIntegrationTests : LlmSessionTestBase
 
         await sessionManager.Ask<CommandAck>(new WarmSession(sessionId, "The daemon restarted due to a configuration change. Recovery resumed from the last durable checkpoint."), TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.TextOnly
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.TextOnly);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Hello after restart"
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Hello after restart", null);
 
         await subscriber.ExpectMsgAsync<TextOutput>(TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
         await subscriber.ExpectMsgAsync<TurnCompleted>(TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
@@ -2512,21 +2098,11 @@ public class LlmSessionIntegrationTests : LlmSessionTestBase
     {
         _workingContextSnapshots.Failure = new IOException("credential-bearing provider failure");
         var sessionId = new SessionId("console/working-context-failure");
-        var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("working-context-failure-sub");
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.TextOnly
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.TextOnly);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Continue despite context inspection failure"
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Continue despite context inspection failure", null);
 
         await subscriber.ExpectMsgAsync<TextOutput>(TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
         await subscriber.ExpectMsgAsync<TurnCompleted>(TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
@@ -2544,21 +2120,11 @@ public class LlmSessionIntegrationTests : LlmSessionTestBase
             TaskCreationOptions.RunContinuationsAsynchronously);
         _fakeChatClient.PlannedExceptions.Enqueue(new IOException("fail after context inspection"));
         var sessionId = new SessionId("test-channel/stale-working-context");
-        var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("stale-working-context-sub");
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.TextOnly
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.TextOnly);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Start a turn whose context inspection is delayed"
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Start a turn whose context inspection is delayed", null);
         await _workingContextSnapshots.InvocationStarted.Task.WaitAsync(TestContext.Current.CancellationToken);
 
         var escapedId = Uri.EscapeDataString(sessionId.Value);
@@ -2584,11 +2150,7 @@ public class LlmSessionIntegrationTests : LlmSessionTestBase
             }), TestActor);
 
         _workingContextSnapshots.Pending = null;
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Start a fresh turn after the failed turn"
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Start a fresh turn after the failed turn", null);
         await subscriber.ExpectMsgAsync<TextOutput>(TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
         await subscriber.ExpectMsgAsync<TurnCompleted>(TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
 
@@ -2637,22 +2199,14 @@ public class LlmSessionIntegrationTests : LlmSessionTestBase
         var subscriber = CreateTestProbe("stale-tool-dispatch-sub");
         await JoinSessionAsync(sessionManager, subscriber, sessionId, OutputFilter.Full);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Complete the first tool call"
-        }, TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Complete the first tool call", null);
         await subscriber.ExpectMsgAsync<ToolCallOutput>(cancellationToken: TestContext.Current.CancellationToken);
         await subscriber.ExpectMsgAsync<ToolResultOutput>(cancellationToken: TestContext.Current.CancellationToken);
         await subscriber.ExpectMsgAsync<TextOutput>(cancellationToken: TestContext.Current.CancellationToken);
         await subscriber.ExpectMsgAsync<TurnCompleted>(cancellationToken: TestContext.Current.CancellationToken);
         var oldToken = await oldTokenReady.Task.WaitAsync(TestContext.Current.CancellationToken);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Complete a new tool call"
-        }, TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Complete a new tool call", null);
         await subscriber.ExpectMsgAsync<ToolCallOutput>(cancellationToken: TestContext.Current.CancellationToken);
         var currentToken = await currentTokenReady.Task.WaitAsync(TestContext.Current.CancellationToken);
         Assert.NotEqual(oldToken, currentToken);
@@ -2663,7 +2217,7 @@ public class LlmSessionIntegrationTests : LlmSessionTestBase
         child.Tell(new ToolExecutionSingleCompleted(
             new ToolCallResult(
                 new SerializableChatMessage { Role = Netclaw.Actors.Protocol.ChatRole.Tool, Content = "stale result" },
-                [], [], [], default),
+                [], default),
             oldToken), TestActor);
         child.Tell(new ToolExecutionFailed
         {
@@ -2699,37 +2253,18 @@ public class LlmSessionIntegrationTests : LlmSessionTestBase
         var subscriberA = CreateTestProbe("sub-a");
 
         // Phase 1: Join with subscriber A, complete a turn
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriberA)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.TextOnly
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
-        await subscriberA.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriberA, sessionId, OutputFilter.TextOnly);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "First message"
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "First message", null);
         await subscriberA.ExpectMsgAsync<TextOutput>(TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
         await subscriberA.ExpectMsgAsync<TurnCompleted>(TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
 
         // Phase 2: Kill session actor (simulating passivation)
-        var escapedId = Uri.EscapeDataString(sessionId.Value);
-        var childPath = $"/user/session-manager/{escapedId}";
-        var child = await Sys.ActorSelection(childPath).ResolveOne(TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
-        Watch(child);
-        Sys.Stop(child);
-        await ExpectTerminatedAsync(child, cancellationToken: TestContext.Current.CancellationToken);
+        await StopSessionAsync(sessionId);
 
         // Phase 3: Join with subscriber B (triggers re-creation)
         var subscriberB = CreateTestProbe("sub-b");
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriberB)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.TextOnly
-        }, TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
-        await subscriberB.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriberB, sessionId, OutputFilter.TextOnly);
 
         // Phase 4: Piggybacked JoinSession for A + SendUserMessage
         // This simulates what ChannelPipeline does on each inbound message
@@ -2741,11 +2276,7 @@ public class LlmSessionIntegrationTests : LlmSessionTestBase
 
         await subscriberA.ExpectMsgAsync<SessionJoined>(TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "After passivation"
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "After passivation", null);
 
         // Both subscribers should receive output
         await subscriberA.ExpectMsgAsync<TextOutput>(TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
@@ -2762,12 +2293,7 @@ public class LlmSessionIntegrationTests : LlmSessionTestBase
         var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("passivation-new-message-sub");
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.TextOnly
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.TextOnly);
 
         var escapedId = Uri.EscapeDataString(sessionId.Value);
         var childPath = $"/user/session-manager/{escapedId}";
@@ -2781,11 +2307,7 @@ public class LlmSessionIntegrationTests : LlmSessionTestBase
 
         child.Tell(ReceiveTimeout.Instance);
 
-        var ack = await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Interrupt passivation"
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
+        var ack = await SendAsync(sessionId, "Interrupt passivation", null);
 
         Assert.Equal(sessionId, ack.SessionId);
 
@@ -2828,18 +2350,9 @@ public class LlmSessionIntegrationTests : LlmSessionTestBase
         var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("passivation-delivery-sub");
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.TextOnly
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.TextOnly);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Original message"
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Original message", null);
 
         await subscriber.ExpectMsgAsync<TextOutput>(TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
         var completed = await subscriber.ExpectMsgAsync<TurnCompleted>(TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
@@ -2931,25 +2444,14 @@ public class LlmSessionIntegrationTests : LlmSessionTestBase
     public async Task Reminder_redelivery_is_deduped_in_Ready_phase()
     {
         var sessionId = new SessionId("dedup-ready/thread");
-        var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("dedup-ready-probe");
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.TextOnly
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.TextOnly);
 
         var reminderSource = ReminderSource("check-pr:1712000000000");
 
         // First delivery: full turn runs.
-        var firstAck = await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Check PR #123 again",
-            Source = reminderSource
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
+        var firstAck = await SendAsync(sessionId, "Check PR #123 again", reminderSource);
         Assert.Equal(sessionId, firstAck.SessionId);
 
         await subscriber.ExpectMsgAsync<TextOutput>(TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
@@ -2959,12 +2461,7 @@ public class LlmSessionIntegrationTests : LlmSessionTestBase
 
         // Second delivery with same ReminderId: must return CommandAck
         // from the dedup pre-check without invoking the LLM again.
-        var dupAck = await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Check PR #123 again",
-            Source = reminderSource
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
+        var dupAck = await SendAsync(sessionId, "Check PR #123 again", reminderSource);
         Assert.Equal(sessionId, dupAck.SessionId);
 
         await AwaitAssertAsync(() =>
@@ -2978,26 +2475,15 @@ public class LlmSessionIntegrationTests : LlmSessionTestBase
     public async Task Reminder_redelivery_is_deduped_while_first_turn_is_in_flight()
     {
         var sessionId = new SessionId("dedup-inflight/thread");
-        var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("dedup-inflight-probe");
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.TextOnly
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.TextOnly);
 
         var reminderSource = ReminderSource("check-pr:1712000000001");
         var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _fakeChatClient.NextResponseGate = gate;
 
-        var firstAck = await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Check PR #123 again",
-            Source = reminderSource
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
+        var firstAck = await SendAsync(sessionId, "Check PR #123 again", reminderSource);
         Assert.Equal(sessionId, firstAck.SessionId);
 
         // The CommandAck fires BEFORE the first turn's LLM call is scheduled —
@@ -3013,12 +2499,7 @@ public class LlmSessionIntegrationTests : LlmSessionTestBase
 
         var callsWhileBlocked = _fakeChatClient.CallCount;
 
-        var duplicateAck = await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Check PR #123 again",
-            Source = reminderSource
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
+        var duplicateAck = await SendAsync(sessionId, "Check PR #123 again", reminderSource);
         Assert.Equal(sessionId, duplicateAck.SessionId);
 
         await AwaitAssertAsync(() =>
@@ -3043,32 +2524,17 @@ public class LlmSessionIntegrationTests : LlmSessionTestBase
     public async Task Non_reminder_messages_bypass_dedup()
     {
         var sessionId = new SessionId("dedup-bypass/thread");
-        var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("dedup-bypass-probe");
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.TextOnly
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.TextOnly);
 
         // Prime the dedup set with a completed reminder turn.
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Reminder prompt",
-            Source = ReminderSource("cron:42")
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Reminder prompt", ReminderSource("cron:42"));
         await subscriber.ExpectMsgAsync<TextOutput>(TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
         await subscriber.ExpectMsgAsync<TurnCompleted>(TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
 
         // A regular user message (ReminderId = null) must always be processed.
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Normal follow-up question"
-        }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Normal follow-up question", null);
 
         await subscriber.ExpectMsgAsync<TextOutput>(TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
         await subscriber.ExpectMsgAsync<TurnCompleted>(TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
@@ -3089,7 +2555,6 @@ public class LlmSessionIntegrationTests : LlmSessionTestBase
         ReceivedAt = _timeProvider.GetUtcNow(),
         ReminderId = new ReminderId(reminderId)
     };
-
 }
 
 internal sealed class DeferredTestTool(string name) : INetclawTool
@@ -3335,42 +2800,6 @@ internal sealed class FakeChatClient : IChatClient
         var systemText = messageList.FirstOrDefault(m => m.Role == Microsoft.Extensions.AI.ChatRole.System)?.Text ?? string.Empty;
         var userText = messageList.LastOrDefault(m => m.Role == Microsoft.Extensions.AI.ChatRole.User)?.Text ?? string.Empty;
 
-        if (systemText.Contains("You are a recall planning sidecar", StringComparison.Ordinal))
-        {
-            var request = JsonSerializer.Deserialize<RecallPlanningRequest>(userText, new JsonSerializerOptions
-            {
-                PropertyNameCaseInsensitive = true
-            });
-
-            var terms = new List<string>();
-            if (!string.IsNullOrWhiteSpace(request?.UserText))
-                terms.AddRange(request.UserText.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
-            if (request?.RecentEntities is not null)
-                terms.AddRange(request.RecentEntities);
-
-            var filtered = terms
-                .Select(x => x.Trim(',', '.', '?', '!').ToLowerInvariant())
-                .Where(x => x.Length >= 3)
-                .Where(x => x is not ("what" or "should" or "there" or "some" or "give" or "with" or "from"))
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .Take(request?.MaxQueryTerms ?? 8)
-                .ToArray();
-
-            var plan = new RecallQueryPlan(
-                request?.Mode ?? "automatic",
-                "test",
-                request?.RecentEntities ?? [],
-                [],
-                filtered,
-                request?.Mode == "intentional" ? ["durable_fact", "evidence"] : ["durable_fact"],
-                Math.Min(request?.MaxResults ?? 3, 3),
-                false);
-
-            return new ChatResponse(new ChatMessage(
-                Microsoft.Extensions.AI.ChatRole.Assistant,
-                JsonSerializer.Serialize(plan)));
-        }
-
         if (systemText.Contains("You are a session summarizer", StringComparison.Ordinal))
         {
             if (TakeStuckObservationCall())
@@ -3508,14 +2937,6 @@ internal sealed class FakeChatClient : IChatClient
     public object? GetService(Type serviceType, object? serviceKey = null) => null;
 
     public void Dispose() { }
-}
-
-internal sealed class FakeRecallCoordinator : IMemoryRecallCoordinator
-{
-    public AutomaticRecallResult Result { get; set; } = new([]);
-
-    public Task<AutomaticRecallResult> RecallAsync(AutomaticRecallRequest request, CancellationToken ct = default)
-        => Task.FromResult(Result);
 }
 
 internal sealed class ControllableWorkingContextSnapshotProvider : IWorkingContextSnapshotProvider

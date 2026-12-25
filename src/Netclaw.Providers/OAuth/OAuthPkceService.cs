@@ -8,15 +8,13 @@ using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using Netclaw.Configuration;
-using Netclaw.Configuration.Secrets;
 
 namespace Netclaw.Providers.OAuth;
 
 /// <summary>
 /// Shared OAuth Authorization Code + PKCE primitives.
 /// Provides PKCE generation, authorization URL construction, token exchange,
-/// token refresh, and pending flow state tracking.
+/// and pending flow state tracking.
 /// Used by both provider OAuth and MCP OAuth flows.
 /// </summary>
 public sealed class OAuthPkceService
@@ -45,8 +43,7 @@ public sealed class OAuthPkceService
         string clientId,
         string redirectUri,
         string? scope = null,
-        IReadOnlyDictionary<string, string>? extraParams = null,
-        IReadOnlyDictionary<string, string>? extraTokenParams = null)
+        IReadOnlyDictionary<string, string>? extraParams = null)
     {
         var codeVerifier = GenerateCodeVerifier();
         var codeChallenge = ComputeCodeChallenge(codeVerifier);
@@ -80,7 +77,6 @@ public sealed class OAuthPkceService
             RedirectUri: redirectUri,
             ClientId: clientId,
             TokenEndpoint: tokenEndpoint,
-            ExtraTokenParams: extraTokenParams,
             Completion: new TaskCompletionSource<OAuthDeviceFlowResult>());
 
         _pendingFlows[state] = pendingFlow;
@@ -103,7 +99,7 @@ public sealed class OAuthPkceService
         {
             var result = await ExchangeCodeForTokensAsync(
                 flow.TokenEndpoint, flow.ClientId, code,
-                flow.CodeVerifier, flow.RedirectUri, flow.ExtraTokenParams, ct);
+                flow.CodeVerifier, flow.RedirectUri, ct);
 
             _completedFlows[state] = (result, _timeProvider.GetUtcNow());
             flow.Completion.TrySetResult(result);
@@ -126,7 +122,6 @@ public sealed class OAuthPkceService
         string code,
         string codeVerifier,
         string redirectUri,
-        IReadOnlyDictionary<string, string>? extraParams = null,
         CancellationToken ct = default)
     {
         var tokenParams = new Dictionary<string, string>
@@ -138,8 +133,6 @@ public sealed class OAuthPkceService
             ["redirect_uri"] = redirectUri,
         };
 
-        MergeExtraParams(tokenParams, extraParams);
-
         var response = await _httpClient.PostAsync(
             tokenEndpoint,
             new FormUrlEncodedContent(tokenParams),
@@ -150,53 +143,6 @@ public sealed class OAuthPkceService
         var json = await response.Content.ReadAsStringAsync(ct);
         using var doc = JsonDocument.Parse(json);
         return OAuthTokenResponseParser.Parse(doc.RootElement, _timeProvider);
-    }
-
-    /// <summary>
-    /// Exchange a refresh token for a new access token.
-    /// Returns null if the refresh token is invalid or revoked.
-    /// </summary>
-    public async Task<OAuthDeviceFlowResult?> RefreshTokenAsync(
-        string tokenEndpoint,
-        string clientId,
-        SensitiveString refreshToken,
-        IReadOnlyDictionary<string, string>? extraParams = null,
-        CancellationToken ct = default)
-    {
-        var tokenParams = new Dictionary<string, string>
-        {
-            ["grant_type"] = "refresh_token",
-            ["client_id"] = clientId,
-            ["refresh_token"] = refreshToken.Value,
-        };
-
-        MergeExtraParams(tokenParams, extraParams);
-
-        var response = await _httpClient.PostAsync(
-            tokenEndpoint,
-            new FormUrlEncodedContent(tokenParams),
-            ct);
-
-        if (!response.IsSuccessStatusCode)
-        {
-            var errorBody = await response.Content.ReadAsStringAsync(ct);
-            if (errorBody.Contains("invalid_grant", StringComparison.Ordinal))
-                return null;
-
-            response.EnsureSuccessStatusCode();
-        }
-
-        var json = await response.Content.ReadAsStringAsync(ct);
-        using var doc = JsonDocument.Parse(json);
-        var result = OAuthTokenResponseParser.Parse(doc.RootElement, _timeProvider);
-
-        // Preserve existing refresh token if server didn't issue a new one
-        result = result with
-        {
-            RefreshToken = result.RefreshToken ?? refreshToken
-        };
-
-        return result;
     }
 
     /// <summary>
@@ -316,25 +262,6 @@ public sealed class OAuthPkceService
         }
     }
 
-    // ── Extra Params ──────────────────────────────────────────────────
-
-    // OAuth grant parameters that must not be overridden by extraParams.
-    private static readonly HashSet<string> ReservedTokenParamKeys = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "grant_type", "client_id", "code", "code_verifier", "redirect_uri", "refresh_token",
-    };
-
-    private static void MergeExtraParams(
-        Dictionary<string, string> target, IReadOnlyDictionary<string, string>? extraParams)
-    {
-        if (extraParams is null) return;
-        foreach (var (key, value) in extraParams)
-        {
-            if (!ReservedTokenParamKeys.Contains(key))
-                target[key] = value;
-        }
-    }
-
     // ── PKCE Helpers ───────────────────────────────────────────────────
 
     /// <summary>
@@ -377,7 +304,6 @@ public sealed record OAuthPkcePendingFlow(
     string RedirectUri,
     string ClientId,
     string TokenEndpoint,
-    IReadOnlyDictionary<string, string>? ExtraTokenParams,
     TaskCompletionSource<OAuthDeviceFlowResult> Completion);
 
 /// <summary>

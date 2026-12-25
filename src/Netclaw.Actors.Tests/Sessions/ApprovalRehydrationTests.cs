@@ -85,19 +85,9 @@ public sealed class ApprovalRehydrationTests : LlmSessionTestBase
         var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("restart-drain-pending-sub");
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Run git status",
-            Source = RequesterSource("U-requester")
-        }, TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Run git status", RequesterSource("U-requester"));
 
         await subscriber.ExpectMsgAsync<ToolCallOutput>(
             TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
@@ -118,13 +108,7 @@ public sealed class ApprovalRehydrationTests : LlmSessionTestBase
             cancellationToken: TestContext.Current.CancellationToken);
 
         var recoveredSubscriber = CreateTestProbe("restart-drain-recovered-sub");
-        await sessionManager.Ask<SessionJoined>(new JoinSession(recoveredSubscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await recoveredSubscriber.ExpectMsgAsync<SessionJoined>(
-            cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(recoveredSubscriber, sessionId, OutputFilter.Full);
 
         var buttonResponse = new ToolInteractionResponse
         {
@@ -180,18 +164,8 @@ public sealed class ApprovalRehydrationTests : LlmSessionTestBase
         var sessionId = new SessionId("test-channel/second-answer-live-prompt");
         var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("second-answer-sub");
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Run git status and read the file",
-            Source = RequesterSource("U-requester")
-        }, TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
+        await SendAsync(sessionId, "Run git status and read the file", RequesterSource("U-requester"));
 
         var prompts = new Dictionary<string, ToolInteractionRequest>(StringComparer.Ordinal);
         while (prompts.Count < 2)
@@ -243,18 +217,8 @@ public sealed class ApprovalRehydrationTests : LlmSessionTestBase
         var sessionId = new SessionId("test-channel/unknown-answer-live-prompt");
         var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("unknown-answer-sub");
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Run git status",
-            Source = RequesterSource("U-requester")
-        }, TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
+        await SendAsync(sessionId, "Run git status", RequesterSource("U-requester"));
         var prompt = await subscriber.FishForMessageAsync<ToolInteractionRequest>(
             _ => true, TimeSpan.FromSeconds(10), cancellationToken: TestContext.Current.CancellationToken);
 
@@ -314,19 +278,9 @@ public sealed class ApprovalRehydrationTests : LlmSessionTestBase
         var sessionId = new SessionId("test-channel/restart-drain-active-sibling");
         var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("restart-drain-sibling-sub");
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Read the file and run git status",
-            Source = RequesterSource("U-requester")
-        }, TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Read the file and run git status", RequesterSource("U-requester"));
 
         await subscriber.ExpectMsgAsync<ToolCallOutput>(
             TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
@@ -355,13 +309,7 @@ public sealed class ApprovalRehydrationTests : LlmSessionTestBase
             cancellationToken: TestContext.Current.CancellationToken);
 
         var recoveredSubscriber = CreateTestProbe("restart-drain-sibling-recovered-sub");
-        await sessionManager.Ask<SessionJoined>(new JoinSession(recoveredSubscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await recoveredSubscriber.ExpectMsgAsync<SessionJoined>(
-            cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(recoveredSubscriber, sessionId, OutputFilter.Full);
 
         sessionManager.Tell(new ToolInteractionResponse
         {
@@ -389,32 +337,16 @@ public sealed class ApprovalRehydrationTests : LlmSessionTestBase
         ];
 
         var sessionId = new SessionId("test-channel/restart-drain-buffered-input");
-        var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("restart-drain-buffered-sub");
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Run git status",
-            Source = RequesterSource("U-requester")
-        }, TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Run git status", RequesterSource("U-requester"));
         await subscriber.ExpectMsgAsync<ToolCallOutput>(
             TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
         await subscriber.ExpectMsgAsync<ToolInteractionRequest>(
             TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Also check the branch",
-            Source = RequesterSource("U-requester")
-        }, TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Also check the branch", RequesterSource("U-requester"));
 
         var escapedId = Uri.EscapeDataString(sessionId.Value);
         var child = await Sys.ActorSelection($"/user/session-manager/{escapedId}")
@@ -443,19 +375,9 @@ public sealed class ApprovalRehydrationTests : LlmSessionTestBase
         var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("resume-sub");
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Run git status",
-            Source = RequesterSource("local-user")
-        }, TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Run git status", RequesterSource("local-user"));
 
         // The tool batch is announced (ToolCallOutput) then parks on the
         // approval gate (ToolInteractionRequest).
@@ -475,17 +397,12 @@ public sealed class ApprovalRehydrationTests : LlmSessionTestBase
 
         // Force a cold respawn: stop the session actor. The journaled approval
         // request carries the pending interaction.
-        await ColdRespawnAsync(sessionId);
+        await StopSessionAsync(sessionId);
 
         // Re-join to cold-respawn the session — it recovers the pending
         // interaction from journaled events and lands in Ready.
         var subscriberB = CreateTestProbe("resume-sub-b");
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriberB)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await subscriberB.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriberB, sessionId, OutputFilter.Full);
 
         // The approval click arrives after recovery.
         sessionManager.Tell(new ToolInteractionResponse
@@ -533,19 +450,9 @@ public sealed class ApprovalRehydrationTests : LlmSessionTestBase
         var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("passivate-pending-sub");
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Run git status",
-            Source = RequesterSource("local-user")
-        }, TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Run git status", RequesterSource("local-user"));
 
         await subscriber.ExpectMsgAsync<ToolCallOutput>(
             TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
@@ -554,14 +461,9 @@ public sealed class ApprovalRehydrationTests : LlmSessionTestBase
 
         // Cold-respawn so the session recovers the journaled pending approval
         // and lands in Ready — the state the old rule kept pinned in memory.
-        await ColdRespawnAsync(sessionId);
+        await StopSessionAsync(sessionId);
         var rejoinProbe = CreateTestProbe("passivate-pending-rejoin");
-        await sessionManager.Ask<SessionJoined>(new JoinSession(rejoinProbe)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await rejoinProbe.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(rejoinProbe, sessionId, OutputFilter.Full);
 
         // Idle timeout with the recovered approval still pending: the session
         // passivates (approval state is journaled) instead of deferring forever.
@@ -578,12 +480,7 @@ public sealed class ApprovalRehydrationTests : LlmSessionTestBase
 
         // The approval click rehydrates the session and re-drives the parked batch.
         var subscriberB = CreateTestProbe("passivate-pending-sub-b");
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriberB)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await subscriberB.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriberB, sessionId, OutputFilter.Full);
 
         sessionManager.Tell(new ToolInteractionResponse
         {
@@ -619,19 +516,9 @@ public sealed class ApprovalRehydrationTests : LlmSessionTestBase
         var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("invalid-option-sub");
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Run git status",
-            Source = RequesterSource("local-user")
-        }, TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Run git status", RequesterSource("local-user"));
 
         await subscriber.ExpectMsgAsync<ToolCallOutput>(
             TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
@@ -689,19 +576,9 @@ public sealed class ApprovalRehydrationTests : LlmSessionTestBase
         var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("cold-text-sub");
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Run git status",
-            Source = RequesterSource("local-user")
-        }, TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Run git status", RequesterSource("local-user"));
 
         await subscriber.ExpectMsgAsync<ToolCallOutput>(
             TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
@@ -710,15 +587,10 @@ public sealed class ApprovalRehydrationTests : LlmSessionTestBase
         Assert.Equal(callId, request.CallId.Value);
         Assert.Equal([ApprovalOptionKeys.ApproveOnce, ApprovalOptionKeys.Deny], request.Options.Select(o => o.Key.Value).ToArray());
 
-        await ColdRespawnAsync(sessionId);
+        await StopSessionAsync(sessionId);
 
         var subscriberB = CreateTestProbe("cold-text-sub-b");
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriberB)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await subscriberB.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriberB, sessionId, OutputFilter.Full);
 
         var reply = await sessionManager.Ask<ISessionResponse>(new ToolInteractionTextResponse
         {
@@ -757,19 +629,9 @@ public sealed class ApprovalRehydrationTests : LlmSessionTestBase
         var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("no-duplicate-sub");
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Read and then run git status",
-            Source = RequesterSource("local-user")
-        }, TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Read and then run git status", RequesterSource("local-user"));
 
         await subscriber.ExpectMsgAsync<ToolCallOutput>(
             TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
@@ -796,15 +658,10 @@ public sealed class ApprovalRehydrationTests : LlmSessionTestBase
         Assert.Equal(1, _toolExecutor.ExecutionsFor("read_file"));
         Assert.Equal(0, _toolExecutor.ExecutionsFor("shell_execute"));
 
-        await ColdRespawnAsync(sessionId);
+        await StopSessionAsync(sessionId);
 
         var subscriberB = CreateTestProbe("no-duplicate-sub-b");
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriberB)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await subscriberB.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriberB, sessionId, OutputFilter.Full);
 
         sessionManager.Tell(new ToolInteractionResponse
         {
@@ -846,19 +703,9 @@ public sealed class ApprovalRehydrationTests : LlmSessionTestBase
         var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("multi-pending-sub");
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Read the file and run git status",
-            Source = RequesterSource("local-user")
-        }, TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Read the file and run git status", RequesterSource("local-user"));
 
         await subscriber.ExpectMsgAsync<ToolCallOutput>(
             TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
@@ -878,15 +725,10 @@ public sealed class ApprovalRehydrationTests : LlmSessionTestBase
         Assert.Contains(readCallId, approvalCallIds);
         Assert.Contains(shellCallId, approvalCallIds);
 
-        await ColdRespawnAsync(sessionId);
+        await StopSessionAsync(sessionId);
 
         var subscriberB = CreateTestProbe("multi-pending-sub-b");
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriberB)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await subscriberB.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriberB, sessionId, OutputFilter.Full);
 
         sessionManager.Tell(new ToolInteractionResponse
         {
@@ -949,34 +791,19 @@ public sealed class ApprovalRehydrationTests : LlmSessionTestBase
         var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("crash-resolve-sub");
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Run git status",
-            Source = RequesterSource("local-user")
-        }, TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Run git status", RequesterSource("local-user"));
 
         await subscriber.ExpectMsgAsync<ToolCallOutput>(
             TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
         await subscriber.ExpectMsgAsync<ToolInteractionRequest>(
             TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
 
-        await ColdRespawnAsync(sessionId);
+        await StopSessionAsync(sessionId);
 
         var subscriberB = CreateTestProbe("crash-resolve-sub-b");
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriberB)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await subscriberB.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriberB, sessionId, OutputFilter.Full);
 
         _toolExecutor.BlockNextSuccessfulExecution("shell_execute");
         sessionManager.Tell(new ToolInteractionResponse
@@ -990,25 +817,16 @@ public sealed class ApprovalRehydrationTests : LlmSessionTestBase
         await _toolExecutor.BlockedExecutionStarted.Task.WaitAsync(
             TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
 
-        await ColdRespawnAsync(sessionId);
+        await StopSessionAsync(sessionId);
         _toolExecutor.FailBlockedExecution();
 
         var subscriberC = CreateTestProbe("crash-resolve-sub-c");
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriberC)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await subscriberC.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriberC, sessionId, OutputFilter.Full);
 
         await subscriberC.ExpectNoMsgAsync(
             TimeSpan.FromMilliseconds(300), TestContext.Current.CancellationToken);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Never mind, just say hello"
-        }, TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Never mind, just say hello", null);
 
         await subscriberC.ExpectMsgAsync<TextOutput>(
             TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
@@ -1040,34 +858,19 @@ public sealed class ApprovalRehydrationTests : LlmSessionTestBase
         var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("crash-no-join-sub");
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Run git status",
-            Source = RequesterSource("local-user")
-        }, TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Run git status", RequesterSource("local-user"));
 
         await subscriber.ExpectMsgAsync<ToolCallOutput>(
             TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
         await subscriber.ExpectMsgAsync<ToolInteractionRequest>(
             TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
 
-        await ColdRespawnAsync(sessionId);
+        await StopSessionAsync(sessionId);
 
         var subscriberB = CreateTestProbe("crash-no-join-sub-b");
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriberB)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await subscriberB.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriberB, sessionId, OutputFilter.Full);
 
         _toolExecutor.BlockNextSuccessfulExecution("shell_execute");
         sessionManager.Tell(new ToolInteractionResponse
@@ -1081,13 +884,9 @@ public sealed class ApprovalRehydrationTests : LlmSessionTestBase
         await _toolExecutor.BlockedExecutionStarted.Task.WaitAsync(
             TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
 
-        await ColdRespawnAsync(sessionId);
+        await StopSessionAsync(sessionId);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Never mind, just say hello"
-        }, TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Never mind, just say hello", null);
 
         await AwaitAssertAsync(() =>
         {
@@ -1119,19 +918,9 @@ public sealed class ApprovalRehydrationTests : LlmSessionTestBase
         var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("live-join-sub");
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Run git status",
-            Source = RequesterSource("local-user")
-        }, TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Run git status", RequesterSource("local-user"));
 
         await subscriber.ExpectMsgAsync<ToolCallOutput>(
             TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
@@ -1150,12 +939,7 @@ public sealed class ApprovalRehydrationTests : LlmSessionTestBase
             TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
 
         var subscriberB = CreateTestProbe("live-join-sub-b");
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriberB)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await subscriberB.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriberB, sessionId, OutputFilter.Full);
 
         _toolExecutor.ReleaseBlockedExecution();
 
@@ -1193,19 +977,9 @@ public sealed class ApprovalRehydrationTests : LlmSessionTestBase
         var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("idle-redrive-sub");
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "List the directory",
-            Source = RequesterSource("local-user")
-        }, TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "List the directory", RequesterSource("local-user"));
 
         await subscriber.ExpectMsgAsync<ToolCallOutput>(
             TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
@@ -1244,19 +1018,10 @@ public sealed class ApprovalRehydrationTests : LlmSessionTestBase
         var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("expired-prompt-sub");
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
 
         // Complete a normal text turn so the session is in Ready with history.
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Hello"
-        }, TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Hello", null);
         await subscriber.ExpectMsgAsync<TextOutput>(
             TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
         await subscriber.ExpectMsgAsync<TurnCompleted>(
@@ -1295,21 +1060,11 @@ public sealed class ApprovalRehydrationTests : LlmSessionTestBase
         var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("auth-parity-sub");
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
 
         // Drive the turn with an explicit requester so the pending record
         // carries a concrete requester sender id.
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Run git status",
-            Source = RequesterSource("U-requester")
-        }, TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Run git status", RequesterSource("U-requester"));
 
         await subscriber.ExpectMsgAsync<ToolCallOutput>(
             TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
@@ -1370,20 +1125,10 @@ public sealed class ApprovalRehydrationTests : LlmSessionTestBase
         var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("redrive-aud-sub");
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
 
         // Drive the turn at Team audience — the pending interaction persists it.
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Run git status",
-            Source = RequesterSource("U-requester")
-        }, TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Run git status", RequesterSource("U-requester"));
 
         await subscriber.ExpectMsgAsync<ToolCallOutput>(
             TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
@@ -1392,15 +1137,10 @@ public sealed class ApprovalRehydrationTests : LlmSessionTestBase
 
         // Cold respawn: the transient _currentTurnSource is lost; only the
         // journaled approval request carries the turn's trust context.
-        await ColdRespawnAsync(sessionId);
+        await StopSessionAsync(sessionId);
 
         var subscriberB = CreateTestProbe("redrive-aud-sub-b");
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriberB)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await subscriberB.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriberB, sessionId, OutputFilter.Full);
 
         sessionManager.Tell(new ToolInteractionResponse
         {
@@ -1456,34 +1196,19 @@ public sealed class ApprovalRehydrationTests : LlmSessionTestBase
         var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("redrive-cont-sub");
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Run git status then read a file",
-            Source = RequesterSource("U-requester")
-        }, TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Run git status then read a file", RequesterSource("U-requester"));
 
         await subscriber.ExpectMsgAsync<ToolCallOutput>(
             TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
         await subscriber.ExpectMsgAsync<ToolInteractionRequest>(
             TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
 
-        await ColdRespawnAsync(sessionId);
+        await StopSessionAsync(sessionId);
 
         var subscriberB = CreateTestProbe("redrive-cont-sub-b");
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriberB)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await subscriberB.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriberB, sessionId, OutputFilter.Full);
 
         sessionManager.Tell(new ToolInteractionResponse
         {
@@ -1540,19 +1265,10 @@ public sealed class ApprovalRehydrationTests : LlmSessionTestBase
         var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("redrive-adopted-sub");
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Run git status then git diff",
-            Source = RequesterSourceWithThirdPartyAdoptedContext("U-requester", "U-observer")
-        }, TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await SendAsync(
+            sessionId, "Run git status then git diff", RequesterSourceWithThirdPartyAdoptedContext("U-requester", "U-observer"));
 
         await subscriber.ExpectMsgAsync<ToolCallOutput>(
             TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
@@ -1561,15 +1277,10 @@ public sealed class ApprovalRehydrationTests : LlmSessionTestBase
         Assert.True(liveRequest.HasThirdPartyAdoptedContext);
         Assert.Equal(["U-observer"], liveRequest.AdoptedSpeakerIds);
 
-        await ColdRespawnAsync(sessionId);
+        await StopSessionAsync(sessionId);
 
         var subscriberB = CreateTestProbe("redrive-adopted-sub-b");
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriberB)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await subscriberB.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriberB, sessionId, OutputFilter.Full);
 
         sessionManager.Tell(new ToolInteractionResponse
         {
@@ -1622,34 +1333,19 @@ public sealed class ApprovalRehydrationTests : LlmSessionTestBase
         var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("denied-redrive-sub");
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Run git status",
-            Source = RequesterSource("local-user")
-        }, TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Run git status", RequesterSource("local-user"));
 
         await subscriber.ExpectMsgAsync<ToolCallOutput>(
             TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
         await subscriber.ExpectMsgAsync<ToolInteractionRequest>(
             TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
 
-        await ColdRespawnAsync(sessionId);
+        await StopSessionAsync(sessionId);
 
         var subscriberB = CreateTestProbe("denied-redrive-sub-b");
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriberB)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await subscriberB.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriberB, sessionId, OutputFilter.Full);
 
         sessionManager.Tell(new ToolInteractionResponse
         {
@@ -1699,20 +1395,9 @@ public sealed class ApprovalRehydrationTests : LlmSessionTestBase
         var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("user-directed-call-after-denial-sub");
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(
-            cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Run git status",
-            Source = RequesterSource("local-user")
-        }, TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Run git status", RequesterSource("local-user"));
 
         var firstCall = await subscriber.ExpectMsgAsync<ToolCallOutput>(
             TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
@@ -1739,12 +1424,7 @@ public sealed class ApprovalRehydrationTests : LlmSessionTestBase
             TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
         Assert.Equal(0, _toolExecutor.SuccessfulExecutions);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Try the command again",
-            Source = RequesterSource("local-user")
-        }, TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Try the command again", RequesterSource("local-user"));
 
         var secondCall = await subscriber.ExpectMsgAsync<ToolCallOutput>(
             TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
@@ -1792,34 +1472,19 @@ public sealed class ApprovalRehydrationTests : LlmSessionTestBase
         var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("managed-temporary-denied-redrive-sub");
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Run git status",
-            Source = RequesterSource("local-user")
-        }, TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Run git status", RequesterSource("local-user"));
 
         await subscriber.ExpectMsgAsync<ToolCallOutput>(
             TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
         await subscriber.ExpectMsgAsync<ToolInteractionRequest>(
             TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
 
-        await ColdRespawnAsync(sessionId);
+        await StopSessionAsync(sessionId);
 
         var subscriberB = CreateTestProbe("managed-temporary-denied-redrive-sub-b");
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriberB)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await subscriberB.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriberB, sessionId, OutputFilter.Full);
 
         sessionManager.Tell(new ToolInteractionResponse
         {
@@ -1858,34 +1523,19 @@ public sealed class ApprovalRehydrationTests : LlmSessionTestBase
         var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("redrive-trust-context-sub");
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Run git status",
-            Source = RequesterSource("U-requester")
-        }, TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Run git status", RequesterSource("U-requester"));
 
         await subscriber.ExpectMsgAsync<ToolCallOutput>(
             TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
         await subscriber.ExpectMsgAsync<ToolInteractionRequest>(
             TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
 
-        await ColdRespawnAsync(sessionId);
+        await StopSessionAsync(sessionId);
 
         var subscriberB = CreateTestProbe("redrive-trust-context-sub-b");
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriberB)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await subscriberB.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriberB, sessionId, OutputFilter.Full);
 
         sessionManager.Tell(new ToolInteractionResponse
         {
@@ -1924,19 +1574,9 @@ public sealed class ApprovalRehydrationTests : LlmSessionTestBase
         var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("abandon-sub");
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Run git status",
-            Source = RequesterSource("local-user")
-        }, TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Run git status", RequesterSource("local-user"));
 
         await subscriber.ExpectMsgAsync<ToolCallOutput>(
             TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
@@ -1945,24 +1585,15 @@ public sealed class ApprovalRehydrationTests : LlmSessionTestBase
 
         // Cold respawn — the journal carries the parked interaction and the
         // assistant tool_use with no matching tool_result.
-        await ColdRespawnAsync(sessionId);
+        await StopSessionAsync(sessionId);
 
         var subscriberB = CreateTestProbe("abandon-sub-b");
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriberB)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await subscriberB.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriberB, sessionId, OutputFilter.Full);
 
         // The user abandons the approval by sending a new message instead of
         // clicking. The parked tool_use must be closed with a synthetic result
         // so the new turn's LLM call ships well-formed history.
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Never mind — just say hello"
-        }, TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Never mind — just say hello", null);
 
         await subscriberB.ExpectMsgAsync<TextOutput>(
             TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
@@ -1997,15 +1628,9 @@ public sealed class ApprovalRehydrationTests : LlmSessionTestBase
     public async Task Tool_interaction_response_during_passivation_aborts_shutdown()
     {
         var sessionId = new SessionId("test-channel/passivation-approval");
-        var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("passivation-approval-sub");
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
 
         var escapedId = Uri.EscapeDataString(sessionId.Value);
         // The resolve budget bounds the session spawn and recovery under a
@@ -2034,26 +1659,6 @@ public sealed class ApprovalRehydrationTests : LlmSessionTestBase
         // with zero subscribers. The point under test is that the shutdown is
         // aborted, not completed.)
         await ExpectNoMsgAsync(TimeSpan.FromSeconds(1), TestContext.Current.CancellationToken);
-    }
-
-    /// <summary>
-    /// Cold-respawns a session: resolves its actor, stops it, and waits for
-    /// termination. The next JoinSession/SendUserMessage re-creates it through
-    /// the session manager, recovering from the journal and snapshot.
-    /// </summary>
-    private async Task ColdRespawnAsync(SessionId sessionId)
-    {
-        var escapedId = Uri.EscapeDataString(sessionId.Value);
-        // The resolve waits for the session child to finish its spawn and its
-        // Akka.Persistence recovery. The budget bounds that multi-hop startup
-        // under a starved CI scheduler. It does not measure correctness. About
-        // twenty cold-respawn tests call this helper, so a short budget makes
-        // the whole group flake at once.
-        var child = await Sys.ActorSelection($"/user/session-manager/{escapedId}")
-            .ResolveOne(TimeSpan.FromSeconds(15), TestContext.Current.CancellationToken);
-        Watch(child);
-        Sys.Stop(child);
-        await ExpectTerminatedAsync(child, cancellationToken: TestContext.Current.CancellationToken);
     }
 
     private MessageSource RequesterSource(string senderId) => new()
@@ -2122,12 +1727,6 @@ internal sealed class ApprovalGateToolExecutor : IToolExecutor
     public int ExecutionsFor(string toolName) => _executionsByTool.GetValueOrDefault(toolName);
 
     private readonly Dictionary<string, int> _executionsByTool = new(StringComparer.Ordinal);
-
-    public Task AuthorizeAsync(
-        FunctionCallContent toolCall,
-        Netclaw.Tools.ToolExecutionContext? context = null,
-        CancellationToken ct = default)
-        => Task.CompletedTask;
 
     public async Task<string> ExecuteAsync(
         FunctionCallContent toolCall,

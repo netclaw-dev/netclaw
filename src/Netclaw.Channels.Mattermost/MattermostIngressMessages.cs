@@ -20,8 +20,6 @@ public sealed record MattermostFileReference(
 public sealed record MattermostThreadInbound(
     SessionId SessionId,
     MattermostChannelId ChannelId,
-    MattermostPostId PostId,
-    MattermostRootPostId RootPostId,
     MattermostEventId EventId,
     MattermostUserId SenderId,
     TrustAudience Audience,

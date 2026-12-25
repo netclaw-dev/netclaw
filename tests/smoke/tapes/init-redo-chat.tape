@@ -67,7 +67,9 @@ Wait+Screen@10s /TAPE\$/
 # ─── Snapshot config and the LLM-call count before the redo ─────────
 # The awaited marker is computed by the shell ($((6*7)) -> 42), so it only appears
 # if the chain really ran; the typed command line never contains it.
-Type "cp $NETCLAW_HOME/config/netclaw.json $NETCLAW_HOME/netclaw.before.json && grep -c LLM.streaming.call.completed $NETCLAW_HOME/logs/daemon-*.log > $NETCLAW_HOME/llm.before && echo SNAPSHOT_$((6*7))"
+# `cat` joins the log files first. The daemon starts a new log file at each UTC date,
+# and `grep -c` on two files prints one `file:count` line for each file, not one number.
+Type "cp $NETCLAW_HOME/config/netclaw.json $NETCLAW_HOME/netclaw.before.json && cat $NETCLAW_HOME/logs/daemon-*.log | grep -c LLM.streaming.call.completed > $NETCLAW_HOME/llm.before && echo SNAPSHOT_$((6*7))"
 Enter
 Wait+Screen@5s /SNAPSHOT_42/
 # Clear so no earlier text matches the redo anchors below.
@@ -115,7 +117,7 @@ Wait+Screen@10s /TAPE\$/
 # ─── Count requests after the redo chat ─────────────────────────────
 # Config is compared in the assertion script, not on screen: the typed command
 # line would satisfy any Wait on its own text.
-Type "grep -c LLM.streaming.call.completed $NETCLAW_HOME/logs/daemon-*.log > $NETCLAW_HOME/llm.after && echo COUNTED_$((6*7))"
+Type "cat $NETCLAW_HOME/logs/daemon-*.log | grep -c LLM.streaming.call.completed > $NETCLAW_HOME/llm.after && echo COUNTED_$((6*7))"
 Enter
 Wait+Screen@5s /COUNTED_42/
 

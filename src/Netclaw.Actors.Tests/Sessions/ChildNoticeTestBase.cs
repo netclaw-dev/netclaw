@@ -149,13 +149,29 @@ public abstract class ChildNoticeTestBase : LlmSessionTestBase
         return _journal = control;
     }
 
-    protected IActorRef SessionManager => ActorRegistry.Get<SessionManagerActorKey>();
-
     protected async Task<Akka.TestKit.TestProbe> JoinAsync(SessionId id)
     {
         var subscriber = CreateTestProbe();
         await JoinSessionAsync(SessionManager, subscriber, id, OutputFilter.Full);
         return subscriber;
+    }
+
+    // Recovery can finish the notice before the subscriber joins. The session does not replay TurnCompleted.
+    protected async Task<Akka.TestKit.TestProbe> JoinForRecoveredNoticeAsync(SessionId id, SubAgentRunId runId)
+    {
+        var release = NewGate();
+        var entered = ParentGate.Arm(request => CarriesNoticeFor(request, runId), release);
+        try
+        {
+            var subscriber = await JoinAsync(id);
+            await entered.WaitAsync(Deadline, Cancellation);
+            return subscriber;
+        }
+        finally
+        {
+            release.TrySetResult();
+            ParentGate.Disarm();
+        }
     }
 
     protected Task<IActorRef> ResolveSessionAsync(SessionId id) =>
@@ -181,7 +197,7 @@ public abstract class ChildNoticeTestBase : LlmSessionTestBase
     protected Task<T> AskManagerAsync<T>(object message)
         => SessionManager.Ask<T>(message, TimeSpan.FromHours(1), Cancellation).WaitAsync(Deadline, Cancellation);
 
-    protected async Task<CommandAck> SendAsync(SessionId id, string content, MessageSource source)
+    protected override async Task<CommandAck> SendAsync(SessionId id, string content, MessageSource? source)
     {
         var response = await AskManagerAsync<ISessionResponse>(
             new SendUserMessage { SessionId = id, Content = content, Source = source });

@@ -61,13 +61,7 @@ public sealed class MattermostChannelShutdownContractTests : ChannelShutdownCont
 
         public event Func<MattermostGatewaySnapshot, Task>? ConnectionRestored { add { } remove { } }
 
-        public bool IsConnected => false;
-
-        public bool IsReady => false;
-
         public MattermostUserId? BotUserId => null;
-
-        public string? BotUsername => null;
 
         public Task<MattermostGatewaySnapshot> GetSnapshotAsync(CancellationToken cancellationToken = default)
             => throw new NotSupportedException("Not used by the stop path.");

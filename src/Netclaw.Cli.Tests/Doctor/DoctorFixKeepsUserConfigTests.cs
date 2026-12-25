@@ -53,7 +53,7 @@ public sealed class DoctorFixKeepsUserConfigTests : IDisposable
         File.WriteAllText(paths.NetclawConfigPath, original);
 
         var service = Service(paths);
-        var plan = await service.BuildPlanAsync(TestContext.Current.CancellationToken);
+        var plan = await service.BuildPlanAsync();
         var backups = await service.ApplyAsync(plan, TestContext.Current.CancellationToken);
 
         var fix = Assert.Single(plan.Fixes);
@@ -106,7 +106,7 @@ public sealed class DoctorFixKeepsUserConfigTests : IDisposable
         File.WriteAllText(paths.NetclawConfigPath, original);
 
         var service = Service(paths);
-        var plan = await service.BuildPlanAsync(TestContext.Current.CancellationToken);
+        var plan = await service.BuildPlanAsync();
         var backups = await service.ApplyAsync(plan, TestContext.Current.CancellationToken);
 
         var backup = Assert.Single(backups);
@@ -180,7 +180,7 @@ public sealed class DoctorFixKeepsUserConfigTests : IDisposable
         File.WriteAllText(paths.NetclawConfigPath, """{"configVersion":1,"Slack":{"Enabled":false,"Comment":"mine"}}""");
 
         var service = Service(paths);
-        var plan = await service.BuildPlanAsync(TestContext.Current.CancellationToken);
+        var plan = await service.BuildPlanAsync();
         var planned = DoctorFixService.PlannedBackups(Assert.Single(plan.Fixes));
         var written = await service.ApplyAsync(plan, TestContext.Current.CancellationToken);
 
@@ -229,7 +229,7 @@ public sealed class DoctorFixKeepsUserConfigTests : IDisposable
         Directory.CreateDirectory(paths.NetclawConfigPath + ".removed-keys.bak");
 
         var service = Service(paths);
-        var plan = await service.BuildPlanAsync(TestContext.Current.CancellationToken);
+        var plan = await service.BuildPlanAsync();
         Assert.True(plan.HasChanges);
 
         await Assert.ThrowsAnyAsync<IOException>(() => service.ApplyAsync(plan, TestContext.Current.CancellationToken));
@@ -239,7 +239,7 @@ public sealed class DoctorFixKeepsUserConfigTests : IDisposable
     private static async Task<DoctorFixPlan> ApplyAsync(NetclawPaths paths)
     {
         var service = Service(paths);
-        var plan = await service.BuildPlanAsync(TestContext.Current.CancellationToken);
+        var plan = await service.BuildPlanAsync();
         await service.ApplyAsync(plan, TestContext.Current.CancellationToken);
         return plan;
     }

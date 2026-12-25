@@ -5,6 +5,7 @@
 // -----------------------------------------------------------------------
 using System.Text.Json;
 using R3;
+using Netclaw.Cli.Config;
 using Netclaw.Cli.Model;
 using Netclaw.Cli.Provider;
 using Netclaw.Cli.Tui;
@@ -345,7 +346,7 @@ public sealed class ProviderManagerViewModelTests : IDisposable
         vm.AdvanceAfterName();
 
         vm.NewEndpoint = "http://localhost:8000";
-        vm.SubmitEndpoint();
+        vm.AdvanceToOptionalApiKey();
 
         Assert.Equal(ProviderManagerState.AddOptionalApiKey, vm.CurrentState.Value);
         Assert.Equal(AuthMethod.None, vm.NewAuthMethod);
@@ -358,7 +359,7 @@ public sealed class ProviderManagerViewModelTests : IDisposable
         vm.StartAddForType("openai-compatible");
         vm.AdvanceAfterName();
         vm.NewEndpoint = "http://localhost:8000";
-        vm.SubmitEndpoint();
+        vm.AdvanceToOptionalApiKey();
 
         vm.NewApiKey = null;
         vm.SubmitOptionalApiKey();
@@ -381,7 +382,7 @@ public sealed class ProviderManagerViewModelTests : IDisposable
         vm.StartAddForType("openai-compatible");
         vm.AdvanceAfterName();
         vm.NewEndpoint = "http://localhost:8000";
-        vm.SubmitEndpoint();
+        vm.AdvanceToOptionalApiKey();
 
         vm.NewApiKey = "sk-gateway-test";
         vm.SubmitOptionalApiKey();
@@ -406,7 +407,7 @@ public sealed class ProviderManagerViewModelTests : IDisposable
         vm.StartAddForType("openai-compatible");
         vm.AdvanceAfterName();
         vm.NewEndpoint = "http://localhost:8000";
-        vm.SubmitEndpoint();
+        vm.AdvanceToOptionalApiKey();
         vm.NewApiKey = "sk-gateway-test";
 
         vm.GoBack();
@@ -801,6 +802,40 @@ public sealed class ProviderManagerViewModelTests : IDisposable
         var providers = ProviderCommand.LoadProviders(_paths);
         Assert.Equal(AuthMethod.ApiKey, providers["my-vllm"].AuthMethod);
         Assert.Equal("sk-new-key", providers["my-vllm"].ApiKey?.Value);
+    }
+
+    [Fact]
+    public async Task OpenAiCompatibleFix_ReplaceKey_KeepsTheOtherSecretsOfTheProvider()
+    {
+        WriteOpenAiCompatibleProvider("sk-old-key");
+        WriteSecrets(new Dictionary<string, object>
+        {
+            ["Providers"] = new Dictionary<string, object>
+            {
+                ["my-vllm"] = new Dictionary<string, object>
+                {
+                    ["OAuthAccessToken"] = "old-sign-in",
+                    ["OAuthRefreshToken"] = "old-refresh",
+                    ["VendorOptions"] = new Dictionary<string, object> { ["Tenant"] = "kept" }
+                }
+            }
+        });
+        using var vm = CreateViewModel();
+        await ActivateAndProbeAsync(vm);
+
+        vm.StartFixCredentials(vm.DisplayProviders.Single(p => p.ConfiguredName == "my-vllm"));
+        vm.AdvanceToFixOptionalApiKeyUpdate();
+        vm.SelectFixOptionalApiKeyUpdate(OptionalApiKeyUpdate.Replace);
+        vm.FixApiKey = "sk-new-key";
+        vm.SubmitFixCredentials();
+        await vm.ProbeCompletion!.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await vm.EagerProbeCompletion!.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        using var secrets = JsonDocument.Parse(File.ReadAllText(_paths.SecretsPath));
+        var stored = secrets.RootElement.GetProperty("Providers").GetProperty("my-vllm");
+        Assert.Equal(["ApiKey", "VendorOptions"], stored.EnumerateObject().Select(static secret => secret.Name).Order());
+        Assert.Equal("kept", ConfigFileHelper.DecryptIfEncrypted(_paths, stored.GetProperty("VendorOptions").GetProperty("Tenant").GetString()));
+        Assert.Equal("sk-new-key", ProviderCommand.LoadProviders(_paths)["my-vllm"].ApiKey?.Value);
     }
 
     [Fact]
@@ -1279,6 +1314,33 @@ public sealed class ProviderManagerViewModelTests : IDisposable
 
         Assert.Equal(ProviderManagerState.RemoveConfirm, vm.CurrentState.Value);
         Assert.Contains("Main", vm.RemoveBlockingRoles);
+    }
+
+    // The removal of the nested entry would leave the other key, and the daemon would still see a provider.
+    [Fact]
+    public async Task RemoveProvider_WithAnotherKeyInColonForm_IsRefusedAndChangesNothing()
+    {
+        WriteConfig(new Dictionary<string, object>
+        {
+            ["configVersion"] = 1,
+            ["Providers"] = new Dictionary<string, object>
+            {
+                ["my-ollama"] = new Dictionary<string, object> { ["Type"] = "ollama" }
+            },
+            ["Providers:my-ollama:Endpoint"] = "http://localhost:11434"
+        });
+        var before = File.ReadAllText(_paths.NetclawConfigPath);
+        using var vm = CreateViewModel();
+        await ActivateAndProbeAsync(vm);
+        vm.SelectedProviderIndex = vm.DisplayProviders.FindIndex(p => p.ProviderType == "ollama");
+        vm.ActivateSelectedProvider();
+        vm.StartRemove();
+        Assert.Empty(vm.RemoveBlockingRoles);
+
+        vm.ConfirmRemove();
+
+        Assert.StartsWith("Cannot remove 'my-ollama'", vm.ErrorMessage.Value, StringComparison.Ordinal);
+        Assert.Equal(before, File.ReadAllText(_paths.NetclawConfigPath));
     }
 
     [Fact]

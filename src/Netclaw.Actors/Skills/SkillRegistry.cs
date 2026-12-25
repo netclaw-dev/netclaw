@@ -39,21 +39,6 @@ public sealed class SkillRegistry
         }
     }
 
-    /// <summary>
-    /// Remove all registered skills so the registry can be re-populated
-    /// (e.g. after a feed sync updates on-disk skill files).
-    /// </summary>
-    public void Clear()
-    {
-        lock (_writeLock)
-        {
-            _fileSkills = [];
-            _mcpPromptSkills.Clear();
-            _scanIssues = [];
-            _snapshot = Snapshot.Empty;
-        }
-    }
-
     public void ReplaceAll(IEnumerable<SkillEntry> skills, IReadOnlyList<SkillScanIssue>? issues = null)
     {
         var fileSkills = skills.ToArray();
@@ -136,33 +121,11 @@ public sealed class SkillRegistry
     public IReadOnlyList<SkillScanIssue> GetScanIssues() => _snapshot.ScanIssues;
 
     /// <summary>
-    /// Case-insensitive substring search against name, display name, and description.
-    /// </summary>
-    public IReadOnlyList<SkillEntry> Search(string query, int maxResults = 5)
-    {
-        if (string.IsNullOrWhiteSpace(query))
-            return [];
-
-        var queryLower = query.Trim().ToLowerInvariant();
-
-        return _snapshot.Skills
-            .Where(s =>
-                s.Name.Contains(queryLower, StringComparison.OrdinalIgnoreCase)
-                || s.DisplayName.Contains(queryLower, StringComparison.OrdinalIgnoreCase)
-                || s.Description.Contains(queryLower, StringComparison.OrdinalIgnoreCase))
-            .Take(maxResults)
-            .ToList();
-    }
-
-    /// <summary>
     /// Generates a skill index for injection into the LLM context layer.
     /// Includes skill descriptions so the model knows WHEN to load each skill.
     /// Skills with <c>DisableModelInvocation</c> are excluded from the index
     /// (they remain invokable via slash commands).
     /// </summary>
-    public string GenerateIndex()
-        => GenerateIndex(static _ => true);
-
     public string GenerateIndex(Func<SkillEntry, bool> isVisible)
     {
         var skills = _snapshot.Skills;
@@ -262,7 +225,6 @@ public sealed class SkillRegistry
             .ToArray();
     }
 
-
     // --- Slash-command dispatch ---
 
     /// <summary>
@@ -326,5 +288,4 @@ public sealed class SkillRegistry
             return new Snapshot(skillList, byName, byFile, slashCommands, issues.ToArray());
         }
     }
-
 }

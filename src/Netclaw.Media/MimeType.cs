@@ -89,8 +89,6 @@ public readonly record struct FileExtension
 
     public static FileExtension FromPath(string path) => new(Path.GetExtension(path));
 
-    public static FileExtension Empty => new(null);
-
     public bool IsEmpty => Value.Length == 0;
 
     public override string ToString() => Value;

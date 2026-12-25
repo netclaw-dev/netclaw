@@ -80,30 +80,540 @@ public sealed class ConfigSchemaDoctorCheckTests : IDisposable
             }));
     }
 
-    [Fact]
-    public async Task ReturnsPass_WhenConfigMatchesSchemaV1()
+    public sealed record SchemaCase
     {
-        var basePath = CreateTempBasePath();
-        var paths = new NetclawPaths(basePath);
-        paths.EnsureDirectoriesExist();
+        public required string Name { get; init; }
+        public required DoctorSeverity Severity { get; init; }
+        public required string Config { get; init; }
+        public string[] MessageContainsIgnoreCase { get; init; } = [];
 
-        await File.WriteAllTextAsync(paths.NetclawConfigPath,
-            """
-            {
-              "configVersion": 1,
-              "Slack": {
-                "Enabled": true,
-                "MentionOnly": true,
-                "AllowDirectMessages": false,
-                "AllowedChannelIds": ["C123"]
-              }
-            }
-            """, TestContext.Current.CancellationToken);
+        public override string ToString() => Name;
+    }
 
-        var check = new ConfigSchemaDoctorCheck(paths);
-        var result = await check.RunAsync(TestContext.Current.CancellationToken);
+    public static TheoryData<SchemaCase> SchemaCases() => new()
+    {
+        new SchemaCase
+        {
+            Name = "ReturnsPass_WhenConfigMatchesSchemaV1",
+            Severity = DoctorSeverity.Pass,
+            Config = """
+                {
+                  "configVersion": 1,
+                  "Slack": {
+                    "Enabled": true,
+                    "MentionOnly": true,
+                    "AllowDirectMessages": false,
+                    "AllowedChannelIds": ["C123"]
+                  }
+                }
+                """,
+        },
+        new SchemaCase
+        {
+            Name = "ReturnsError_WhenConfigAttemptsToSelectPersistence",
+            Severity = DoctorSeverity.Error,
+            Config = """
+                {
+                  "configVersion": 1,
+                  "Persistence": {
+                    "Provider": "InMemory"
+                  }
+                }
+                """,
+        },
+        new SchemaCase
+        {
+            Name = "ReturnsPass_WhenMemoryEmbeddingsConfigMatchesSchemaV1",
+            Severity = DoctorSeverity.Pass,
+            Config = """
+                {
+                  "configVersion": 1,
+                  "Memory": {
+                    "Enabled": true,
+                    "Embeddings": {
+                      "Enabled": true,
+                      "ModelId": "snowflake-arctic-embed-m",
+                      "AutoDownload": false
+                    }
+                  }
+                }
+                """,
+        },
+        new SchemaCase
+        {
+            Name = "ReturnsError_WhenMemoryEmbeddingsHasAnUnknownProperty",
+            Severity = DoctorSeverity.Error,
+            Config = """
+                {
+                  "configVersion": 1,
+                  "Memory": {
+                    "Embeddings": {
+                      "Enabled": true,
+                      "NotARealProperty": "oops"
+                    }
+                  }
+                }
+                """,
+        },
+        new SchemaCase
+        {
+            Name = "ReturnsPass_WhenMemoryCurationConfigMatchesSchemaV1",
+            Severity = DoctorSeverity.Pass,
+            Config = """
+                {
+                  "configVersion": 1,
+                  "Memory": {
+                    "Enabled": true,
+                    "Curation": {
+                      "NominatorSimilarityThreshold": 0.9,
+                      "NominatorK": 3,
+                      "LlmMaxOutputTokens": 2048,
+                      "LlmTimeoutSeconds": 15
+                    }
+                  }
+                }
+                """,
+        },
+        new SchemaCase
+        {
+            Name = "ReturnsError_WhenMemoryCurationHasAnUnknownProperty",
+            Severity = DoctorSeverity.Error,
+            Config = """
+                {
+                  "configVersion": 1,
+                  "Memory": {
+                    "Curation": {
+                      "NominatorK": 3,
+                      "NotARealProperty": "oops"
+                    }
+                  }
+                }
+                """,
+        },
+        new SchemaCase
+        {
+            Name = "ReturnsPass_WhenMemoryRecallConfigMatchesSchemaV1",
+            Severity = DoctorSeverity.Pass,
+            Config = """
+                {
+                  "configVersion": 1,
+                  "Memory": {
+                    "Enabled": true,
+                    "Recall": {
+                      "VectorWeight": 0.6,
+                      "LexicalWeight": 0.4,
+                      "MinCosineSimilarity": 0.5,
+                      "RecencyHalfLifeDays": 45
+                    }
+                  }
+                }
+                """,
+        },
+        // memory-query-prefix design D3: MinCosineSimilarity is now nullable
+        // ("type": ["number", "null"]) — an explicit null (the default, meaning "follow the active
+        // model's manifest calibration") must remain schema-valid, not just an omitted property.
+        new SchemaCase
+        {
+            Name = "ReturnsPass_WhenMemoryRecallMinCosineSimilarityIsExplicitlyNull",
+            Severity = DoctorSeverity.Pass,
+            Config = """
+                {
+                  "configVersion": 1,
+                  "Memory": {
+                    "Enabled": true,
+                    "Recall": {
+                      "MinCosineSimilarity": null
+                    }
+                  }
+                }
+                """,
+        },
+        new SchemaCase
+        {
+            Name = "ReturnsError_WhenMemoryRecallHasAnUnknownProperty",
+            Severity = DoctorSeverity.Error,
+            Config = """
+                {
+                  "configVersion": 1,
+                  "Memory": {
+                    "Recall": {
+                      "VectorWeight": 0.6,
+                      "NotARealProperty": "oops"
+                    }
+                  }
+                }
+                """,
+        },
+        new SchemaCase
+        {
+            Name = "ReturnsPass_WhenReverseProxyTrustedProxiesLookValid",
+            Severity = DoctorSeverity.Pass,
+            Config = """
+                {
+                  "configVersion": 1,
+                  "Daemon": {
+                    "Host": "10.0.0.10",
+                    "ExposureMode": "reverse-proxy",
+                    "TrustedProxies": ["10.0.0.5", "10.0.0.0/24"]
+                  }
+                }
+                """,
+        },
+        new SchemaCase
+        {
+            Name = "ReturnsPass_WhenSkipTunnelProcessCheck_IsBoolean",
+            Severity = DoctorSeverity.Pass,
+            Config = """
+                {
+                  "configVersion": 1,
+                  "Daemon": {
+                    "ExposureMode": "tailscale-serve",
+                    "SkipTunnelProcessCheck": true
+                  }
+                }
+                """,
+        },
+        new SchemaCase
+        {
+            Name = "ReturnsPass_WhenMemoryAndSubAgentsSectionsValid",
+            Severity = DoctorSeverity.Pass,
+            Config = """
+                {
+                  "configVersion": 1,
+                  "Memory": {
+                    "RecallTimeoutMs": 500,
+                    "AutoRecallMaxItems": 5
+                  },
+                  "SubAgents": {
+                    "PrefillTimeoutSeconds": 1800,
+                    "NoProgressTimeoutSeconds": 1200
+                  }
+                }
+                """,
+        },
+        new SchemaCase
+        {
+            Name = "ReturnsPass_WhenToolsAudienceProfilesAndMcpCapabilityValid",
+            Severity = DoctorSeverity.Pass,
+            Config = """
+                {
+                  "configVersion": 1,
+                  "Tools": {
+                    "ShellMode": "HostAllowed",
+                    "AudienceProfiles": {
+                      "Public": {
+                        "ToolsMode": "Allowlist",
+                        "AllowedTools": ["file_read", "file_write", "attach_file"],
+                        "McpServersMode": "Allowlist",
+                        "AllowedMcpServers": [],
+                        "ReadFiles": { "Mode": "Roots", "Roots": ["{session_dir}"] },
+                        "WriteFiles": { "Mode": "Roots", "Roots": ["{session_dir}"] },
+                        "AttachFiles": { "Mode": "Roots", "Roots": ["{session_dir}"] }
+                      },
+                      "Personal": {
+                        "ToolsMode": "All",
+                        "McpServersMode": "All",
+                        "ReadFiles": { "Mode": "All" },
+                        "WriteFiles": { "Mode": "All" },
+                        "AttachFiles": { "Mode": "All" }
+                      }
+                    }
+                  },
+                  "McpServers": {
+                    "memorizer": {
+                      "Transport": "stdio",
+                      "Command": "uvx",
+                      "Arguments": ["memorizer-mcp"],
+                      "Enabled": false
+                    }
+                  }
+                }
+                """,
+        },
+        new SchemaCase
+        {
+            Name = "ReturnsError_WhenMemoryProviderInvalid",
+            Severity = DoctorSeverity.Error,
+            Config = """
+                {
+                  "configVersion": 1,
+                  "Memory": {
+                    "Provider": "redis"
+                  }
+                }
+                """,
+        },
+        new SchemaCase
+        {
+            Name = "ReturnsError_WhenSubAgentTimeoutTooLow",
+            Severity = DoctorSeverity.Error,
+            Config = """
+                {
+                  "configVersion": 1,
+                  "SubAgents": {
+                    "PrefillTimeoutSeconds": 2
+                  }
+                }
+                """,
+        },
+        new SchemaCase
+        {
+            Name = "ReturnsError_WhenSubAgentTimeoutTooHigh",
+            Severity = DoctorSeverity.Error,
+            Config = """
+                {
+                  "configVersion": 1,
+                  "SubAgents": {
+                    "PrefillTimeoutSeconds": 99999
+                  }
+                }
+                """,
+        },
+        new SchemaCase
+        {
+            Name = "ReturnsPass_WhenDaemonSectionValid",
+            Severity = DoctorSeverity.Pass,
+            Config = """
+                {
+                  "configVersion": 1,
+                  "Daemon": {
+                    "Host": "0.0.0.0",
+                    "Port": 8443,
+                    "ExposureMode": "tailscale-serve"
+                  }
+                }
+                """,
+        },
+        new SchemaCase
+        {
+            Name = "ReturnsError_WhenDaemonExposureModeInvalid",
+            Severity = DoctorSeverity.Error,
+            Config = """
+                {
+                  "configVersion": 1,
+                  "Daemon": {
+                    "ExposureMode": "kubernetes-ingress"
+                  }
+                }
+                """,
+        },
+        new SchemaCase
+        {
+            Name = "ReturnsPass_WhenDaemonSectionAbsent",
+            Severity = DoctorSeverity.Pass,
+            Config = """
+                {
+                  "configVersion": 1
+                }
+                """,
+        },
+        // Bear-trap test for the channel-ingress-attachments migration path:
+        // an existing config without any ChannelAttachments block must
+        // continue to validate against schema v1. New fields on
+        // ToolAudienceProfile are optional, so omitting them is legal.
+        new SchemaCase
+        {
+            Name = "ReturnsPass_WhenToolsSectionMissingChannelAttachments",
+            Severity = DoctorSeverity.Pass,
+            Config = """
+                {
+                  "configVersion": 1,
+                  "Tools": {
+                    "AudienceProfiles": {
+                      "Public": {
+                        "ToolsMode": "Allowlist",
+                        "AllowedTools": ["file_read"],
+                        "ReadFiles": { "Mode": "Roots", "Roots": ["{session_dir}"] }
+                      },
+                      "Team": {
+                        "ToolsMode": "Allowlist",
+                        "AllowedTools": ["file_read", "attach_file"],
+                        "ReadFiles": { "Mode": "Roots", "Roots": ["{session_dir}"] }
+                      },
+                      "Personal": {
+                        "ToolsMode": "All",
+                        "ReadFiles": { "Mode": "All" }
+                      }
+                    }
+                  }
+                }
+                """,
+        },
+        // Config that explicitly sets a ChannelAttachments block on one
+        // profile should also validate.
+        new SchemaCase
+        {
+            Name = "ReturnsPass_WhenChannelAttachmentsBlockIsExplicit",
+            Severity = DoctorSeverity.Pass,
+            Config = """
+                {
+                  "configVersion": 1,
+                  "Tools": {
+                    "AudienceProfiles": {
+                      "Public": {
+                        "ChannelAttachments": {
+                          "AllowedCategories": ["Image"],
+                          "MaxFileBytes": 26214400,
+                          "MaxFilesPerMessage": 10
+                        }
+                      }
+                    }
+                  }
+                }
+                """,
+        },
+        new SchemaCase
+        {
+            Name = "schema_accepts_both_fields",
+            Severity = DoctorSeverity.Pass,
+            Config = """
+                {
+                  "configVersion": 1,
+                  "Models": {
+                    "Definitions": {
+                      "d": { "Provider": "p", "ModelId": "m", "MaxOutputTokens": 32000, "Thinking": "Low" }
+                    },
+                    "Roles": { "Main": "d" }
+                  }
+                }
+                """,
+        },
+        new SchemaCase
+        {
+            Name = "ReturnsPass_WhenInputModalitiesIsValidCommaString",
+            Severity = DoctorSeverity.Pass,
+            Config = """
+                {
+                  "configVersion": 1,
+                  "Models": {
+                    "Main": {
+                      "Provider": "p",
+                      "ModelId": "m",
+                      "InputModalities": "Text, Image",
+                      "OutputModalities": "Text"
+                    }
+                  }
+                }
+                """,
+        },
+        // Regression for #988: the legacy array form must now fail schema
+        // validation so operators discover the binding mismatch instead of
+        // silently getting a wrong (no-override) runtime value.
+        new SchemaCase
+        {
+            Name = "ReturnsError_WhenInputModalitiesIsArray",
+            Severity = DoctorSeverity.Error,
+            Config = """
+                {
+                  "configVersion": 1,
+                  "Models": {
+                    "Main": {
+                      "Provider": "p",
+                      "ModelId": "m",
+                      "InputModalities": ["Text", "Image"]
+                    }
+                  }
+                }
+                """,
+        },
+        new SchemaCase
+        {
+            Name = "ReturnsPass_WhenSessionMaxToolIterationsPerTurnSet",
+            Severity = DoctorSeverity.Pass,
+            Config = """
+                {
+                  "configVersion": 1,
+                  "Session": {
+                    "MaxToolIterationsPerTurn": 50
+                  }
+                }
+                """,
+        },
+        // The binder reads these keys. additionalProperties: false would otherwise reject them, and
+        // doctor --fix would delete them without a backup.
+        new SchemaCase
+        {
+            Name = "ReturnsPass_WhenSessionTuningCheckInThresholdsSet",
+            Severity = DoctorSeverity.Pass,
+            Config = """
+                {
+                  "configVersion": 1,
+                  "Session": {
+                    "Tuning": {
+                      "CheckInStatusSeconds": 120,
+                      "CheckInWithdrawSeconds": 900
+                    }
+                  }
+                }
+                """,
+        },
+        new SchemaCase
+        {
+            Name = "ReturnsError_WhenToolOverridesHasUnknownMode",
+            Severity = DoctorSeverity.Error,
+            Config = """
+                { "configVersion": 1, "Tools": { "AudienceProfiles": { "Team": { "ApprovalPolicy": { "ToolOverrides": { "shell_execute": "Sometimes" } } } } } }
+                """,
+        },
+        new SchemaCase
+        {
+            Name = "ReturnsError_WhenTrustedProxyMalformed",
+            Severity = DoctorSeverity.Error,
+            Config = """
+                {
+                  "configVersion": 1,
+                  "Daemon": {
+                    "ExposureMode": "reverse-proxy",
+                    "TrustedProxies": ["not-an-ip"]
+                  }
+                }
+                """,
+            MessageContainsIgnoreCase = ["TrustedProxies"],
+        },
+        new SchemaCase
+        {
+            Name = "ReturnsError_WhenTrustedProxyCidrMalformed",
+            Severity = DoctorSeverity.Error,
+            Config = """
+                {
+                  "configVersion": 1,
+                  "Daemon": {
+                    "ExposureMode": "reverse-proxy",
+                    "TrustedProxies": ["127.0.0.1/999"]
+                  }
+                }
+                """,
+            MessageContainsIgnoreCase = ["TrustedProxies"],
+        },
+        // Regression guard for the rename: the old MaxToolCallsPerTurn property
+        // must be rejected as an unknown property by the Session schema, so
+        // operators upgrading discover the rename via netclaw doctor instead of
+        // a silently-ignored value at runtime.
+        new SchemaCase
+        {
+            Name = "ReturnsError_WhenStaleSessionMaxToolCallsPerTurnPresent",
+            Severity = DoctorSeverity.Error,
+            Config = """
+                {
+                  "configVersion": 1,
+                  "Session": {
+                    "MaxToolCallsPerTurn": 30
+                  }
+                }
+                """,
+            MessageContainsIgnoreCase = ["MaxToolCallsPerTurn"],
+        },
+    };
 
-        Assert.Equal(DoctorSeverity.Pass, result.Severity);
+    [Theory]
+    [MemberData(nameof(SchemaCases))]
+    public async Task SchemaCheck_ReportsExpectedResult(SchemaCase row)
+    {
+        var result = await RunSchemaCheck(row.Config);
+
+        Assert.True(result.Severity == row.Severity, $"{row.Name}: {result.Severity} {result.Message}");
+        foreach (var part in row.MessageContainsIgnoreCase)
+            Assert.Contains(part, result.Message, StringComparison.OrdinalIgnoreCase);
     }
 
     [Theory]
@@ -130,29 +640,6 @@ public sealed class ConfigSchemaDoctorCheckTests : IDisposable
             }
             """,
             TestContext.Current.CancellationToken);
-
-        var check = new ConfigSchemaDoctorCheck(paths);
-        var result = await check.RunAsync(TestContext.Current.CancellationToken);
-
-        Assert.Equal(DoctorSeverity.Error, result.Severity);
-    }
-
-    [Fact]
-    public async Task ReturnsError_WhenConfigAttemptsToSelectPersistence()
-    {
-        var basePath = CreateTempBasePath();
-        var paths = new NetclawPaths(basePath);
-        paths.EnsureDirectoriesExist();
-
-        await File.WriteAllTextAsync(paths.NetclawConfigPath,
-            """
-            {
-              "configVersion": 1,
-              "Persistence": {
-                "Provider": "InMemory"
-              }
-            }
-            """, TestContext.Current.CancellationToken);
 
         var check = new ConfigSchemaDoctorCheck(paths);
         var result = await check.RunAsync(TestContext.Current.CancellationToken);
@@ -190,326 +677,6 @@ public sealed class ConfigSchemaDoctorCheckTests : IDisposable
     }
 
     [Fact]
-    public async Task ReturnsPass_WhenMemoryEmbeddingsConfigMatchesSchemaV1()
-    {
-        var basePath = CreateTempBasePath();
-        var paths = new NetclawPaths(basePath);
-        paths.EnsureDirectoriesExist();
-
-        await File.WriteAllTextAsync(paths.NetclawConfigPath,
-            """
-            {
-              "configVersion": 1,
-              "Memory": {
-                "Enabled": true,
-                "Embeddings": {
-                  "Enabled": true,
-                  "ModelId": "snowflake-arctic-embed-m",
-                  "AutoDownload": false
-                }
-              }
-            }
-            """, TestContext.Current.CancellationToken);
-
-        var check = new ConfigSchemaDoctorCheck(paths);
-        var result = await check.RunAsync(TestContext.Current.CancellationToken);
-
-        Assert.Equal(DoctorSeverity.Pass, result.Severity);
-    }
-
-    [Fact]
-    public async Task ReturnsError_WhenMemoryEmbeddingsHasAnUnknownProperty()
-    {
-        var basePath = CreateTempBasePath();
-        var paths = new NetclawPaths(basePath);
-        paths.EnsureDirectoriesExist();
-
-        await File.WriteAllTextAsync(paths.NetclawConfigPath,
-            """
-            {
-              "configVersion": 1,
-              "Memory": {
-                "Embeddings": {
-                  "Enabled": true,
-                  "NotARealProperty": "oops"
-                }
-              }
-            }
-            """, TestContext.Current.CancellationToken);
-
-        var check = new ConfigSchemaDoctorCheck(paths);
-        var result = await check.RunAsync(TestContext.Current.CancellationToken);
-
-        Assert.Equal(DoctorSeverity.Error, result.Severity);
-    }
-
-    [Fact]
-    public async Task ReturnsPass_WhenMemoryCurationConfigMatchesSchemaV1()
-    {
-        var basePath = CreateTempBasePath();
-        var paths = new NetclawPaths(basePath);
-        paths.EnsureDirectoriesExist();
-
-        await File.WriteAllTextAsync(paths.NetclawConfigPath,
-            """
-            {
-              "configVersion": 1,
-              "Memory": {
-                "Enabled": true,
-                "Curation": {
-                  "NominatorSimilarityThreshold": 0.9,
-                  "NominatorK": 3,
-                  "LlmMaxOutputTokens": 2048,
-                  "LlmTimeoutSeconds": 15
-                }
-              }
-            }
-            """, TestContext.Current.CancellationToken);
-
-        var check = new ConfigSchemaDoctorCheck(paths);
-        var result = await check.RunAsync(TestContext.Current.CancellationToken);
-
-        Assert.Equal(DoctorSeverity.Pass, result.Severity);
-    }
-
-    [Fact]
-    public async Task ReturnsError_WhenMemoryCurationHasAnUnknownProperty()
-    {
-        var basePath = CreateTempBasePath();
-        var paths = new NetclawPaths(basePath);
-        paths.EnsureDirectoriesExist();
-
-        await File.WriteAllTextAsync(paths.NetclawConfigPath,
-            """
-            {
-              "configVersion": 1,
-              "Memory": {
-                "Curation": {
-                  "NominatorK": 3,
-                  "NotARealProperty": "oops"
-                }
-              }
-            }
-            """, TestContext.Current.CancellationToken);
-
-        var check = new ConfigSchemaDoctorCheck(paths);
-        var result = await check.RunAsync(TestContext.Current.CancellationToken);
-
-        Assert.Equal(DoctorSeverity.Error, result.Severity);
-    }
-
-    [Fact]
-    public async Task ReturnsPass_WhenMemoryRecallConfigMatchesSchemaV1()
-    {
-        var basePath = CreateTempBasePath();
-        var paths = new NetclawPaths(basePath);
-        paths.EnsureDirectoriesExist();
-
-        await File.WriteAllTextAsync(paths.NetclawConfigPath,
-            """
-            {
-              "configVersion": 1,
-              "Memory": {
-                "Enabled": true,
-                "Recall": {
-                  "VectorWeight": 0.6,
-                  "LexicalWeight": 0.4,
-                  "MinCosineSimilarity": 0.5,
-                  "RecencyHalfLifeDays": 45
-                }
-              }
-            }
-            """, TestContext.Current.CancellationToken);
-
-        var check = new ConfigSchemaDoctorCheck(paths);
-        var result = await check.RunAsync(TestContext.Current.CancellationToken);
-
-        Assert.Equal(DoctorSeverity.Pass, result.Severity);
-    }
-
-    // memory-query-prefix design D3: MinCosineSimilarity is now nullable
-    // ("type": ["number", "null"]) — an explicit null (the default, meaning "follow the active
-    // model's manifest calibration") must remain schema-valid, not just an omitted property.
-    [Fact]
-    public async Task ReturnsPass_WhenMemoryRecallMinCosineSimilarityIsExplicitlyNull()
-    {
-        var basePath = CreateTempBasePath();
-        var paths = new NetclawPaths(basePath);
-        paths.EnsureDirectoriesExist();
-
-        await File.WriteAllTextAsync(paths.NetclawConfigPath,
-            """
-            {
-              "configVersion": 1,
-              "Memory": {
-                "Enabled": true,
-                "Recall": {
-                  "MinCosineSimilarity": null
-                }
-              }
-            }
-            """, TestContext.Current.CancellationToken);
-
-        var check = new ConfigSchemaDoctorCheck(paths);
-        var result = await check.RunAsync(TestContext.Current.CancellationToken);
-
-        Assert.Equal(DoctorSeverity.Pass, result.Severity);
-    }
-
-    [Fact]
-    public async Task ReturnsError_WhenMemoryRecallHasAnUnknownProperty()
-    {
-        var basePath = CreateTempBasePath();
-        var paths = new NetclawPaths(basePath);
-        paths.EnsureDirectoriesExist();
-
-        await File.WriteAllTextAsync(paths.NetclawConfigPath,
-            """
-            {
-              "configVersion": 1,
-              "Memory": {
-                "Recall": {
-                  "VectorWeight": 0.6,
-                  "NotARealProperty": "oops"
-                }
-              }
-            }
-            """, TestContext.Current.CancellationToken);
-
-        var check = new ConfigSchemaDoctorCheck(paths);
-        var result = await check.RunAsync(TestContext.Current.CancellationToken);
-
-        Assert.Equal(DoctorSeverity.Error, result.Severity);
-    }
-
-    [Fact]
-    public async Task ReturnsPass_WhenReverseProxyTrustedProxiesLookValid()
-    {
-        var basePath = CreateTempBasePath();
-        var paths = new NetclawPaths(basePath);
-        paths.EnsureDirectoriesExist();
-
-        await File.WriteAllTextAsync(paths.NetclawConfigPath,
-            """
-            {
-              "configVersion": 1,
-              "Daemon": {
-                "Host": "10.0.0.10",
-                "ExposureMode": "reverse-proxy",
-                "TrustedProxies": ["10.0.0.5", "10.0.0.0/24"]
-              }
-            }
-            """, TestContext.Current.CancellationToken);
-
-        var check = new ConfigSchemaDoctorCheck(paths);
-        var result = await check.RunAsync(TestContext.Current.CancellationToken);
-
-        Assert.Equal(DoctorSeverity.Pass, result.Severity);
-    }
-
-    [Fact]
-    public async Task ReturnsPass_WhenSkipTunnelProcessCheck_IsBoolean()
-    {
-        var basePath = CreateTempBasePath();
-        var paths = new NetclawPaths(basePath);
-        paths.EnsureDirectoriesExist();
-
-        await File.WriteAllTextAsync(paths.NetclawConfigPath,
-            """
-            {
-              "configVersion": 1,
-              "Daemon": {
-                "ExposureMode": "tailscale-serve",
-                "SkipTunnelProcessCheck": true
-              }
-            }
-            """, TestContext.Current.CancellationToken);
-
-        var check = new ConfigSchemaDoctorCheck(paths);
-        var result = await check.RunAsync(TestContext.Current.CancellationToken);
-
-        Assert.Equal(DoctorSeverity.Pass, result.Severity);
-    }
-
-    [Fact]
-    public async Task ReturnsError_WhenTrustedProxyMalformed()
-    {
-        var basePath = CreateTempBasePath();
-        var paths = new NetclawPaths(basePath);
-        paths.EnsureDirectoriesExist();
-
-        await File.WriteAllTextAsync(paths.NetclawConfigPath,
-            """
-            {
-              "configVersion": 1,
-              "Daemon": {
-                "ExposureMode": "reverse-proxy",
-                "TrustedProxies": ["not-an-ip"]
-              }
-            }
-            """, TestContext.Current.CancellationToken);
-
-        var check = new ConfigSchemaDoctorCheck(paths);
-        var result = await check.RunAsync(TestContext.Current.CancellationToken);
-
-        Assert.Equal(DoctorSeverity.Error, result.Severity);
-        Assert.Contains("TrustedProxies", result.Message, StringComparison.OrdinalIgnoreCase);
-    }
-
-    [Fact]
-    public async Task ReturnsError_WhenTrustedProxyCidrMalformed()
-    {
-        var basePath = CreateTempBasePath();
-        var paths = new NetclawPaths(basePath);
-        paths.EnsureDirectoriesExist();
-
-        await File.WriteAllTextAsync(paths.NetclawConfigPath,
-            """
-            {
-              "configVersion": 1,
-              "Daemon": {
-                "ExposureMode": "reverse-proxy",
-                "TrustedProxies": ["127.0.0.1/999"]
-              }
-            }
-            """, TestContext.Current.CancellationToken);
-
-        var check = new ConfigSchemaDoctorCheck(paths);
-        var result = await check.RunAsync(TestContext.Current.CancellationToken);
-
-        Assert.Equal(DoctorSeverity.Error, result.Severity);
-        Assert.Contains("TrustedProxies", result.Message, StringComparison.OrdinalIgnoreCase);
-    }
-
-    [Fact]
-    public async Task ReturnsPass_WhenMemoryAndSubAgentsSectionsValid()
-    {
-        var basePath = CreateTempBasePath();
-        var paths = new NetclawPaths(basePath);
-        paths.EnsureDirectoriesExist();
-
-        await File.WriteAllTextAsync(paths.NetclawConfigPath,
-            """
-            {
-              "configVersion": 1,
-              "Memory": {
-                "RecallTimeoutMs": 500,
-                "AutoRecallMaxItems": 5
-              },
-              "SubAgents": {
-                "PrefillTimeoutSeconds": 1800,
-                "NoProgressTimeoutSeconds": 1200
-              }
-            }
-            """, TestContext.Current.CancellationToken);
-
-        var check = new ConfigSchemaDoctorCheck(paths);
-        var result = await check.RunAsync(TestContext.Current.CancellationToken);
-
-        Assert.Equal(DoctorSeverity.Pass, result.Severity);
-    }
-
-    [Fact]
     public async Task Fix_removes_retired_system_skill_sync_switch_and_preserves_access_switch()
     {
         var basePath = CreateTempBasePath();
@@ -533,7 +700,7 @@ public sealed class ConfigSchemaDoctorCheckTests : IDisposable
         Assert.Equal(DoctorSeverity.Error, result.Severity);
 
         var fixService = new DoctorFixService(paths);
-        var plan = await fixService.BuildPlanAsync(TestContext.Current.CancellationToken);
+        var plan = await fixService.BuildPlanAsync();
         Assert.Contains(plan.Fixes, fix => fix.FilePath == paths.NetclawConfigPath);
         await fixService.ApplyAsync(plan, TestContext.Current.CancellationToken);
 
@@ -546,427 +713,6 @@ public sealed class ConfigSchemaDoctorCheckTests : IDisposable
 
         result = await check.RunAsync(TestContext.Current.CancellationToken);
         Assert.Equal(DoctorSeverity.Pass, result.Severity);
-    }
-
-    [Fact]
-    public async Task ReturnsPass_WhenToolsAudienceProfilesAndMcpCapabilityValid()
-    {
-        var basePath = CreateTempBasePath();
-        var paths = new NetclawPaths(basePath);
-        paths.EnsureDirectoriesExist();
-
-        await File.WriteAllTextAsync(paths.NetclawConfigPath,
-            """
-            {
-              "configVersion": 1,
-              "Tools": {
-                "ShellMode": "HostAllowed",
-                "AudienceProfiles": {
-                  "Public": {
-                    "ToolsMode": "Allowlist",
-                    "AllowedTools": ["file_read", "file_write", "attach_file"],
-                    "McpServersMode": "Allowlist",
-                    "AllowedMcpServers": [],
-                    "ReadFiles": { "Mode": "Roots", "Roots": ["{session_dir}"] },
-                    "WriteFiles": { "Mode": "Roots", "Roots": ["{session_dir}"] },
-                    "AttachFiles": { "Mode": "Roots", "Roots": ["{session_dir}"] }
-                  },
-                  "Personal": {
-                    "ToolsMode": "All",
-                    "McpServersMode": "All",
-                    "ReadFiles": { "Mode": "All" },
-                    "WriteFiles": { "Mode": "All" },
-                    "AttachFiles": { "Mode": "All" }
-                  }
-                }
-              },
-              "McpServers": {
-                "memorizer": {
-                  "Transport": "stdio",
-                  "Command": "uvx",
-                  "Arguments": ["memorizer-mcp"],
-                  "Enabled": false
-                }
-              }
-            }
-            """, TestContext.Current.CancellationToken);
-
-        var check = new ConfigSchemaDoctorCheck(paths);
-        var result = await check.RunAsync(TestContext.Current.CancellationToken);
-
-        Assert.Equal(DoctorSeverity.Pass, result.Severity);
-    }
-
-    [Fact]
-    public async Task ReturnsError_WhenMemoryProviderInvalid()
-    {
-        var basePath = CreateTempBasePath();
-        var paths = new NetclawPaths(basePath);
-        paths.EnsureDirectoriesExist();
-
-        await File.WriteAllTextAsync(paths.NetclawConfigPath,
-            """
-            {
-              "configVersion": 1,
-              "Memory": {
-                "Provider": "redis"
-              }
-            }
-            """, TestContext.Current.CancellationToken);
-
-        var check = new ConfigSchemaDoctorCheck(paths);
-        var result = await check.RunAsync(TestContext.Current.CancellationToken);
-
-        Assert.Equal(DoctorSeverity.Error, result.Severity);
-    }
-
-    [Fact]
-    public async Task ReturnsError_WhenSubAgentTimeoutTooLow()
-    {
-        var basePath = CreateTempBasePath();
-        var paths = new NetclawPaths(basePath);
-        paths.EnsureDirectoriesExist();
-
-        await File.WriteAllTextAsync(paths.NetclawConfigPath,
-            """
-            {
-              "configVersion": 1,
-              "SubAgents": {
-                "PrefillTimeoutSeconds": 2
-              }
-            }
-            """, TestContext.Current.CancellationToken);
-
-        var check = new ConfigSchemaDoctorCheck(paths);
-        var result = await check.RunAsync(TestContext.Current.CancellationToken);
-
-        Assert.Equal(DoctorSeverity.Error, result.Severity);
-    }
-
-    [Fact]
-    public async Task ReturnsError_WhenSubAgentTimeoutTooHigh()
-    {
-        var basePath = CreateTempBasePath();
-        var paths = new NetclawPaths(basePath);
-        paths.EnsureDirectoriesExist();
-
-        await File.WriteAllTextAsync(paths.NetclawConfigPath,
-            """
-            {
-              "configVersion": 1,
-              "SubAgents": {
-                "PrefillTimeoutSeconds": 99999
-              }
-            }
-            """, TestContext.Current.CancellationToken);
-
-        var check = new ConfigSchemaDoctorCheck(paths);
-        var result = await check.RunAsync(TestContext.Current.CancellationToken);
-
-        Assert.Equal(DoctorSeverity.Error, result.Severity);
-    }
-
-    [Fact]
-    public async Task ReturnsPass_WhenDaemonSectionValid()
-    {
-        var basePath = CreateTempBasePath();
-        var paths = new NetclawPaths(basePath);
-        paths.EnsureDirectoriesExist();
-
-        await File.WriteAllTextAsync(paths.NetclawConfigPath,
-            """
-            {
-              "configVersion": 1,
-              "Daemon": {
-                "Host": "0.0.0.0",
-                "Port": 8443,
-                "ExposureMode": "tailscale-serve"
-              }
-            }
-            """, TestContext.Current.CancellationToken);
-
-        var check = new ConfigSchemaDoctorCheck(paths);
-        var result = await check.RunAsync(TestContext.Current.CancellationToken);
-
-        Assert.Equal(DoctorSeverity.Pass, result.Severity);
-    }
-
-    [Fact]
-    public async Task ReturnsError_WhenDaemonExposureModeInvalid()
-    {
-        var basePath = CreateTempBasePath();
-        var paths = new NetclawPaths(basePath);
-        paths.EnsureDirectoriesExist();
-
-        await File.WriteAllTextAsync(paths.NetclawConfigPath,
-            """
-            {
-              "configVersion": 1,
-              "Daemon": {
-                "ExposureMode": "kubernetes-ingress"
-              }
-            }
-            """, TestContext.Current.CancellationToken);
-
-        var check = new ConfigSchemaDoctorCheck(paths);
-        var result = await check.RunAsync(TestContext.Current.CancellationToken);
-
-        Assert.Equal(DoctorSeverity.Error, result.Severity);
-    }
-
-    [Fact]
-    public async Task ReturnsPass_WhenDaemonSectionAbsent()
-    {
-        var basePath = CreateTempBasePath();
-        var paths = new NetclawPaths(basePath);
-        paths.EnsureDirectoriesExist();
-
-        await File.WriteAllTextAsync(paths.NetclawConfigPath,
-            """
-            {
-              "configVersion": 1
-            }
-            """, TestContext.Current.CancellationToken);
-
-        var check = new ConfigSchemaDoctorCheck(paths);
-        var result = await check.RunAsync(TestContext.Current.CancellationToken);
-
-        Assert.Equal(DoctorSeverity.Pass, result.Severity);
-    }
-
-    [Fact]
-    public async Task ReturnsPass_WhenToolsSectionMissingChannelAttachments()
-    {
-        // Bear-trap test for the channel-ingress-attachments migration path:
-        // an existing config without any ChannelAttachments block must
-        // continue to validate against schema v1. New fields on
-        // ToolAudienceProfile are optional, so omitting them is legal.
-        var basePath = CreateTempBasePath();
-        var paths = new NetclawPaths(basePath);
-        paths.EnsureDirectoriesExist();
-
-        await File.WriteAllTextAsync(paths.NetclawConfigPath,
-            """
-            {
-              "configVersion": 1,
-              "Tools": {
-                "AudienceProfiles": {
-                  "Public": {
-                    "ToolsMode": "Allowlist",
-                    "AllowedTools": ["file_read"],
-                    "ReadFiles": { "Mode": "Roots", "Roots": ["{session_dir}"] }
-                  },
-                  "Team": {
-                    "ToolsMode": "Allowlist",
-                    "AllowedTools": ["file_read", "attach_file"],
-                    "ReadFiles": { "Mode": "Roots", "Roots": ["{session_dir}"] }
-                  },
-                  "Personal": {
-                    "ToolsMode": "All",
-                    "ReadFiles": { "Mode": "All" }
-                  }
-                }
-              }
-            }
-            """, TestContext.Current.CancellationToken);
-
-        var check = new ConfigSchemaDoctorCheck(paths);
-        var result = await check.RunAsync(TestContext.Current.CancellationToken);
-
-        Assert.Equal(DoctorSeverity.Pass, result.Severity);
-    }
-
-    [Fact]
-    public async Task ReturnsPass_WhenChannelAttachmentsBlockIsExplicit()
-    {
-        // Config that explicitly sets a ChannelAttachments block on one
-        // profile should also validate.
-        var basePath = CreateTempBasePath();
-        var paths = new NetclawPaths(basePath);
-        paths.EnsureDirectoriesExist();
-
-        await File.WriteAllTextAsync(paths.NetclawConfigPath,
-            """
-            {
-              "configVersion": 1,
-              "Tools": {
-                "AudienceProfiles": {
-                  "Public": {
-                    "ChannelAttachments": {
-                      "AllowedCategories": ["Image"],
-                      "MaxFileBytes": 26214400,
-                      "MaxFilesPerMessage": 10
-                    }
-                  }
-                }
-              }
-            }
-            """, TestContext.Current.CancellationToken);
-
-        var check = new ConfigSchemaDoctorCheck(paths);
-        var result = await check.RunAsync(TestContext.Current.CancellationToken);
-
-        Assert.Equal(DoctorSeverity.Pass, result.Severity);
-    }
-
-    [Fact]
-    public async Task schema_accepts_both_fields()
-    {
-        var paths = new NetclawPaths(CreateTempBasePath());
-        paths.EnsureDirectoriesExist();
-        await File.WriteAllTextAsync(paths.NetclawConfigPath,
-            """
-            {
-              "configVersion": 1,
-              "Models": {
-                "Definitions": {
-                  "d": { "Provider": "p", "ModelId": "m", "MaxOutputTokens": 32000, "Thinking": "Low" }
-                },
-                "Roles": { "Main": "d" }
-              }
-            }
-            """, TestContext.Current.CancellationToken);
-
-        var result = await new ConfigSchemaDoctorCheck(paths).RunAsync(TestContext.Current.CancellationToken);
-
-        Assert.True(result.Severity == DoctorSeverity.Pass, result.Message);
-    }
-
-    [Fact]
-    public async Task ReturnsPass_WhenInputModalitiesIsValidCommaString()
-    {
-        var basePath = CreateTempBasePath();
-        var paths = new NetclawPaths(basePath);
-        paths.EnsureDirectoriesExist();
-
-        await File.WriteAllTextAsync(paths.NetclawConfigPath,
-            """
-            {
-              "configVersion": 1,
-              "Models": {
-                "Main": {
-                  "Provider": "p",
-                  "ModelId": "m",
-                  "InputModalities": "Text, Image",
-                  "OutputModalities": "Text"
-                }
-              }
-            }
-            """, TestContext.Current.CancellationToken);
-
-        var check = new ConfigSchemaDoctorCheck(paths);
-        var result = await check.RunAsync(TestContext.Current.CancellationToken);
-
-        Assert.Equal(DoctorSeverity.Pass, result.Severity);
-    }
-
-    [Fact]
-    public async Task ReturnsError_WhenInputModalitiesIsArray()
-    {
-        // Regression for #988: the legacy array form must now fail schema
-        // validation so operators discover the binding mismatch instead of
-        // silently getting a wrong (no-override) runtime value.
-        var basePath = CreateTempBasePath();
-        var paths = new NetclawPaths(basePath);
-        paths.EnsureDirectoriesExist();
-
-        await File.WriteAllTextAsync(paths.NetclawConfigPath,
-            """
-            {
-              "configVersion": 1,
-              "Models": {
-                "Main": {
-                  "Provider": "p",
-                  "ModelId": "m",
-                  "InputModalities": ["Text", "Image"]
-                }
-              }
-            }
-            """, TestContext.Current.CancellationToken);
-
-        var check = new ConfigSchemaDoctorCheck(paths);
-        var result = await check.RunAsync(TestContext.Current.CancellationToken);
-
-        Assert.Equal(DoctorSeverity.Error, result.Severity);
-    }
-
-    [Fact]
-    public async Task ReturnsPass_WhenSessionMaxToolIterationsPerTurnSet()
-    {
-        var basePath = CreateTempBasePath();
-        var paths = new NetclawPaths(basePath);
-        paths.EnsureDirectoriesExist();
-
-        await File.WriteAllTextAsync(paths.NetclawConfigPath,
-            """
-            {
-              "configVersion": 1,
-              "Session": {
-                "MaxToolIterationsPerTurn": 50
-              }
-            }
-            """, TestContext.Current.CancellationToken);
-
-        var check = new ConfigSchemaDoctorCheck(paths);
-        var result = await check.RunAsync(TestContext.Current.CancellationToken);
-
-        Assert.Equal(DoctorSeverity.Pass, result.Severity);
-    }
-
-    [Fact]
-    public async Task ReturnsPass_WhenSessionTuningCheckInThresholdsSet()
-    {
-        // The binder reads these keys. additionalProperties: false would otherwise reject them, and
-        // doctor --fix would delete them without a backup.
-        var basePath = CreateTempBasePath();
-        var paths = new NetclawPaths(basePath);
-        paths.EnsureDirectoriesExist();
-
-        await File.WriteAllTextAsync(paths.NetclawConfigPath,
-            """
-            {
-              "configVersion": 1,
-              "Session": {
-                "Tuning": {
-                  "CheckInStatusSeconds": 120,
-                  "CheckInWithdrawSeconds": 900
-                }
-              }
-            }
-            """, TestContext.Current.CancellationToken);
-
-        var check = new ConfigSchemaDoctorCheck(paths);
-        var result = await check.RunAsync(TestContext.Current.CancellationToken);
-
-        Assert.Equal(DoctorSeverity.Pass, result.Severity);
-    }
-
-    [Fact]
-    public async Task ReturnsError_WhenStaleSessionMaxToolCallsPerTurnPresent()
-    {
-        // Regression guard for the rename: the old MaxToolCallsPerTurn property
-        // must be rejected as an unknown property by the Session schema, so
-        // operators upgrading discover the rename via netclaw doctor instead of
-        // a silently-ignored value at runtime.
-        var basePath = CreateTempBasePath();
-        var paths = new NetclawPaths(basePath);
-        paths.EnsureDirectoriesExist();
-
-        await File.WriteAllTextAsync(paths.NetclawConfigPath,
-            """
-            {
-              "configVersion": 1,
-              "Session": {
-                "MaxToolCallsPerTurn": 30
-              }
-            }
-            """, TestContext.Current.CancellationToken);
-
-        var check = new ConfigSchemaDoctorCheck(paths);
-        var result = await check.RunAsync(TestContext.Current.CancellationToken);
-
-        Assert.Equal(DoctorSeverity.Error, result.Severity);
-        Assert.Contains("MaxToolCallsPerTurn", result.Message, StringComparison.OrdinalIgnoreCase);
     }
 
     [Theory]
@@ -1111,22 +857,6 @@ public sealed class ConfigSchemaDoctorCheckTests : IDisposable
         paths.EnsureDirectoriesExist();
         await File.WriteAllTextAsync(paths.NetclawConfigPath, json, TestContext.Current.CancellationToken);
         return await new ConfigSchemaDoctorCheck(paths).RunAsync(TestContext.Current.CancellationToken);
-    }
-
-    [Fact]
-    public async Task ReturnsError_WhenToolOverridesHasUnknownMode()
-    {
-        var paths = new NetclawPaths(CreateTempBasePath());
-        paths.EnsureDirectoriesExist();
-
-        await File.WriteAllTextAsync(paths.NetclawConfigPath,
-            """
-            { "configVersion": 1, "Tools": { "AudienceProfiles": { "Team": { "ApprovalPolicy": { "ToolOverrides": { "shell_execute": "Sometimes" } } } } } }
-            """, TestContext.Current.CancellationToken);
-
-        var result = await new ConfigSchemaDoctorCheck(paths).RunAsync(TestContext.Current.CancellationToken);
-
-        Assert.Equal(DoctorSeverity.Error, result.Severity);
     }
 
     private string CreateTempBasePath()

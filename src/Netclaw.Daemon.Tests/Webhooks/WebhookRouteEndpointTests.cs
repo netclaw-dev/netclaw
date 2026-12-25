@@ -231,6 +231,29 @@ public sealed class WebhookRouteEndpointTests : IAsyncDisposable
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
     }
 
+    /// <summary>
+    /// A route file that exists but does not parse is a server error, not a
+    /// missing route. The operator must see the corrupt file.
+    /// </summary>
+    [Fact]
+    public async Task Get_of_an_unreadable_route_returns_500_and_names_the_route()
+    {
+        await using var app = await CreateAppAsync(spoofLoopback: true);
+        await File.WriteAllTextAsync(
+            Path.Combine(_paths.WebhooksDirectory, "corrupt-route.json"),
+            "{ not json",
+            TestContext.Current.CancellationToken);
+
+        var response = await app.GetTestClient().GetAsync(
+            "/api/webhooks/corrupt-route", TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
+        var json = await response.Content.ReadFromJsonAsync<JsonElement>(TestContext.Current.CancellationToken);
+        Assert.Equal(
+            "Webhook route 'corrupt-route' exists but could not be parsed.",
+            json.GetProperty("detail").GetString());
+    }
+
     [Fact]
     public async Task List_returns_a_summary_for_every_route()
     {

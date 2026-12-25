@@ -60,11 +60,9 @@ public sealed record ContextAssemblyInput(
 ///                               History at turn-start (see remarks).
 /// </code>
 ///
-/// The critical cache property: when the same session fires two turns in
-/// sequence, the longest common prefix of both assemblies extends through
-/// the leading System prefix and the ENTIRE conversation history. Adding
-/// a turn extends the cache prefix for the next turn by every user, nudge,
-/// assistant, and tool message of the completed turn.
+/// When the system messages stay the same, the prefix extends through the
+/// prior history. Each request includes the current built-in indexes.
+/// Other startup layers appear only at startup and after compaction.
 ///
 /// All volatile content (memory recall, current time, working context,
 /// skill hint, slash command, overlay, turn restart, background jobs) is
@@ -140,7 +138,7 @@ public static class SessionMessageAssembler
                 notice));
         }
 
-        var staticBlock = BuildStaticContextBlock(input, sessionDir, out skillCharacters);
+        var staticBlock = BuildStaticContextBlock(input, out skillCharacters);
         if (!string.IsNullOrEmpty(staticBlock))
         {
             var staticMessage = new AiChatMessage(Microsoft.Extensions.AI.ChatRole.System, staticBlock);
@@ -167,7 +165,7 @@ public static class SessionMessageAssembler
         return messages;
     }
 
-    private static string BuildStaticContextBlock(ContextAssemblyInput input, string sessionDir, out int skillCharacters)
+    private static string BuildStaticContextBlock(ContextAssemblyInput input, out int skillCharacters)
     {
         skillCharacters = 0;
         var parts = new List<string>();
@@ -177,11 +175,10 @@ public static class SessionMessageAssembler
             if (layer.Timing != ContextLayerTiming.OnceAtStart)
                 continue;
 
-            // OnceAtStart layers render only on startup (or right after a
-            // compaction reset). The existing actor contract is that once
-            // they've been injected, they stop appearing — that's what
-            // keeps the static prefix byte-stable across turns.
-            if (input.StartupContextInjected)
+            // Dropping an index changes the prefix before the first user message.
+            // Read each index for the current audience. Never reuse a prior audience's text.
+            if (input.StartupContextInjected &&
+                layer is not (SkillIndexContextLayer or ToolIndexContextLayer or MemoryIndexContextLayer))
                 continue;
 
             var content = layer.GetContextLayer(input.Audience);

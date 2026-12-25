@@ -24,8 +24,6 @@ public sealed class FeatureSelectionStepView : IWizardStepView
     private StepViewCallbacks? _callbacks;
     private FeatureSelectionStepViewModel? _vm;
 
-    public string StepId => WizardStepIds.FeatureSelection;
-
     public bool ManagesOwnFocusState => true;
 
     public ILayoutNode BuildContent(IWizardStepViewModel stepVm, StepViewCallbacks callbacks)

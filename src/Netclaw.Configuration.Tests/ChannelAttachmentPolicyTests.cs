@@ -151,7 +151,7 @@ public sealed class AttachmentCategoriesTests
     [InlineData("wibble/wobble", AttachmentCategory.Other)]
     public void FromMime_classifies_known_types(string mime, AttachmentCategory expected)
     {
-        Assert.Equal(expected, MimeTypeCatalog.GetCategory(mime));
+        Assert.Equal(expected, MimeTypeCatalog.GetCategory(new MimeType(mime)));
     }
 
     [Theory]
@@ -160,6 +160,6 @@ public sealed class AttachmentCategoriesTests
     [InlineData(" ")]
     public void FromMime_returns_other_for_missing_input(string? mime)
     {
-        Assert.Equal(AttachmentCategory.Other, MimeTypeCatalog.GetCategory(mime));
+        Assert.Equal(AttachmentCategory.Other, MimeTypeCatalog.GetCategory(new MimeType(mime)));
     }
 }

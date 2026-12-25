@@ -827,17 +827,4 @@ public sealed class Task1ConfigAreaPageTests : IDisposable
         for (var i = 0; i < count; i++)
             input.EnqueueKey(ConsoleKey.Backspace);
     }
-
-    private static int CountOccurrences(string value, string pattern, StringComparison comparison)
-    {
-        var count = 0;
-        var index = 0;
-        while ((index = value.IndexOf(pattern, index, comparison)) >= 0)
-        {
-            count++;
-            index += pattern.Length;
-        }
-
-        return count;
-    }
 }

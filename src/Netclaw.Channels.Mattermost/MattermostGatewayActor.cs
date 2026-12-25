@@ -103,7 +103,6 @@ public sealed record MattermostGatewayDependencies(
     ISessionStorageResolver StorageResolver,
     string? ServerUrl = null,
     string? CallbackUrl = null,
-    MattermostUserId? BotUserId = null,
     string? BotUsername = null,
     IPromptInjectionDetector? PromptInjectionDetector = null,
     IThreadHistoryFetcher? ThreadHistoryFetcher = null,

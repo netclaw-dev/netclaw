@@ -29,15 +29,7 @@ internal enum SearchConfigEditorScreen
     Saved,
 }
 
-internal sealed record SearchProbeResult(bool Success, string Message, ConfigStatusTone Tone);
-
-internal sealed record SearchFieldCommitResult(bool Success, IReadOnlyList<SearchEditorValidationIssue> Issues)
-{
-    public static readonly SearchFieldCommitResult Ok = new(true, []);
-
-    public static SearchFieldCommitResult Invalid(IReadOnlyList<SearchEditorValidationIssue> issues)
-        => new(false, issues);
-}
+internal sealed record SearchProbeResult(bool Success, string Message);
 
 internal sealed class SearchConfigEditorViewModel : ReactiveViewModel
 {
@@ -59,7 +51,6 @@ internal sealed class SearchConfigEditorViewModel : ReactiveViewModel
     public Dictionary<string, ReactiveProperty<string>> FieldValues { get; } = new(StringComparer.Ordinal);
 
     internal Action<string>? RouteRequested { get; set; }
-    internal bool ShutdownRequestedForTest { get; private set; }
 
     public SearchConfigEditorViewModel(
         NetclawPaths paths,
@@ -89,11 +80,8 @@ internal sealed class SearchConfigEditorViewModel : ReactiveViewModel
     public ReactiveProperty<SearchConfigEditorDialog> ActiveDialog { get; }
     public ReactiveProperty<SearchConfigEditorScreen> CurrentScreen { get; }
 
-    public bool IsDirty => ComputeIsDirty();
     public SearchProbeResult? LastProbeResult => _lastProbeResult;
     public string CurrentBackendValue => _model.Backend.ToWireValue();
-    public string CurrentBackendLabel => _spec.GetBackendLabel(_model.Backend);
-
     public IReadOnlyList<ConfigEnumOption> BackendOptions { get; } =
     [
         new("duckduckgo", "DuckDuckGo"),
@@ -102,13 +90,6 @@ internal sealed class SearchConfigEditorViewModel : ReactiveViewModel
     ];
 
     public ProjectedConfigField? CurrentProviderField => _spec.GetProviderField(_model);
-
-    public bool IsCurrentBackendConfigured => _model.Backend switch
-    {
-        SearchBackend.Brave => HasEffectiveBraveKey(),
-        SearchBackend.SearXng => !string.IsNullOrWhiteSpace(_model.SearXng.Endpoint),
-        _ => true,
-    };
 
     public string GetProviderDescription(string backend) => _spec.GetProviderDescription(backend);
 
@@ -137,7 +118,7 @@ internal sealed class SearchConfigEditorViewModel : ReactiveViewModel
         base.Dispose();
     }
 
-    public SearchFieldCommitResult CommitField(string path, string? value)
+    public bool CommitField(string path, string? value)
     {
         StageFieldValue(path, value);
         var candidate = CloneModel(_model);
@@ -150,7 +131,7 @@ internal sealed class SearchConfigEditorViewModel : ReactiveViewModel
         {
             Status.Value = new ConfigStatusMessage(issues[0].Message, ConfigStatusTone.Error);
             RequestRedraw();
-            return SearchFieldCommitResult.Invalid(issues);
+            return false;
         }
 
         _model = candidate;
@@ -159,58 +140,19 @@ internal sealed class SearchConfigEditorViewModel : ReactiveViewModel
         Revalidate();
         Status.Value = new ConfigStatusMessage(string.Empty, ConfigStatusTone.Neutral);
         RequestRedraw();
-        return SearchFieldCommitResult.Ok;
+        return true;
     }
-
-    public string GetDisplayValue(ProjectedConfigField field)
-        => field.Path switch
-        {
-            "Search.BraveApiKey" when !string.IsNullOrWhiteSpace(_model.Brave.ApiKeyDraft) => "(new secret entered)",
-            "Search.BraveApiKey" when _model.Brave.HasPersistedApiKey => "(stored secret preserved)",
-            "Search.SearXngEndpoint" when !string.IsNullOrWhiteSpace(_model.SearXng.Endpoint) => _model.SearXng.Endpoint!,
-            _ => field.InactiveText ?? string.Empty,
-        };
 
     public string GetEditorSeed(ProjectedConfigField field)
         => FieldValues.TryGetValue(field.Path, out var property)
             ? property.Value
             : GetCurrentFieldValue(field.Path);
 
-    public IReadOnlyList<ConfigValidationIssue> GetIssues(ProjectedConfigField field)
-        => ValidationSummary.Value.IssuesFor(field.Path);
-
     public IReadOnlyList<ConfigValidationIssue> GetCurrentProviderIssues()
         => CurrentProviderField is { } field ? ValidationSummary.Value.IssuesFor(field.Path) : [];
 
-    public string GetSummaryStateText()
-        => _model.Backend switch
-        {
-            SearchBackend.Brave => HasEffectiveBraveKey() ? "API key configured." : "API key required.",
-            SearchBackend.SearXng => !string.IsNullOrWhiteSpace(_model.SearXng.Endpoint) ? "Endpoint configured." : "Endpoint required.",
-            _ => "No additional setup required."
-        };
-
-    public ConfigStatusTone GetSummaryStateTone()
-        => _model.Backend switch
-        {
-            SearchBackend.Brave when !HasEffectiveBraveKey() => ConfigStatusTone.Warning,
-            SearchBackend.SearXng when string.IsNullOrWhiteSpace(_model.SearXng.Endpoint) => ConfigStatusTone.Warning,
-            _ => ConfigStatusTone.Neutral,
-        };
-
-    public string? GetCurrentProviderSupportText()
-        => _model.Backend switch
-        {
-            SearchBackend.Brave when _model.Brave.HasPersistedApiKey => "Existing key is configured. Leave blank to keep it.",
-            SearchBackend.SearXng => "Enter the base URL of your SearXNG instance.",
-            _ => null,
-        };
-
     public bool HasPersistedSecret(string path)
         => string.Equals(path, "Search.BraveApiKey", StringComparison.Ordinal) && _model.Brave.HasPersistedApiKey;
-
-    public void SetFieldValue(string path, string? value)
-        => CommitField(path, value);
 
     public void StageFieldValue(string path, string? value)
     {
@@ -218,20 +160,6 @@ internal sealed class SearchConfigEditorViewModel : ReactiveViewModel
             throw new InvalidOperationException($"Unknown search config field '{path}'.");
 
         property.Value = value ?? string.Empty;
-    }
-
-    public void CommitFieldValue(string path)
-    {
-        if (!FieldValues.TryGetValue(path, out var property))
-            throw new InvalidOperationException($"Unknown search config field '{path}'.");
-
-        CommitField(path, property.Value);
-    }
-
-    public void CommitCurrentProviderDraft()
-    {
-        if (CurrentProviderField is { } field)
-            CommitFieldValue(field.Path);
     }
 
     public void BeginBackendSelection()
@@ -250,12 +178,6 @@ internal sealed class SearchConfigEditorViewModel : ReactiveViewModel
         RequestRedraw();
     }
 
-    public void ReturnToSummary()
-    {
-        BeginBackendSelection();
-        RequestRedraw();
-    }
-
     public void DismissDialog()
     {
         ActiveDialog.Value = SearchConfigEditorDialog.None;
@@ -267,8 +189,7 @@ internal sealed class SearchConfigEditorViewModel : ReactiveViewModel
     {
         if (CurrentProviderField is { } field)
         {
-            var result = CommitField(field.Path, FieldValues[field.Path].Value);
-            if (!result.Success)
+            if (!CommitField(field.Path, FieldValues[field.Path].Value))
             {
                 CurrentScreen.Value = SearchConfigEditorScreen.Entry;
                 RequestRedraw();
@@ -288,36 +209,15 @@ internal sealed class SearchConfigEditorViewModel : ReactiveViewModel
             }
         }
 
-        return await RunDynamicValidationAsync(persistOnSuccess: true, ct);
+        return await ProbeAndSaveAsync(ct);
     }
-
-    public async Task TestCurrentConfigurationAsync(CancellationToken ct = default)
-    {
-        Revalidate();
-        if (_validation.HasErrors)
-        {
-            Status.Value = BuildValidationErrorStatus(
-                "Fix structural validation errors before testing this search configuration.");
-            CurrentScreen.Value = SearchConfigEditorScreen.Entry;
-            RequestRedraw();
-            return;
-        }
-
-        await RunDynamicValidationAsync(persistOnSuccess: false, ct);
-    }
-
-    public async Task SaveAsync(CancellationToken ct = default)
-        => await SubmitCurrentConfigurationAsync(ct);
 
     // Guards against a second Enter (or Enter while a probe is still running) launching an overlapping
     // submit. The dispatch is fire-and-forget from the synchronous key handler, so without this two
     // rapid submits would race the same network probe and disk write (the same hazard Channels solved
     // with its config-write chain). The in-flight task is read/written only on the loop thread (the
-    // synchronous prefix before the first await), so it needs no synchronization. Exposed as
-    // PendingSubmit so tests can await completion deterministically.
+    // synchronous prefix before the first await), so it needs no synchronization.
     private Task? _pendingSubmit;
-
-    internal Task? PendingSubmit => _pendingSubmit;
 
     internal Task SubmitCurrentConfigurationFromInputAsync(CancellationToken ct = default)
     {
@@ -363,14 +263,6 @@ internal sealed class SearchConfigEditorViewModel : ReactiveViewModel
         RequestRedraw();
     }
 
-    public void ResetDraft()
-    {
-        if (!ReloadPersistedDraft())
-            return;
-        Status.Value = new ConfigStatusMessage("Reverted unsaved Search edits.", ConfigStatusTone.Neutral);
-        RequestRedraw();
-    }
-
     public void NavigateBack()
     {
         if (!ReloadPersistedDraft())
@@ -384,7 +276,6 @@ internal sealed class SearchConfigEditorViewModel : ReactiveViewModel
 
     public void RequestQuit()
     {
-        ShutdownRequestedForTest = true;
         Shutdown();
     }
 
@@ -392,7 +283,7 @@ internal sealed class SearchConfigEditorViewModel : ReactiveViewModel
     {
         _validation = _validator.Validate(_model);
         ValidationSummary.Value = new ConfigValidationSummary(
-            _validation.Issues.Select(static issue => new ConfigValidationIssue(issue.FieldId, issue.Severity, issue.Message)).ToList());
+            _validation.Issues.Select(static issue => new ConfigValidationIssue(issue.FieldId, issue.Message)).ToList());
     }
 
     private void ClearTransientProbeState()
@@ -482,7 +373,7 @@ internal sealed class SearchConfigEditorViewModel : ReactiveViewModel
         return true;
     }
 
-    private async Task<bool> RunDynamicValidationAsync(bool persistOnSuccess, CancellationToken ct)
+    private async Task<bool> ProbeAndSaveAsync(CancellationToken ct)
     {
         _probeCts?.Cancel();
         _probeCts?.Dispose();
@@ -511,15 +402,7 @@ internal sealed class SearchConfigEditorViewModel : ReactiveViewModel
             return false;
         }
 
-        if (persistOnSuccess)
-        {
-            SaveWithoutProbeOverride();
-            return true;
-        }
-
-        CurrentScreen.Value = SearchConfigEditorScreen.Entry;
-        Status.Value = new ConfigStatusMessage(_lastProbeResult.Message, _lastProbeResult.Tone);
-        RequestRedraw();
+        SaveWithoutProbeOverride();
         return true;
     }
 
@@ -543,14 +426,14 @@ internal sealed class SearchConfigEditorViewModel : ReactiveViewModel
             var result = await searchBackend.SearchAsync("netclaw", 1, ct);
             return result switch
             {
-                SearchBackendResult.Success => new SearchProbeResult(true, "Search backend test succeeded.", ConfigStatusTone.Success),
-                SearchBackendResult.Error error => new SearchProbeResult(false, error.Message, ConfigStatusTone.Warning),
-                _ => new SearchProbeResult(false, "Search backend test failed.", ConfigStatusTone.Warning),
+                SearchBackendResult.Success => new SearchProbeResult(true, "Search backend test succeeded."),
+                SearchBackendResult.Error error => new SearchProbeResult(false, error.Message),
+                _ => new SearchProbeResult(false, "Search backend test failed."),
             };
         }
         catch (Exception ex)
         {
-            return new SearchProbeResult(false, $"Search backend test failed: {ex.Message}", ConfigStatusTone.Warning);
+            return new SearchProbeResult(false, $"Search backend test failed: {ex.Message}");
         }
     }
 
@@ -563,17 +446,6 @@ internal sealed class SearchConfigEditorViewModel : ReactiveViewModel
             return _model.Brave.ApiKeyDraft;
 
         return ConfigFileHelper.ReadDecryptedSecret(_paths, "Search.BraveApiKey") ?? string.Empty;
-    }
-
-    private bool HasEffectiveBraveKey()
-        => !string.IsNullOrWhiteSpace(_model.Brave.ApiKeyDraft) || _model.Brave.HasPersistedApiKey;
-
-    private bool ComputeIsDirty()
-    {
-        var persisted = _mapper.Load(_paths);
-        return persisted.Backend != _model.Backend
-            || !string.Equals(persisted.SearXng.Endpoint, _model.SearXng.Endpoint, StringComparison.Ordinal)
-            || !string.IsNullOrWhiteSpace(_model.Brave.ApiKeyDraft);
     }
 
     private ConfigStatusMessage BuildValidationErrorStatus(string fallbackMessage)
@@ -595,5 +467,4 @@ internal sealed class SearchConfigEditorViewModel : ReactiveViewModel
 
     private static string? Normalize(string? value)
         => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
-
 }

@@ -24,19 +24,14 @@ public sealed class SecurityPolicyDoctorCheck(NetclawPaths paths) : IDoctorCheck
                 "Config file is missing; security policy cannot be evaluated.",
                 "Run `netclaw init` to scaffold a baseline config with security defaults."));
 
-        if (FindSection(root, "Security") is not JsonObject securityObject)
-        {
-            return Task.FromResult(DoctorCheckResult.Error(
-                "Security Policy",
-                "Security section is missing; strict fallback defaults are active (Public posture, shell disabled).",
-                "Add a Security section with DeploymentPosture or run `netclaw init` again."));
-        }
-
+        // An absent section is valid: the daemon then applies the strict defaults, the same as for an
+        // empty section.
         SecurityPolicyConfig config;
         try
         {
-            config = JsonSerializer.Deserialize<SecurityPolicyConfig>(securityObject, JsonDefaults.ConfigRead)
-                     ?? new SecurityPolicyConfig();
+            config = FindSection(root, "Security") is { } security
+                ? JsonSerializer.Deserialize<SecurityPolicyConfig>(security, JsonDefaults.ConfigRead) ?? new SecurityPolicyConfig()
+                : new SecurityPolicyConfig();
         }
         catch (Exception ex)
         {
@@ -61,7 +56,8 @@ public sealed class SecurityPolicyDoctorCheck(NetclawPaths paths) : IDoctorCheck
 
         if (effective.UsedStrictFallback && !config.DeploymentPosture.HasValue)
         {
-            warnings.Add("DeploymentPosture not set; strict fallback resolved to Public.");
+            warnings.Add(
+                $"DeploymentPosture not set; strict fallback resolved to {effective.DeploymentPosture} with shell {effective.ShellExecutionMode}.");
         }
 
         // Only warn about Personal + HostAllowed when the posture is implicit

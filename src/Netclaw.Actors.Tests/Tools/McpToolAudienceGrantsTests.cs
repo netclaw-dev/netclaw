@@ -78,6 +78,21 @@ public sealed class McpToolAudienceGrantsTests
         Assert.False(policy.IsToolExposed(CreateMcpTool("memorizer", "delete"), TeamContext()));
     }
 
+    // With an exact match, the list limits nothing and each tool is open. The list of allowed servers has no
+    // letter case, so the two must agree.
+    [Theory]
+    [InlineData("Memorizer", "memorizer")]
+    [InlineData("memorizer", "MEMORIZER")]
+    public void GrantsLimitTheServerInAnyLetterCase(string server, string grantKey)
+    {
+        var config = CreateConfigWithTeamServer(server);
+        config.AudienceProfiles.Team.McpServerToolGrants = new Dictionary<string, List<string>> { [grantKey] = ["get"] };
+        var policy = new ToolAccessPolicy(new NetclawPaths(), config, Defaults, new ShellCommandPolicy(), new ToolPathPolicy([]));
+
+        Assert.True(policy.IsToolExposed(CreateMcpTool(server, "get"), TeamContext()));
+        Assert.False(policy.IsToolExposed(CreateMcpTool(server, "store"), TeamContext()));
+    }
+
     [Fact]
     public void ServerNotInGrants_AllToolsExposed()
     {

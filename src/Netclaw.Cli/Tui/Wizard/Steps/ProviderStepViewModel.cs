@@ -31,7 +31,6 @@ public sealed class ProviderStepViewModel : IWizardStepViewModel, ISectionEditor
 {
     private readonly IProviderProbe _probe;
     private readonly ProviderDescriptorRegistry _registry;
-    private readonly DeviceFlowServiceFactory? _oauthFactory;
     private CancellationTokenSource? _probeCts;
     private WizardContext? _context;
 
@@ -47,7 +46,6 @@ public sealed class ProviderStepViewModel : IWizardStepViewModel, ISectionEditor
     {
         _registry = registry;
         _probe = probe;
-        _oauthFactory = oauthFactory;
         OAuth = new OAuthFlowCoordinator(registry, oauthFactory, daemonApi, () => { });
     }
 
@@ -65,7 +63,6 @@ public sealed class ProviderStepViewModel : IWizardStepViewModel, ISectionEditor
     public string? ApiKeyInput { get; set; }
     public string? EndpointInput { get; set; }
     public IReadOnlyDictionary<string, object?>? VendorOptions { get; set; }
-    public GitHubCopilotAuthHostMode GitHubCopilotHostMode { get; set; } = GitHubCopilotAuthHostMode.GitHubCom;
     public string? GitHubCopilotHostInput { get; set; }
     public string? GitHubCopilotApiBaseInput { get; set; }
     public string? SelectedModelId { get; set; }
@@ -82,7 +79,6 @@ public sealed class ProviderStepViewModel : IWizardStepViewModel, ISectionEditor
     public bool IsApplicable(WizardContext context) => true;
 
     public int CurrentSubStep => _currentSubStep;
-    public int SubStepCount => 5; // min: select → auth → creds → validate → model
 
     public string GetHelpText() => _currentSubStep switch
     {
@@ -361,8 +357,6 @@ public sealed class ProviderStepViewModel : IWizardStepViewModel, ISectionEditor
 
     public void SelectGitHubCopilotAuthHost(GitHubCopilotAuthHostMode mode)
     {
-        GitHubCopilotHostMode = mode;
-
         if (mode == GitHubCopilotAuthHostMode.GitHubCom)
         {
             GitHubCopilotHostInput = null;
@@ -452,23 +446,6 @@ public sealed class ProviderStepViewModel : IWizardStepViewModel, ISectionEditor
 
     public Task SubmitRedirectUrlAsync(string? pastedUrl)
         => OAuth.SubmitRedirectUrlAsync(pastedUrl);
-
-    internal void ClearFromProvider()
-    {
-        CancelProbe();
-        OAuth.Reset();
-        SelectedAuthMethod = AuthMethod.None;
-        ApiKeyInput = null;
-        EndpointInput = null;
-        VendorOptions = null;
-        GitHubCopilotHostMode = GitHubCopilotAuthHostMode.GitHubCom;
-        GitHubCopilotHostInput = null;
-        GitHubCopilotApiBaseInput = null;
-        ProbeResult.Value = null;
-        ProbeElapsedSeconds.Value = 0;
-        SelectedModelId = null;
-        DiscoveredModels.Clear();
-    }
 
     // ── Config ──
 

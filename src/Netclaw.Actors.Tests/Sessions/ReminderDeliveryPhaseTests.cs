@@ -282,9 +282,6 @@ public sealed class ReminderPassivatingDrainDeliveryTests : ReminderDeliveryTest
                 new Netclaw.Security.ToolPathPolicy(TestShellEnvironment.Current, []),
                 static _ => Task.CompletedTask));
 
-        public Task AuthorizeAsync(Microsoft.Extensions.AI.FunctionCallContent toolCall, ToolExecutionContext? context = null, CancellationToken ct = default)
-            => Task.CompletedTask;
-
         public Task<string> ExecuteAsync(Microsoft.Extensions.AI.FunctionCallContent toolCall, ToolExecutionContext? context = null, CancellationToken ct = default)
             => Task.FromResult("ok");
     }

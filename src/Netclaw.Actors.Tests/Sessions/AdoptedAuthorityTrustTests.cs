@@ -126,8 +126,6 @@ public sealed class AdoptedAuthorityTrustTests : LlmSessionTestBase
         Assert.Equal(shellVisible, tools.Contains(ShellTool));
     }
 
-    private IActorRef SessionManager => ActorRegistry.Get<SessionManagerActorKey>();
-
     private async Task SendAsync(SessionId sessionId, string content, TrustAudience audience)
         => await SessionManager.Ask<CommandAck>(new SendUserMessage
         {
