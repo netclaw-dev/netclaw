@@ -348,12 +348,11 @@ public sealed partial class ReminderManagerActor : ReceiveActor, IWithTimers
 
         normalized.UpdatedAtMs = now.ToUnixTimeMilliseconds();
 
-        if (exists)
-            await CancelScheduleOnlyAsync(id);
-
         DateTimeOffset? nextFire = null;
         if (normalized.Enabled)
         {
+            // No cancel runs before this call. The schedule call replaces the pending entry of the key in
+            // one storage transaction, so a failed schedule keeps the schedule of the stored reminder.
             var scheduleResult = await ScheduleDefinitionAsync(
                 normalized,
                 rescheduleFromNow: exists || cmd.WriteMode is not ReminderWriteMode.CreateOnly);
