@@ -352,12 +352,27 @@ internal abstract class ChannelSessionBindingActor<TPromptId> : ReceivePersisten
         Self.Tell(new SessionWorkMark(_incarnation));
     }
 
-    // An accepted answer can start work in a new session actor, which has no subscriber before the rejoin.
-    private Task<ISessionResponse> SendApprovalAnswerAsync(IWithSessionId answer, CancellationToken cancellationToken)
+    private async Task<ISessionResponse> SendApprovalAnswerAsync(IWithSessionId answer, CancellationToken cancellationToken)
     {
+        // Security gate: a session that starts after the ingress gate closed gets no drain request. It would accept the
+        // answer and run the tool while the daemon stops. A live session still gets the answer that its turn waits for.
+        var closedReason = _ingressGate?.ClosedReason;
+        if (closedReason is not null && (_sessionStopped || !_handle.IsInitialized))
+        {
+            _log.Info("Rejecting {Channel} approval answer while restart drain is active", _channelType);
+            await PostTextAsync(closedReason);
+            return CommandNack.For(_sessionId, closedReason);
+        }
+
+        // An accepted answer can start work in a new session actor, which has no subscriber before the rejoin.
+        var otherWorkWaits = _sessionOwesOutput;
         _handle.Rejoin();
         MarkSessionWork();
-        return _pipeline.SendFeedbackAndWaitAsync(answer, cancellationToken);
+        var verdict = await _pipeline.SendFeedbackAndWaitAsync(answer, cancellationToken);
+        // A refused answer starts no work, so it is no reason to stay for an output.
+        if (verdict is CommandNack)
+            _sessionOwesOutput = otherWorkWaits;
+        return verdict;
     }
 
     protected void RequestPipelineReinitialization(string reason) => Self.Tell(new ReinitializePipeline(reason));

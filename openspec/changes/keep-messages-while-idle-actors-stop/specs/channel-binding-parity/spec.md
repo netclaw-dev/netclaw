@@ -26,7 +26,13 @@ arrives. When the daemon starts to restart before a new binding handles a held
 message, that binding SHALL answer the message with the restart notice.
 
 A binding SHALL assert its session output subscription before it sends an
-approval answer.
+approval answer. An approval answer that the session refuses is not work.
+
+A session that starts after the daemon closed ingress gets no drain request, and
+it would run an approved tool while the daemon stops. A binding with no session
+pipeline, or with a stopped session, SHALL NOT send an approval answer while
+ingress is closed. It SHALL post the restart notice and reject the answer. A
+binding with a live session SHALL still send the answer.
 
 #### Scenario: Binding stays active while its session remains active
 
@@ -80,6 +86,19 @@ approval answer.
 - **GIVEN** a session stopped with a journaled approval outstanding
 - **WHEN** a binding sends the approval answer
 - **THEN** the new session actor has the binding as a subscriber before it handles the answer
+
+#### Scenario: Approval answer arrives during a restart after the session stopped
+
+- **GIVEN** the daemon closed ingress for a restart, and a session stopped with an open approval
+- **WHEN** a person approves the tool
+- **THEN** no session receives the answer, and the tool does not start
+- **AND** the thread shows the restart notice
+
+#### Scenario: Session refuses an approval answer
+
+- **GIVEN** a binding sent an approval answer, and no other work waits for its reply
+- **WHEN** the session refuses the answer and then deactivates
+- **THEN** the binding stops
 
 #### Scenario: Parent stays active while another binding child remains
 

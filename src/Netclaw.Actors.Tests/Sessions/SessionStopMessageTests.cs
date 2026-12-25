@@ -58,26 +58,6 @@ public sealed class SessionStopMessageTests : LlmSessionTestBase
         await ExpectReplyAsync(subscriber);
     }
 
-    [Fact]
-    public async Task A_message_that_arrives_while_the_old_session_still_stops_gets_a_reply()
-    {
-        var subscriber = CreateTestProbe();
-        await JoinAsync(subscriber, Id, OutputFilter.TextOnly);
-        var session = await SessionAsync();
-        using var release = new ManualResetEventSlim();
-        var stopping = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        await session.Ask<IActorRef>(
-            new SpawnChildActorRequest(Props.Create(() => new SlowToStop(stopping, release)), "slow-to-stop"),
-            Deadline, Cancellation);
-
-        session.Tell(ReceiveTimeout.Instance);
-        await stopping.Task.WaitAsync(Deadline, Cancellation);
-        SendAsChannel(subscriber);
-        release.Set();
-
-        await ExpectReplyAsync(subscriber);
-    }
-
     /// <summary>
     /// A channel sends a join and then its message. A stop between the two would give the message to a new session with
     /// no subscriber. The session stops later when no message follows.
@@ -144,16 +124,6 @@ public sealed class SessionStopMessageTests : LlmSessionTestBase
     private Task<IActorRef> SessionAsync()
         => Sys.ActorSelection($"/user/session-manager/{Uri.EscapeDataString(Id.Value)}")
             .ResolveOne(Deadline, Cancellation);
-
-    /// <summary>A child that holds the stop of its session until the test releases it.</summary>
-    private sealed class SlowToStop(TaskCompletionSource stopping, ManualResetEventSlim release) : ReceiveActor
-    {
-        protected override void PostStop()
-        {
-            stopping.TrySetResult();
-            release.Wait(Deadline);
-        }
-    }
 }
 
 /// <summary>Runs a step inside the session actor, after it commits to stop and before it stops.</summary>

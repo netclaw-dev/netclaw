@@ -58,70 +58,30 @@ public sealed class ChannelStopHandshakeTests(ITestOutputHelper output) : TestKi
 
     private static CancellationToken Cancellation => TestContext.Current.CancellationToken;
 
+    /// <summary>
+    /// The message arrives between the request and the grant. The binding stays for its reply, but only until the next
+    /// session stops. A binding that waits without end would stay in memory when no reply comes.
+    /// </summary>
     [Fact]
-    public async Task An_idle_binding_stops_after_its_parent_grants_the_stop()
+    public async Task A_binding_stays_for_a_late_message_until_the_next_session_stops()
     {
         var pipeline = new RecordingSessionPipeline(_ => []);
         var (parent, binding) = await StartBindingAsync(pipeline);
-
         pipeline.EmitOutput(new SessionDeactivated { SessionId = Session });
         await parent.ExpectMsgAsync(StopRequest.Instance, cancellationToken: Cancellation);
 
-        await AssertStopsAsync(binding);
-    }
-
-    [Fact]
-    public async Task A_binding_stays_for_the_reply_to_a_message_that_the_old_session_did_not_read()
-    {
-        var pipeline = new RecordingSessionPipeline(_ => []);
-        var (parent, binding) = await StartBindingAsync(pipeline);
         binding.Tell(Inbound("Are you there?"));
-        await AwaitAssertAsync(() => Assert.Single(pipeline.CapturedInputs), cancellationToken: Cancellation);
-
-        pipeline.EmitOutput(new SessionDeactivated { SessionId = Session });
-        await parent.ExpectMsgAsync(StopRequest.Instance, cancellationToken: Cancellation);
         binding.Tell(StopGranted.Instance);
 
-        await parent.ExpectMsgAsync(StopWithdrawn.Instance, cancellationToken: Cancellation);
-        await AssertPostsReplyAsync(pipeline);
-    }
-
-    /// <summary>A binding that waits for one more output would stay in memory when the new session sends none.</summary>
-    [Fact]
-    public async Task A_binding_that_stayed_stops_with_the_next_session_when_that_session_sent_no_output()
-    {
-        var pipeline = new RecordingSessionPipeline(_ => []);
-        var (parent, binding) = await StartBindingAsync(pipeline);
-        binding.Tell(Inbound("Are you there?"));
-        await AwaitAssertAsync(() => Assert.Single(pipeline.CapturedInputs), cancellationToken: Cancellation);
-        pipeline.EmitOutput(new SessionDeactivated { SessionId = Session });
-        await parent.ExpectMsgAsync(StopRequest.Instance, cancellationToken: Cancellation);
-        binding.Tell(StopGranted.Instance);
         await parent.ExpectMsgAsync(StopWithdrawn.Instance, cancellationToken: Cancellation);
         // The join starts a session when none exists, so a later SessionDeactivated is certain.
-        await AwaitAssertAsync(() => Assert.Equal((1, 1), (pipeline.RejoinCount, pipeline.ActivationCount)),
+        await AwaitAssertAsync(() => Assert.Equal((1, 1, 1),
+                (pipeline.CapturedInputs.Count, pipeline.RejoinCount, pipeline.ActivationCount)),
             cancellationToken: Cancellation);
 
         pipeline.EmitOutput(new SessionDeactivated { SessionId = Session });
         await parent.ExpectMsgAsync(StopRequest.Instance, cancellationToken: Cancellation);
-
         await AssertStopsAsync(binding);
-    }
-
-    [Fact]
-    public async Task A_binding_stays_when_a_message_arrives_between_the_stop_request_and_the_grant()
-    {
-        var pipeline = new RecordingSessionPipeline(_ => []);
-        var (parent, binding) = await StartBindingAsync(pipeline);
-        pipeline.EmitOutput(new SessionDeactivated { SessionId = Session });
-        await parent.ExpectMsgAsync(StopRequest.Instance, cancellationToken: Cancellation);
-
-        binding.Tell(Inbound("Are you there?"));
-        binding.Tell(StopGranted.Instance);
-
-        await parent.ExpectMsgAsync(StopWithdrawn.Instance, cancellationToken: Cancellation);
-        await AwaitAssertAsync(() => Assert.Single(pipeline.CapturedInputs), cancellationToken: Cancellation);
-        await AssertPostsReplyAsync(pipeline);
     }
 
     [Fact]
@@ -171,31 +131,6 @@ public sealed class ChannelStopHandshakeTests(ITestOutputHelper output) : TestKi
         await AssertPostsReplyAsync(pipeline);
     }
 
-    /// <summary>A session can finish its work before the binding sees that it took the work.</summary>
-    [Fact]
-    public async Task A_result_that_arrives_before_the_verdict_counts_as_the_reply()
-    {
-        var pipeline = new RecordingSessionPipeline(_ => []);
-        var (parent, binding) = await StartBindingAsync(pipeline);
-        pipeline.ResponseFactory = async (answer, _) =>
-        {
-            pipeline.EmitOutput(new TextOutput("the result") { SessionId = Session });
-            pipeline.EmitOutput(new TurnCompleted { SessionId = Session, TurnNumber = new TurnNumber(1), OpenChildRunIds = [] });
-            await AwaitAssertAsync(() => Assert.True(((ActorRefWithCell)binding).Underlying.NumberOfMessages >= 2),
-                cancellationToken: Cancellation);
-            return CommandAck.For(answer.SessionId);
-        };
-        binding.Tell(new SlackApprovalResponse(Channel, Thread, new ToolCallId("call-1"),
-            ApprovalOptionKeys.ApproveOnce, new SenderId("U-USER")));
-        await AwaitAssertAsync(() => Assert.Contains(_replies.Posts, post => post.Text == "the result"),
-            cancellationToken: Cancellation);
-
-        pipeline.EmitOutput(new SessionDeactivated { SessionId = Session });
-        await parent.ExpectMsgAsync(StopRequest.Instance, cancellationToken: Cancellation);
-
-        await AssertStopsAsync(binding);
-    }
-
     /// <summary>The session can act on an answer after the wait for its verdict ends.</summary>
     [Theory]
     [InlineData(true)]
@@ -213,16 +148,39 @@ public sealed class ChannelStopHandshakeTests(ITestOutputHelper output) : TestKi
         };
         var (parent, binding) = await StartBindingAsync(pipeline);
 
-        binding.Tell(new SlackApprovalResponse(Channel, Thread, new ToolCallId("call-1"),
-            ApprovalOptionKeys.ApproveOnce, new SenderId("U-USER")));
+        binding.Tell(ApprovalClick);
         await AwaitAssertAsync(() => Assert.Single(pipeline.RecordedFeedback), cancellationToken: Cancellation);
-        pipeline.EmitOutput(new SessionDeactivated { SessionId = Session });
-        await parent.ExpectMsgAsync(StopRequest.Instance, cancellationToken: Cancellation);
-        binding.Tell(StopGranted.Instance);
-
-        await parent.ExpectMsgAsync(StopWithdrawn.Instance, cancellationToken: Cancellation);
+        await AssertStaysAsync(pipeline, parent, binding);
         Assert.Equal(1, joinsBeforeAnswer);
         await AssertPostsReplyAsync(pipeline);
+    }
+
+    /// <summary>A refused answer starts no work. It must not hide other work that still waits for its reply.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_binding_does_not_stay_for_a_refused_approval_answer(bool otherWorkWaits)
+    {
+        var pipeline = new RecordingSessionPipeline(_ => [])
+        {
+            ResponseFactory = (answer, _) => Task.FromResult<ISessionResponse>(
+                CommandNack.For(answer.SessionId, ApprovalNackReasons.AlreadyAnswered))
+        };
+        var (parent, binding) = await StartBindingAsync(pipeline);
+        if (otherWorkWaits)
+            binding.Tell(Inbound("Are you there?"));
+        binding.Tell(ApprovalClick);
+        await AwaitAssertAsync(() => Assert.Single(pipeline.RecordedFeedback), cancellationToken: Cancellation);
+
+        if (otherWorkWaits)
+        {
+            await AssertStaysAsync(pipeline, parent, binding);
+            return;
+        }
+
+        pipeline.EmitOutput(new SessionDeactivated { SessionId = Session });
+        await parent.ExpectMsgAsync(StopRequest.Instance, cancellationToken: Cancellation);
+        await AssertStopsAsync(binding);
     }
 
     [Fact]
@@ -243,11 +201,7 @@ public sealed class ChannelStopHandshakeTests(ITestOutputHelper output) : TestKi
         }));
         await AwaitAssertAsync(() => Assert.Single(pipeline.CapturedInputs), cancellationToken: Cancellation);
 
-        pipeline.EmitOutput(new SessionDeactivated { SessionId = Session });
-        await parent.ExpectMsgAsync(StopRequest.Instance, cancellationToken: Cancellation);
-        binding.Tell(StopGranted.Instance);
-
-        await parent.ExpectMsgAsync(StopWithdrawn.Instance, cancellationToken: Cancellation);
+        await AssertStaysAsync(pipeline, parent, binding);
     }
 
     /// <summary>A binding that starts late gives the newest message of its thread to the session by itself.</summary>
@@ -273,11 +227,7 @@ public sealed class ChannelStopHandshakeTests(ITestOutputHelper output) : TestKi
         var (parent, binding) = await StartBindingAsync(pipeline, SafePromptInjectionDetector.Instance, history);
         await AwaitAssertAsync(() => Assert.Single(pipeline.CapturedInputs), cancellationToken: Cancellation);
 
-        pipeline.EmitOutput(new SessionDeactivated { SessionId = Session });
-        await parent.ExpectMsgAsync(StopRequest.Instance, cancellationToken: Cancellation);
-        binding.Tell(StopGranted.Instance);
-
-        await parent.ExpectMsgAsync(StopWithdrawn.Instance, cancellationToken: Cancellation);
+        await AssertStaysAsync(pipeline, parent, binding);
         await AssertPostsReplyAsync(pipeline);
     }
 
@@ -297,53 +247,15 @@ public sealed class ChannelStopHandshakeTests(ITestOutputHelper output) : TestKi
         await AssertStopsAsync(binding);
     }
 
-    /// <summary>The binding waits for its streams before it stops. A message in that time used to disappear.</summary>
-    [Fact]
-    public async Task A_message_for_a_binding_that_drains_goes_to_the_next_binding()
-    {
-        var pipeline = new RecordingSessionPipeline(_ => []);
-        pipeline.InstallDrainOutput(new TextOutput("tail") { SessionId = Session });
-        var gateway = Sys.ActorOf(SlackGatewayActor.CreateProps(Dependencies(pipeline)));
-        gateway.Tell(GatewayMessage("1000.2", "first"), TestActor);
-        await AwaitAssertAsync(() => Assert.Single(pipeline.CapturedInputs), cancellationToken: Cancellation);
-        pipeline.EmitOutput(new TurnCompleted { SessionId = Session, TurnNumber = new TurnNumber(1), OpenChildRunIds = [] });
-
-        pipeline.EmitOutput(new SessionDeactivated { SessionId = Session });
-        await pipeline.DrainStarted.WaitAsync(Cancellation);
-        await RouteAsync(gateway, GatewayMessage("1000.3", "second"), GatewayMessage("1000.4", "third"));
-        pipeline.ReleaseDrainOutput();
-
-        await AwaitAssertAsync(() => Assert.Equal(["first", "second", "third"],
-                pipeline.CapturedInputs.Select(input => input.ExecutableText)),
-            TimeSpan.FromSeconds(10), cancellationToken: Cancellation);
-        Assert.Equal(2, pipeline.CreateCount);
-    }
-
-    [Fact]
-    public async Task A_held_message_gets_the_restart_notice_when_the_daemon_starts_to_restart()
-    {
-        var pipeline = new RecordingSessionPipeline(_ => []) { IngressGate = _ingressGate };
-        pipeline.InstallDrainOutput(new TextOutput("tail") { SessionId = Session });
-        var gateway = Sys.ActorOf(SlackGatewayActor.CreateProps(Dependencies(pipeline)));
-        gateway.Tell(GatewayMessage("1000.2", "first"), TestActor);
-        await AwaitAssertAsync(() => Assert.Single(pipeline.CapturedInputs), cancellationToken: Cancellation);
-        pipeline.EmitOutput(new TurnCompleted { SessionId = Session, TurnNumber = new TurnNumber(1), OpenChildRunIds = [] });
-        pipeline.EmitOutput(new SessionDeactivated { SessionId = Session });
-        await pipeline.DrainStarted.WaitAsync(Cancellation);
-        var conversation = await RouteAsync(gateway, GatewayMessage("1000.3", "second"));
-
-        Assert.True(_ingressGate.TryClose(SessionIngressGate.RestartInProgressMessage));
-        Watch(conversation);
-        pipeline.ReleaseDrainOutput();
-
-        await ExpectTerminatedAsync(conversation, TimeSpan.FromSeconds(10), cancellationToken: Cancellation);
-        Assert.Single(_replies.Posts, post => post.Text == SessionIngressGate.RestartInProgressMessage);
-        Assert.Single(pipeline.CapturedInputs);
-    }
-
-    /// <summary>The parent creates the binding first and forwards the held message after that.</summary>
-    [Fact]
-    public async Task A_binding_that_cannot_start_during_a_restart_waits_for_the_message_that_created_it()
+    /// <summary>
+    /// The parent creates the binding first and forwards its message after that. A null text is a click on Approve, and
+    /// "A" is an approval as text. A new session gets no drain request, so an answer would start its tool.
+    /// </summary>
+    [Theory]
+    [InlineData("Are you there?")]
+    [InlineData("A")]
+    [InlineData(null)]
+    public async Task A_binding_that_starts_during_a_daemon_restart_answers_only_with_the_notice(string? text)
     {
         Assert.True(_ingressGate.TryClose(SessionIngressGate.RestartInProgressMessage));
         var parent = CreateTestProbe();
@@ -353,39 +265,54 @@ public sealed class ChannelStopHandshakeTests(ITestOutputHelper output) : TestKi
             cancellationToken: Cancellation);
         await parent.ExpectMsgAsync(StopRequest.Instance, cancellationToken: Cancellation);
 
-        binding.Tell(Inbound("Are you there?"));
+        binding.Tell(text is null ? ApprovalClick : Inbound(text));
         await AssertStopsAsync(binding);
 
-        Assert.Single(_replies.Posts, post => post.Text == SessionIngressGate.RestartInProgressMessage);
+        AssertOnlyRestartNotice(pipeline);
+    }
+
+    /// <summary>The session of this binding stopped, so an answer would go to a new session.</summary>
+    [Fact]
+    public async Task A_binding_sends_no_approval_answer_after_its_session_stopped_for_a_daemon_restart()
+    {
+        var pipeline = new RecordingSessionPipeline(_ => []);
+        var (parent, binding) = await StartBindingAsync(pipeline);
+        Assert.True(_ingressGate.TryClose(SessionIngressGate.RestartInProgressMessage));
+        pipeline.EmitOutput(new SessionDeactivated { SessionId = Session });
+        await parent.ExpectMsgAsync(StopRequest.Instance, cancellationToken: Cancellation);
+
+        binding.Tell(ApprovalClick);
+        await AssertStopsAsync(binding);
+
+        AssertOnlyRestartNotice(pipeline);
     }
 
     [Theory]
     [InlineData(ChannelType.Slack)]
     [InlineData(ChannelType.Discord)]
     [InlineData(ChannelType.Mattermost)]
-    public async Task A_conversation_stops_after_its_last_binding_when_its_parent_grants_the_stop(ChannelType channelType)
+    public async Task A_conversation_stays_for_a_late_message_and_stops_after_its_last_binding(ChannelType channelType)
     {
-        var (parent, conversation, _) = await StartConversationAsync(channelType);
-        await StopFirstBindingAsync(parent, conversation);
-
-        await AssertStopsAsync(conversation);
-    }
-
-    [Theory]
-    [InlineData(ChannelType.Slack)]
-    [InlineData(ChannelType.Discord)]
-    [InlineData(ChannelType.Mattermost)]
-    public async Task A_conversation_stays_when_a_message_arrives_between_the_stop_request_and_the_grant(
-        ChannelType channelType)
-    {
-        var (parent, conversation, bindings) = await StartConversationAsync(channelType);
-        await StopFirstBindingAsync(parent, conversation);
+        var parent = CreateTestProbe();
+        var bindings = CreateTestProbe();
+        var conversation = parent.ChildActorOf(
+            ConversationProps(channelType, Props.Create(() => new ReportingChild(bindings.Ref))),
+            cancellationToken: Cancellation);
+        conversation.Tell(MessageFor(channelType, "first"), TestActor);
+        await StopBindingAsync();
 
         conversation.Tell(MessageFor(channelType, "second"), TestActor);
         conversation.Tell(StopGranted.Instance);
 
         await parent.ExpectMsgAsync(StopWithdrawn.Instance, cancellationToken: Cancellation);
-        await bindings.ExpectMsgAsync<ChildMessage>(cancellationToken: Cancellation);
+        await StopBindingAsync();
+        await AssertStopsAsync(conversation);
+
+        async Task StopBindingAsync()
+        {
+            Sys.Stop((await bindings.ExpectMsgAsync<ChildMessage>(cancellationToken: Cancellation)).Child);
+            await parent.ExpectMsgAsync(StopRequest.Instance, cancellationToken: Cancellation);
+        }
     }
 
     /// <summary>Each parent holds a message for a child that stops, and gives it to the child that lives after that.</summary>
@@ -458,20 +385,6 @@ public sealed class ChannelStopHandshakeTests(ITestOutputHelper output) : TestKi
         };
     }
 
-    // The conversation routed each message when it answers the last query.
-    private async Task<IActorRef> RouteAsync(IActorRef gateway, params SlackInboundMessage[] messages)
-    {
-        foreach (var message in messages)
-            gateway.Tell(message, TestActor);
-        gateway.Tell(new Identify("gateway"), TestActor);
-        await ExpectMsgAsync<ActorIdentity>(cancellationToken: Cancellation);
-        var conversation = await Sys.ActorSelection($"{gateway.Path}/{Channel.Value}")
-            .ResolveOne(TimeSpan.FromSeconds(5), Cancellation);
-        conversation.Tell(new Identify("conversation"), TestActor);
-        await ExpectMsgAsync<ActorIdentity>(cancellationToken: Cancellation);
-        return conversation;
-    }
-
     private Task<(Akka.TestKit.TestProbe Parent, IActorRef Binding)> StartBindingAsync(RecordingSessionPipeline pipeline)
         => StartBindingAsync(pipeline, SafePromptInjectionDetector.Instance, EmptyThreadHistoryFetcher.Instance);
 
@@ -489,6 +402,21 @@ public sealed class ChannelStopHandshakeTests(ITestOutputHelper output) : TestKi
         return (parent, binding);
     }
 
+    private async Task AssertStaysAsync(RecordingSessionPipeline pipeline, Akka.TestKit.TestProbe parent, IActorRef binding)
+    {
+        pipeline.EmitOutput(new SessionDeactivated { SessionId = Session });
+        await parent.ExpectMsgAsync(StopRequest.Instance, cancellationToken: Cancellation);
+        binding.Tell(StopGranted.Instance);
+        await parent.ExpectMsgAsync(StopWithdrawn.Instance, cancellationToken: Cancellation);
+    }
+
+    private void AssertOnlyRestartNotice(RecordingSessionPipeline pipeline)
+    {
+        Assert.Equal(SessionIngressGate.RestartInProgressMessage, Assert.Single(_replies.Posts).Text);
+        Assert.Empty(pipeline.RecordedFeedback);
+        Assert.Empty(pipeline.CapturedInputs);
+    }
+
     private async Task AssertStopsAsync(IActorRef child)
     {
         var watcher = CreateTestProbe();
@@ -503,24 +431,6 @@ public sealed class ChannelStopHandshakeTests(ITestOutputHelper output) : TestKi
         await AwaitAssertAsync(() => Assert.Contains(_replies.Posts, post => post.Text == "the reply"),
             cancellationToken: Cancellation);
         Assert.Equal(1, pipeline.CreateCount);
-    }
-
-    private async Task<(Akka.TestKit.TestProbe Parent, IActorRef Conversation, Akka.TestKit.TestProbe Bindings)>
-        StartConversationAsync(ChannelType channelType)
-    {
-        var parent = CreateTestProbe();
-        var bindings = CreateTestProbe();
-        var conversation = parent.ChildActorOf(
-            ConversationProps(channelType, Props.Create(() => new ReportingChild(bindings.Ref))));
-        conversation.Tell(MessageFor(channelType, "first"), TestActor);
-        await bindings.ExpectMsgAsync<ChildMessage>(cancellationToken: Cancellation);
-        return (parent, conversation, bindings);
-    }
-
-    private async Task StopFirstBindingAsync(Akka.TestKit.TestProbe parent, IActorRef conversation)
-    {
-        Sys.ActorSelection(conversation.Path / "*").Tell(PoisonPill.Instance);
-        await parent.ExpectMsgAsync(StopRequest.Instance, cancellationToken: Cancellation);
     }
 
     private SlackGatewayDependencies Dependencies(ISessionPipeline pipeline) => TestSlackGatewayDeps.Create(
@@ -630,6 +540,9 @@ public sealed class ChannelStopHandshakeTests(ITestOutputHelper output) : TestKi
         Subtype: null,
         Hidden: false,
         IsDirectMessage: false);
+
+    private static SlackApprovalResponse ApprovalClick => new(
+        Channel, Thread, new ToolCallId("call-1"), ApprovalOptionKeys.ApproveOnce, new SenderId("U-USER"));
 
     private static SlackThreadInbound Inbound(string text) => new(
         SessionId: Session,

@@ -64,6 +64,16 @@ A closed ingress gate means that the daemon stops. No new session starts then, s
 
 A channel input always asserts the subscription again. An approval answer did not. A new session then ran the approved tool without a subscriber for the result. The binding now joins before each approval answer. A repeated join has no effect on a session that knows the subscriber.
 
+An answer that the session refuses starts no work. The binding then waits only for the work that waited before the answer.
+
+### A restart refuses an approval answer for a stopped session
+
+A session that starts after the ingress gate closed gets no drain request. It would accept the answer and run the tool while the daemon stops. The binding owns this decision, because it knows its pipeline and the stop of its session. Both facts are actor-local.
+
+Positive example: a turn waits for an approval when the gate closes. The binding sends the answer, so the turn can end.
+
+Negative example: the drain stopped the session. A person clicks Approve, and the parent creates a new binding. The binding cannot open a pipeline. It posts the restart notice and sends no answer. The approval stays open in the journal.
+
 ## Failure modes and recovery
 
 - The child fails between the request and the grant. The new incarnation has no stop decision, so it answers `StopWithdrawn`.

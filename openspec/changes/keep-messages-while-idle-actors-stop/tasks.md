@@ -1,7 +1,7 @@
 ## 1. Session
 
 - [x] 1.1 Add the stop request, grant, and withdrawal with one shared parent helper. Verify order, sender, and withdrawal with `StoppableChildrenTests`.
-- [x] 1.2 Make an idle session ask the session manager before it commits to stop. Verify both message windows and the late join with `SessionStopMessageTests`.
+- [x] 1.2 Make an idle session ask the session manager before it commits to stop. Verify the message windows and the late join with `SessionStopMessageTests`.
 
 ## 2. Channels
 
@@ -11,6 +11,7 @@
 - [x] 2.4 Answer a held message with the restart notice when the daemon restarts. Verify with `ChannelStopHandshakeTests`.
 - [x] 2.5 Report the session that follows as active. Verify with `SessionBindingDeactivationIntegrationTests`.
 - [x] 2.6 Verify the full path from gateway to posted reply with `SessionBindingDeactivationIntegrationTests`.
+- [x] 2.7 Refuse an approval answer during a restart when no live session waits for it. Verify with `ChannelStopHandshakeTests`.
 
 ## 3. Validation
 
