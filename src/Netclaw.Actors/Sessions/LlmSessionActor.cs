@@ -89,6 +89,10 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
 
     // Per-turn transient counters (tool budget, duplicate detection, empty-response retries)
     private readonly TurnStateTracker _turnState = new();
+    // The tool guard resets before the final reply. These counts cover the whole turn.
+    private long _turnModelRequests;
+    private long _turnToolCalls;
+    private string _turnOrigin = "unknown";
 
     // The check-in rule: a model request that asks for an update during a silent turn, then one without tools.
     // Actor-local.
@@ -742,6 +746,7 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
         var response = msg.Response;
         var lastMessage = response.Messages[^1];
         var analysis = LlmResponseClassifier.Analyze(lastMessage);
+        _turnToolCalls += analysis.ToolCalls.Count;
 
         _log.Debug(
             "LLM response content breakdown: text={TextChars}ch thinking={ThinkingChars}ch toolCalls={ToolCallCount} finishReason={FinishReason}",
@@ -3292,6 +3297,12 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
             request.Messages.Count,
             request.Options.Tools?.Count > 0,
             callId);
+        if (_turnModelRequests++ == 0)
+        {
+            _turnOrigin = _input.Authority.Context is { } context
+                ? SessionToolWorkflow.IsAutomation(context.RequesterPrincipal) ? "automation" : "interactive"
+                : "unknown";
+        }
         _execution.AttachModel(callId, SessionLlmInvoker.InvokeAsync(
             _chatClient,
             request.Messages,
@@ -4401,6 +4412,13 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
 
     private void EmitOutput(SessionOutput output, OutputFilter requiredFlag = OutputFilter.None)
     {
+        if (output is TurnCompleted { Outcome: not TurnOutcome.Skipped } turn && _turnModelRequests > 0)
+        {
+            PromptTelemetry.RecordTurn(_turnModelRequests, _turnToolCalls, _turnOrigin, turn.Outcome);
+            _turnModelRequests = 0;
+            _turnToolCalls = 0;
+        }
+
         // Output that the person sees resets the silence of the check-in rule. A Netclaw notice does not.
         if (output is TextOutput { Notice: false } or FileOutput or ToolInteractionRequest
             || output is TextDeltaOutput delta && !string.IsNullOrWhiteSpace(delta.Delta))
