@@ -334,14 +334,14 @@ public sealed class ReminderCliDaemonContractTests : IAsyncDisposable
                 var exists = state.Saved.ContainsKey(definition.Id);
                 if (exists && cmd.WriteMode is ReminderWriteMode.CreateOnly)
                 {
-                    Sender.Tell(new ReminderSavedResponse(
-                        definition.Id, definition.Title, false, null,
+                    Sender.Tell(new ReminderSavedResponse.Rejected(
+                        definition.Id, definition.Title,
                         ReminderSaveError.Conflict, $"Reminder '{definition.Id.Value}' already exists."));
                     return;
                 }
 
                 state.Saved[definition.Id] = definition;
-                Sender.Tell(new ReminderSavedResponse(definition.Id, definition.Title, true, null));
+                Sender.Tell(new ReminderSavedResponse.Saved(definition.Id, definition.Title, null));
             });
 
             Receive<GetReminderCommand>(cmd =>

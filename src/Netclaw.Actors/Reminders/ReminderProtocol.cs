@@ -359,7 +359,6 @@ public enum ReminderWriteMode
 
 public enum ReminderSaveError
 {
-    None,
     Conflict,
     NotFound,
     Validation,
@@ -469,13 +468,15 @@ public static partial class ReminderProtocol
 
     // ===== Responses =====
 
-    public sealed record ReminderSavedResponse(
-        ReminderId Id,
-        string Title,
-        bool Success,
-        DateTimeOffset? NextFire,
-        ReminderSaveError Error = ReminderSaveError.None,
-        string? ErrorMessage = null) : IReminderResponse, INoSerializationVerificationNeeded;
+    /// <summary>The reply to <see cref="SaveReminderCommand"/>.</summary>
+    public closed record ReminderSavedResponse(ReminderId Id, string Title) : IReminderResponse, INoSerializationVerificationNeeded
+    {
+        /// <summary>The manager stored the definition. <paramref name="NextFire"/> is null when the reminder is disabled.</summary>
+        public sealed record Saved(ReminderId Id, string Title, DateTimeOffset? NextFire) : ReminderSavedResponse(Id, Title);
+
+        /// <summary>The manager did not store the definition.</summary>
+        public sealed record Rejected(ReminderId Id, string Title, ReminderSaveError Error, string Reason) : ReminderSavedResponse(Id, Title);
+    }
 
     /// <param name="Id">The reminder id.</param>
     /// <param name="Found">False for an unknown id and for an id outside the caller's audience.</param>

@@ -609,22 +609,18 @@ public sealed class ReminderEndpointAuthorizationTests : IAsyncDisposable
                 // so the endpoint returns 400 (mirrors what ReminderManagerActor would do).
                 if (cmd.Authorization?.SourceAudience is null)
                 {
-                    Sender.Tell(new ReminderSavedResponse(
+                    Sender.Tell(new ReminderSavedResponse.Rejected(
                         cmd.Definition.Id,
                         cmd.Definition.Title,
-                        Success: false,
-                        NextFire: null,
-                        Error: ReminderSaveError.Validation,
-                        ErrorMessage: "Reminder audience authorization context is required."));
+                        ReminderSaveError.Validation,
+                        "Reminder audience authorization context is required."));
                 }
                 else
                 {
-                    Sender.Tell(new ReminderSavedResponse(
+                    Sender.Tell(new ReminderSavedResponse.Saved(
                         cmd.Definition.Id,
                         cmd.Definition.Title,
-                        Success: true,
-                        NextFire: DateTimeOffset.UtcNow.AddMinutes(30),
-                        Error: ReminderSaveError.None));
+                        DateTimeOffset.UtcNow.AddMinutes(30)));
                 }
             });
 

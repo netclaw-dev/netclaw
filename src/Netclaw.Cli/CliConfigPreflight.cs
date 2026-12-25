@@ -93,7 +93,8 @@ internal static class CliConfigPreflight
 
     /// <summary>
     /// A file the daemon reads but the CLI cannot edit: it has comments or trailing commas, and
-    /// writing it back would drop them.
+    /// writing it back would drop them. Or it has one key twice with two kinds of value, and
+    /// writing it back would drop one of them.
     /// </summary>
     public static bool TryDescribeUneditableConfig(NetclawPaths paths, out string message, bool secretsFirst = false)
     {
@@ -101,8 +102,16 @@ internal static class CliConfigPreflight
         {
             try
             {
-                if (File.Exists(file))
-                    using (JsonDocument.Parse(File.ReadAllText(file))) { }
+                if (!File.Exists(file))
+                    continue;
+
+                var json = File.ReadAllText(file);
+                using (JsonDocument.Parse(json)) { }
+                if (TryDescribeConflict(json, out var conflict))
+                {
+                    message = $"Couldn't read {Path.GetFileName(file)}: {conflict}";
+                    return true;
+                }
             }
             catch (JsonException)
             {
@@ -119,6 +128,21 @@ internal static class CliConfigPreflight
         return false;
     }
 
+    private static bool TryDescribeConflict(string json, out string conflict)
+    {
+        try
+        {
+            ConfigJson.Parse(json);
+            conflict = string.Empty;
+            return false;
+        }
+        catch (JsonException ex)
+        {
+            conflict = ex.Message;
+            return true;
+        }
+    }
+
     /// <summary>
     /// Turns an exception that escaped a command into the one line to print when the cause is
     /// the config: the provider failing to load a file, a comment the CLI cannot write around,
@@ -126,6 +150,12 @@ internal static class CliConfigPreflight
     /// </summary>
     public static bool TryDescribeLoadFailure(Exception exception, NetclawPaths paths, out string message)
     {
+        if (exception is ConfigWriteRefusedException)
+        {
+            message = exception.Message;
+            return true;
+        }
+
         for (var ex = exception; ex is not null; ex = ex.InnerException)
         {
             if (ex is NetclawDirectoryInitializationException { Failures.Count: > 0 } directory)

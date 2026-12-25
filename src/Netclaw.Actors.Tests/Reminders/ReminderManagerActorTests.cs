@@ -137,8 +137,9 @@ public class ReminderManagerActorTests : TestKit, IAsyncDisposable
         var scheduled = await manager.Ask<ReminderSavedResponse>(
             new SaveReminderCommand(definition, Authorization: authorization), TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
 
-        Assert.Equal("test-list", scheduled.Title);
-        Assert.NotNull(scheduled.NextFire);
+        var stored = Assert.IsType<ReminderSavedResponse.Saved>(scheduled);
+        Assert.Equal("test-list", stored.Title);
+        Assert.NotNull(stored.NextFire);
 
         var list = await manager.Ask<ReminderListResponse>(
             new ListRemindersCommand(OperatorAuthorization), TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
@@ -232,7 +233,7 @@ public class ReminderManagerActorTests : TestKit, IAsyncDisposable
                 Authorization: new ReminderAudienceAuthorizationContext(TrustAudience.Team, "test")),
             TimeSpan.FromSeconds(5),
             TestContext.Current.CancellationToken);
-        Assert.True(saved.Success, saved.ErrorMessage);
+        Assert.IsType<ReminderSavedResponse.Saved>(saved);
 
         Watch(manager);
         Sys.Stop(manager);
@@ -419,9 +420,15 @@ public class ReminderManagerActorTests : TestKit, IAsyncDisposable
             TimeSpan.FromSeconds(5),
             TestContext.Current.CancellationToken);
 
-        Assert.Equal(shouldSucceed, response.Success);
-        if (!shouldSucceed)
-            Assert.Contains("exceeds creator authority", response.ErrorMessage);
+        if (shouldSucceed)
+        {
+            Assert.IsType<ReminderSavedResponse.Saved>(response);
+        }
+        else
+        {
+            var rejected = Assert.IsType<ReminderSavedResponse.Rejected>(response);
+            Assert.Contains("exceeds creator authority", rejected.Reason);
+        }
     }
 
     /// <summary>
@@ -457,8 +464,8 @@ public class ReminderManagerActorTests : TestKit, IAsyncDisposable
             TimeSpan.FromSeconds(5),
             TestContext.Current.CancellationToken);
 
-        Assert.True(shouldSucceed == response.Success,
-            $"Row {row}: the save {(response.Success ? "succeeded" : $"failed ({response.ErrorMessage})")}.");
+        Assert.True(shouldSucceed == response is ReminderSavedResponse.Saved,
+            $"Row {row}: the save {(response is ReminderSavedResponse.Rejected rejected ? $"failed ({rejected.Reason})" : "succeeded")}.");
         Assert.Equal(shouldSucceed, _definitionStore.Get(definition.Id) is not null);
     }
 
@@ -473,9 +480,9 @@ public class ReminderManagerActorTests : TestKit, IAsyncDisposable
             TimeSpan.FromSeconds(5),
             TestContext.Current.CancellationToken);
 
-        Assert.False(response.Success);
-        Assert.Equal(ReminderSaveError.Validation, response.Error);
-        Assert.Contains("authorization context is required", response.ErrorMessage);
+        var rejected = Assert.IsType<ReminderSavedResponse.Rejected>(response);
+        Assert.Equal(ReminderSaveError.Validation, rejected.Error);
+        Assert.Contains("authorization context is required", rejected.Reason);
     }
 
     [Fact]
@@ -499,7 +506,7 @@ public class ReminderManagerActorTests : TestKit, IAsyncDisposable
             TimeSpan.FromSeconds(5),
             TestContext.Current.CancellationToken);
 
-        Assert.True(response.Success);
+        Assert.IsType<ReminderSavedResponse.Saved>(response);
 
         var saved = _definitionStore.Get(response.Id);
         Assert.NotNull(saved);
@@ -523,9 +530,9 @@ public class ReminderManagerActorTests : TestKit, IAsyncDisposable
             TimeSpan.FromSeconds(5),
             TestContext.Current.CancellationToken);
 
-        Assert.False(response.Success);
-        Assert.Equal(ReminderSaveError.Validation, response.Error);
-        Assert.Contains("not allowed for audience 'public'", response.ErrorMessage);
+        var rejected = Assert.IsType<ReminderSavedResponse.Rejected>(response);
+        Assert.Equal(ReminderSaveError.Validation, rejected.Error);
+        Assert.Contains("not allowed for audience 'public'", rejected.Reason);
     }
 
     [Fact]
@@ -545,7 +552,7 @@ public class ReminderManagerActorTests : TestKit, IAsyncDisposable
             TimeSpan.FromSeconds(5),
             TestContext.Current.CancellationToken);
 
-        Assert.True(response.Success);
+        Assert.IsType<ReminderSavedResponse.Saved>(response);
 
         var saved = _definitionStore.Get(response.Id);
         Assert.NotNull(saved);
@@ -998,7 +1005,7 @@ public class ReminderManagerActorTests : TestKit, IAsyncDisposable
                 Authorization: new ReminderAudienceAuthorizationContext(TrustAudience.Team, "test")),
             TimeSpan.FromSeconds(5),
             TestContext.Current.CancellationToken);
-        Assert.True(saved.Success, saved.ErrorMessage);
+        Assert.IsType<ReminderSavedResponse.Saved>(saved);
 
         await AwaitAssertAsync(async () =>
         {
@@ -1143,7 +1150,7 @@ public class ReminderManagerActorTests : TestKit, IAsyncDisposable
             TimeSpan.FromSeconds(5),
             TestContext.Current.CancellationToken);
 
-        Assert.True(recreated.Success, recreated.ErrorMessage);
+        Assert.IsType<ReminderSavedResponse.Saved>(recreated);
         Assert.Empty(await historyStore.ReadAsync(id, 10));
         Assert.Null(_definitionStore.GetTombstone(id));
         Assert.True(_definitionStore.Get(id)!.Enabled);
@@ -1317,7 +1324,7 @@ public class ReminderManagerActorTests : TestKit, IAsyncDisposable
                 Authorization: new ReminderAudienceAuthorizationContext(TrustAudience.Team, "test")),
             TimeSpan.FromSeconds(5),
             TestContext.Current.CancellationToken);
-        Assert.True(saved.Success, saved.ErrorMessage);
+        Assert.IsType<ReminderSavedResponse.Saved>(saved);
 
         await AwaitAssertAsync(async () =>
         {
