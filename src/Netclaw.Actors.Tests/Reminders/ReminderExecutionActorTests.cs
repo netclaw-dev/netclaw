@@ -106,6 +106,34 @@ public class ReminderExecutionActorTests : TestKit, IAsyncDisposable
             TimeSpan.FromSeconds(5),
             cancellationToken: TestContext.Current.CancellationToken);
     }
+    [Fact]
+    public async Task Execution_fails_when_notification_tool_returns_error()
+    {
+        var pipeline = new ScriptedSessionPipeline(sessionId =>
+        [
+            new ToolResultOutput
+            {
+                SessionId = sessionId,
+                CallId = new Netclaw.Tools.ToolCallId("call-1"),
+                ToolName = new Netclaw.Tools.ToolName("send_channel_message"),
+                Result = "Error: 'text' parameter is required."
+            },
+            new TurnCompleted { SessionId = sessionId, TurnNumber = new Netclaw.Actors.Protocol.TurnNumber(1), OpenChildRunIds = [] }
+        ]);
+
+        var definition = CreateDefinition("notify-fail-test");
+        var probe = CreateTestProbe();
+        Sys.ActorOf(
+            Props.Create(() => new ParentProxy(probe.Ref, definition, pipeline, _historyStore)),
+            "exec-parent-3");
+
+        var completed = await probe.ExpectMsgAsync<ReminderExecutionCompleted>(TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.False(completed.Success);
+        Assert.Equal("notify-fail-test", completed.Id.Value);
+        Assert.Contains("'text' parameter is required", completed.ErrorMessage);
+    }
+
 
     [Fact]
     public async Task Reminder_origin_current_session_preserves_session_authority_and_occurrence_key()

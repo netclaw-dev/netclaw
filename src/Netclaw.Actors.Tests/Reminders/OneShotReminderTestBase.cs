@@ -164,13 +164,11 @@ public abstract class OneShotReminderTestBase : TestKit, IAsyncDisposable
 
     /// <summary>
     /// Stops the manager and starts a new one over the same folders and the same Akka.Reminders
-    /// storage, as a daemon restart does. Files that a test writes in <paramref name="beforeStart"/>
-    /// are what the new manager finds at startup.
+    /// storage, as a daemon restart does.
     /// </summary>
-    protected async Task RestartManagerAsync(Action? beforeStart = null)
+    protected async Task RestartManagerAsync()
     {
         await StopManagerAsync();
-        beforeStart?.Invoke();
         await StartManagerAsync();
     }
 

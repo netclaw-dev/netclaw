@@ -189,6 +189,29 @@ public sealed class OneShotCrashRecoveryTests : OneShotReminderTestBase
         Directory.Delete(blocker);
         return definition;
     }
+    // A denied run is a failure of the one-shot (design D1a). When the tombstone write failed, the history
+    // row with the status denied is the only durable trace, because the occurrence status is Delivered for
+    // a success and for a denial.
+    [Theory]
+    [InlineData("restart")]
+    [InlineData("sweep")]
+    public async Task A_denied_run_that_was_acknowledged_without_a_tombstone_ends_failed_with_the_denial(string trigger)
+    {
+        await DrainStartupAsync();
+        var definition = await RunAckedWithoutTombstoneAsync("denied-then-ended", RunMode.Deny);
+        Assert.Equal("denied", Assert.Single(await History.ReadAsync(definition.Id, 10)).Status);
+
+        await TriggerAsync(trigger);
+
+        Assert.True(Definitions.Get(definition.Id) is null, "The one-shot must end.");
+        Assert.False(await IsScheduledAsync(definition.Id));
+        var tombstone = RequireTombstone(definition.Id);
+        Assert.Equal("Failed", OutcomeOf(tombstone));
+        Assert.Contains(DeniedText, Text(tombstone, "lastError"), StringComparison.Ordinal);
+        Assert.Equal(DefaultPrompt, Text(tombstone, "instructions"));
+        Assert.Equal(1, Pipeline.InvocationCount);
+    }
+
 
     [Theory]
     [InlineData("restart")]

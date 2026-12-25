@@ -199,6 +199,29 @@ public sealed class OneShotSettlementTests : OneShotReminderTestBase
             await LogsOfLevelAsync(Akka.Event.LogLevel.WarningLevel, definition.Id.Value),
             e => e.Message.ToString()!.Contains("tombstone", StringComparison.OrdinalIgnoreCase));
     }
+    [Fact]
+    public async Task Stale_tombstone_does_not_block_a_newer_definition()
+    {
+        await DrainStartupAsync();
+        var definition = NewOneShot("newer", fireIn: TimeSpan.FromHours(1));
+        await ScheduleAsync(definition);
+        // The tombstone belongs to an earlier occurrence of the same id: one hour before the definition.
+        WriteTombstone(
+            definition,
+            "Completed",
+            Clock.GetUtcNow(),
+            fireAt: definition.Schedule.FireAt!.Value.AddHours(-1));
+
+        await SweepAsync();
+
+        var stored = Definitions.Get(definition.Id);
+        Assert.NotNull(stored);
+        Assert.True(stored.Enabled);
+        Assert.True(await IsScheduledAsync(definition.Id));
+        Assert.False(TombstoneExists(definition.Id));
+        Assert.NotEmpty(await LogsOfLevelAsync(Akka.Event.LogLevel.WarningLevel, definition.Id.Value));
+    }
+
 
     [Fact]
     public async Task A_tombstone_never_matches_a_recurring_definition()
