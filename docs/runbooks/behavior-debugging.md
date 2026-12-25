@@ -241,6 +241,7 @@ Suggested quick checks:
 3. **Policy mismatch symptom**
    - spikes in `events.dropped{reason="channel_not_allowed"}` or `user_not_allowed`
    - check Slack ACL config (`AllowedChannelIds`, `AllowedUserIds`, DM settings).
+   - `interaction_user_not_allowed` counts approval clicks from users who are not in `AllowedUserIds`.
 
 Tracing spans are intentionally disabled for now to avoid disconnected
 cross-actor telemetry noise.
