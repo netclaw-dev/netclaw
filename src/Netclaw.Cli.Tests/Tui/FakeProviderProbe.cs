@@ -106,13 +106,6 @@ public sealed class FakeProviderProbe : IProviderProbe, IConfiguredProviderProbe
         return ProbeAsync(entry.Type, entry.Endpoint, entry.ApiKey?.Value ?? entry.OAuthAccessToken?.Value, ct);
     }
 
-    public Task<ProviderProbeResult> ProbeAsync(
-        string providerType, string? endpoint, string? credential,
-        AuthMethod authMethod, CancellationToken ct = default)
-    {
-        return ProbeAsync(providerType, endpoint, credential, ct);
-    }
-
     public Task<ProviderProbeResult> ProbeConfiguredAsync(
         string providerName,
         ProviderEntry entry,

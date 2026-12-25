@@ -122,7 +122,7 @@ public sealed partial class MemoryCurationActorNominatorTests : IAsyncDisposable
                 IsCompactionBoundary: false, HasAcceptedSubAgentFinding: false, Sensitivity: "normal",
                 RecallMode: "auto", Confidence: 0.9, Kind: "document", Title: "Synthetic widget manual",
                 FreshnessAtMs: 2, Boundary: TrustBoundary.TrustedInstanceValue, Audience: "public");
-            var extracted = Assert.Single(extractor.Extract(payload, new HashSet<string>()));
+            var extracted = Assert.Single(extractor.ExtractWithDiagnostics(payload, new HashSet<string>()).Candidates);
             Assert.Equal(CanonicalName, extracted.AnchorCanonicalName);
             var checkpoint = new SQLiteMemoryCheckpoint("cp-synthetic-rewrite", payload.SessionId, null,
                 payload.TriggerType, 100, "pending", JsonSerializer.Serialize(payload), 0, 1, 1);

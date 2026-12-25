@@ -64,8 +64,6 @@ internal sealed class FakeSlackApiClient(
     public IUserProfileApi UserProfile => throw new NotImplementedException();
     public IUsersApi Users => throw new NotImplementedException();
     public IViewsApi Views => throw new NotImplementedException();
-    public bool DisableRetryOnRateLimit { get; set; }
-    public bool WarningsAsErrors { get; set; }
     public ISlackApiClient WithAccessToken(string accessToken) => throw new NotImplementedException();
     public Task Get(string apiMethod, Dictionary<string, object> args, CancellationToken cancellationToken) => throw new NotImplementedException();
     public Task<T> Get<T>(string apiMethod, Dictionary<string, object> args, CancellationToken cancellationToken) where T : class => throw new NotImplementedException();

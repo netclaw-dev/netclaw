@@ -30,7 +30,7 @@ namespace Netclaw.Actors.Sessions.Pipelines;
 
 /// <summary>
 /// Result of a single tool call execution, including the serialized message,
-/// file attachments, and any sub-agent activity.
+/// and file attachments.
 /// <paramref name="StartedBackgroundJob"/> is set when the call was routed to
 /// background execution, so the session actor can track the job in
 /// <c>SessionState.ActiveBackgroundJobs</c>.
@@ -38,8 +38,6 @@ namespace Netclaw.Actors.Sessions.Pipelines;
 internal sealed record ToolCallResult(
     SerializableChatMessage Message,
     IReadOnlyList<FileAttachmentInfo> FileAttachments,
-    IReadOnlyList<CompletedSubAgentRun> CompletedSubAgentRuns,
-    IReadOnlyList<AcceptedSubAgentFinding> AcceptedSubAgentFindings,
     AuthorizationAttemptId AuthorizationAttemptId,
     Jobs.ActiveJobInfo? StartedBackgroundJob = null,
     ManagedTemporaryCorrectionChange? ManagedTemporaryCorrectionUpdate = null,
@@ -494,7 +492,7 @@ internal sealed class SessionToolExecutionPipeline
                     ? $"{rejection.Message}\n{ToolCycleMessages.Correction}" : rejection.Message,
                 ToolCallId = new ToolCallId(tc.CallId),
                 Name = tc.Name
-            }, [], [], [], authorizationAttemptId, FailureCode: rejection.DenyReason,
+            }, [], authorizationAttemptId, FailureCode: rejection.DenyReason,
                 Receipt: batch.RefusedCallIds.Contains(tc.CallId)
                     ? new ToolInvocationReceipt.Correction(ToolRemediationCode.BreakToolCycle)
                     : new ToolInvocationReceipt.OtherOutcome(ToolInvocationOutcomeCategory.InvalidInput));
@@ -507,7 +505,7 @@ internal sealed class SessionToolExecutionPipeline
             {
                 Role = Protocol.ChatRole.Tool, ToolCallId = new ToolCallId(tc.CallId),
                 Name = tc.Name, Content = ToolCycleMessages.Correction
-            }, [], [], [], authorizationAttemptId, Receipt: correction);
+            }, [], authorizationAttemptId, Receipt: correction);
         }
         var meta = interpretation.Meta;
         tc = interpretation.Cleaned;
@@ -521,57 +519,7 @@ internal sealed class SessionToolExecutionPipeline
 
         var sw = Stopwatch.StartNew();
         string resultText;
-        var completedRuns = new List<CompletedSubAgentRun>();
-        var acceptedFindings = new List<AcceptedSubAgentFinding>();
-        var outputs = new ToolExecutionOutputs(info =>
-        {
-            if (info.IsStarted)
-            {
-                batch.EmitSubAgentOutput(new SubAgentOutput
-                {
-                    SessionId = batch.SessionId,
-                    TimestampMs = _timeProvider.GetUtcNow().ToUnixTimeMilliseconds(),
-                    AgentName = new SubAgents.AgentName(info.AgentName),
-                    Phase = Netclaw.Actors.SubAgents.SubAgentPhase.Started,
-                    ToolCount = info.ToolCount,
-                    Success = info.Success,
-                    Duration = info.Duration
-                });
-            }
-
-            if (!info.IsStarted)
-            {
-                string? decision = null;
-                string? reason = null;
-
-                if (info.Success && info.Findings.Count == 1)
-                {
-                    var singleDecision = ReviewSubAgentFinding(info.Findings[0], batch.SessionId);
-                    decision = singleDecision.Decision.ToWireValue();
-                    reason = singleDecision.Reason;
-                }
-
-                completedRuns.Add(new CompletedSubAgentRun
-                {
-                    RunId = info.RunId,
-                    AgentName = new SubAgents.AgentName(info.AgentName),
-                    Completion = ChildRunCompletion.FromReportedOutcome(
-                        info.Outcome ?? (info.Success ? SubAgentRunOutcome.Completed : SubAgentRunOutcome.Failed),
-                        info.OutcomeReason,
-                        info.WorkingContext),
-                    Duration = info.Duration,
-                    FindingsCount = info.Findings.Count,
-                    MemoryDecision = decision,
-                    MemoryDecisionReason = reason,
-                });
-            }
-
-            if (!info.IsStarted && info.Success)
-            {
-                acceptedFindings.AddRange(ReviewChildFindings(info.RunId,
-                    new SubAgents.AgentName(info.AgentName), info.Duration, info.Findings, batch.SessionId));
-            }
-        });
+        var outputs = new ToolExecutionOutputs();
         var approvalBridge = CanRequestInteractiveApproval(batch.TurnContext)
             ? new ParentSessionApprovalBridge(
                 batch.ApprovalRequests.Channel,
@@ -642,8 +590,6 @@ internal sealed class SessionToolExecutionPipeline
                 return new ToolCallResult(
                     deniedMessage,
                     [],
-                    [],
-                    [],
                     authorizationAttemptId,
                     FailureCode: SessionProtocol.ToolResultOutput.AccessDeniedFailureCode,
                     Receipt: new ToolInvocationReceipt.AuthorizationDenied(),
@@ -706,7 +652,7 @@ internal sealed class SessionToolExecutionPipeline
                 Content = delivery.Content,
                 ToolCallId = new ToolCallId(tc.CallId),
                 Name = tc.Name
-            }, context.Outputs.FileAttachments, completedRuns, acceptedFindings,
+            }, context.Outputs.FileAttachments,
                 authorizationAttemptId,
                 Receipt: delivery.Receipt,
                 ExposureRequest: delivery.NativeTool is { } nativeTool
@@ -730,7 +676,7 @@ internal sealed class SessionToolExecutionPipeline
                 Content = ToolAuthorizer.ConsentWithoutBridgeResult(tc.Name),
                 ToolCallId = new ToolCallId(tc.CallId),
                 Name = tc.Name
-            }, context.Outputs.FileAttachments, completedRuns, acceptedFindings,
+            }, context.Outputs.FileAttachments,
                 authorizationAttemptId,
                 FailureCode: SessionProtocol.ToolResultOutput.AccessDeniedFailureCode,
                 Receipt: new ToolInvocationReceipt.AuthorizationDenied());
@@ -873,8 +819,6 @@ internal sealed class SessionToolExecutionPipeline
         return new ToolCallResult(
             message,
             context.Outputs.FileAttachments,
-            completedRuns,
-            acceptedFindings,
             authorizationAttemptId,
             FailureCode: receipt is ToolInvocationReceipt.AuthorizationDenied
                 ? SessionProtocol.ToolResultOutput.AccessDeniedFailureCode
@@ -960,10 +904,10 @@ internal sealed class SessionToolExecutionPipeline
     /// </summary>
     internal static IReadOnlyList<AcceptedSubAgentFinding> ReviewChildFindings(
         SubAgentRunId runId, SubAgents.AgentName agentName, TimeSpan duration,
-        IEnumerable<SubAgentFinding> findings, SessionId sessionId)
+        IEnumerable<SubAgentFinding> findings)
         => findings.Select(finding =>
         {
-            var decision = ReviewSubAgentFinding(finding, sessionId);
+            var decision = ReviewSubAgentFinding(finding);
             return new AcceptedSubAgentFinding
             {
                 RunId = runId, AgentName = agentName, Duration = duration,
@@ -977,8 +921,7 @@ internal sealed class SessionToolExecutionPipeline
         }).ToArray();
 
     internal static SubAgentFindingReviewResult ReviewSubAgentFinding(
-        SubAgentFinding finding,
-        SessionId sessionId)
+        SubAgentFinding finding)
     {
         if (string.IsNullOrWhiteSpace(finding.Title))
             return new(SubAgentFindingReviewDecision.Deferred, "missing title");
@@ -1077,7 +1020,7 @@ internal sealed class SessionToolExecutionPipeline
                 OutputLogPath = started.OutputLogPath
             };
             return new ToolCallResult(
-                resultMessage, [], [], [], context.Approval.AuthorizationAttemptId, jobInfo);
+                resultMessage, [], context.Approval.AuthorizationAttemptId, jobInfo);
         }
         catch (Exception ex)
         {
@@ -1091,7 +1034,7 @@ internal sealed class SessionToolExecutionPipeline
                 Name = tc.Name
             };
             return new ToolCallResult(
-                errorMessage, [], [], [], context.Approval.AuthorizationAttemptId);
+                errorMessage, [], context.Approval.AuthorizationAttemptId);
         }
     }
 

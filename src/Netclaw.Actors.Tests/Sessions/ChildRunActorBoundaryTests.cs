@@ -481,8 +481,6 @@ public sealed class ChildRunActorBoundaryTests(ITestOutputHelper output) : LlmSe
         public string GrantCategory => "builtin";
         public JsonElement ParameterSchema => default;
         public AITool ToAITool() => AIFunctionFactory.Create(() => "confirmed", Name, Description);
-        public Task<string> ExecuteAsync(IDictionary<string, object?>? arguments, CancellationToken ct = default)
-            => throw new InvalidOperationException("This test requires invocation authority.");
         public Task<string> ExecuteAsync(IDictionary<string, object?>? arguments, ToolInvocationContext context, CancellationToken ct = default)
         {
             Entered?.Invoke();
@@ -547,19 +545,7 @@ internal sealed class AcceptanceFault(bool rejectAcceptance, bool holdAcceptance
     // actor keeps the event that it wrote, so only a replay sees the change.
     private Func<object, object?>? _rewrite;
 
-    public TaskCompletionSource<InputAdmitted> AdmissionDamaged { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-
     public void RewriteNextStored(Func<object, object?> rewrite) => Interlocked.Exchange(ref _rewrite, rewrite);
-
-    // A damaged authority record (no turn ID), so that TurnContext.TryFromRecord fails for it after a replay.
-    public void DamageNextAdmission(Func<InputAdmitted, bool> match) => RewriteNextStored(payload =>
-    {
-        if (payload is not InputAdmitted admitted || !match(admitted))
-            return null;
-        var damaged = admitted with { TurnContext = admitted.TurnContext with { TurnId = string.Empty } };
-        AdmissionDamaged.TrySetResult(damaged);
-        return damaged;
-    });
 
     public object? TryRewrite(object payload)
     {

@@ -223,7 +223,7 @@ public sealed class SessionStorageFileAccessPolicyTests : IDisposable
             context = CreateContext(own, audience);
             await attach.ExecuteAsync(ToolInput.Create("Path", path), context, TestContext.Current.CancellationToken);
             AssertReceipt(context, expected);
-            Assert.Equal(expected ? 1 : 0, context.FileAttachments.Count);
+            Assert.Equal(expected ? 1 : 0, context.Outputs.FileAttachments.Count);
         }
 
         var traversal = Path.GetRelativePath(own.SessionDirectory.Value, siblingFile);
@@ -250,7 +250,7 @@ public sealed class SessionStorageFileAccessPolicyTests : IDisposable
         context = CreateContext(own, audience);
         await new AttachFileTool(_policy).ExecuteAsync(ToolInput.Create("Path", own.LogPath.Value), context, TestContext.Current.CancellationToken);
         AssertReceipt(context, true);
-        Assert.Single(context.FileAttachments);
+        Assert.Single(context.Outputs.FileAttachments);
 
         context = CreateContext(own, audience);
         result = await read.ExecuteAsync(ToolInput.Create("Path", adjacent), context, TestContext.Current.CancellationToken);
@@ -377,8 +377,8 @@ public sealed class SessionStorageFileAccessPolicyTests : IDisposable
         Assert.Equal(allowed ? ToolInvocationOutcomeCategory.Success : ToolInvocationOutcomeCategory.AccessDenied, context.Receipt?.Category);
         if (!allowed)
         {
-            Assert.Empty(context.FileAttachments);
-            Assert.Empty(context.ModelInputFiles);
+            Assert.Empty(context.Outputs.FileAttachments);
+            Assert.Empty(context.Outputs.ModelInputFiles);
             Assert.False(context.Receipt is ToolInvocationReceipt.Succeeded { FileActivity.Count: > 0 });
         }
     }

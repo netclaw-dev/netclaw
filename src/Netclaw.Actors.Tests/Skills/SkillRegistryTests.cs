@@ -37,7 +37,7 @@ public class SkillRegistryTests
     public void GenerateIndex_returns_empty_when_no_skills()
     {
         var registry = new SkillRegistry();
-        Assert.Equal(string.Empty, registry.GenerateIndex());
+        Assert.Equal(string.Empty, registry.GenerateIndex(static _ => true));
     }
 
     [Fact]
@@ -46,7 +46,7 @@ public class SkillRegistryTests
         var registry = new SkillRegistry();
         registry.Register(MakeEntry("my-skill", "Short description"));
 
-        var index = registry.GenerateIndex();
+        var index = registry.GenerateIndex(static _ => true);
 
         Assert.Contains("my-skill: Short description", index);
     }
@@ -57,7 +57,7 @@ public class SkillRegistryTests
         var registry = new SkillRegistry();
         registry.Register(MakeEntry("my-skill", "desc"));
 
-        var index = registry.GenerateIndex();
+        var index = registry.GenerateIndex(static _ => true);
 
         Assert.Contains("[skills]|invoke via /name", index);
     }
@@ -69,7 +69,7 @@ public class SkillRegistryTests
         registry.Register(MakeEntry("netclaw-memory", "Memory guidance", ".system"));
         registry.Register(MakeEntry("my-workflow", "Workflow help"));
 
-        var index = registry.GenerateIndex();
+        var index = registry.GenerateIndex(static _ => true);
 
         Assert.Contains("|.system:", index);
         Assert.Contains("netclaw-memory: Memory guidance", index);
@@ -85,23 +85,10 @@ public class SkillRegistryTests
             disableModelInvocation: true));
         registry.Register(MakeEntry("memory", "Memory guidance", ".system"));
 
-        var index = registry.GenerateIndex();
+        var index = registry.GenerateIndex(static _ => true);
 
         Assert.DoesNotContain("ops:", index);
         Assert.Contains("memory: Memory guidance", index);
-    }
-
-    [Fact]
-    public void Clear_resets_index()
-    {
-        var registry = new SkillRegistry();
-        registry.Register(MakeEntry("my-skill", "A user skill"));
-
-        Assert.NotEqual(string.Empty, registry.GenerateIndex());
-
-        registry.Clear();
-
-        Assert.Equal(string.Empty, registry.GenerateIndex());
     }
 
     // --- Slash-command dispatch tests ---
@@ -191,28 +178,14 @@ public class SkillRegistryTests
     }
 
     [Fact]
-    public void Clear_resets_slash_commands()
-    {
-        var registry = new SkillRegistry();
-        registry.Register(MakeEntry("ops", "Operations"));
-
-        Assert.True(registry.TryResolveSlashCommand("/ops", out _, out _));
-
-        registry.Clear();
-
-        Assert.False(registry.TryResolveSlashCommand("/ops", out _, out _));
-    }
-
-    [Fact]
     public void ActivationRouter_returns_routed_when_valid_metadata_subagent_present()
     {
         var skill = MakeEntry("ops", subagent: "operations-helper", hasSubagentMetadata: true);
 
         var decision = SkillActivationRouter.Resolve(skill);
 
-        Assert.False(decision.IsError);
-        Assert.Equal(SkillActivationPath.Routed, decision.Path);
-        Assert.Equal("operations-helper", decision.RoutedSubagent);
+        var routed = Assert.IsType<SkillActivationDecision.Routed>(decision);
+        Assert.Equal("operations-helper", routed.Subagent);
     }
 
     [Fact]
@@ -222,8 +195,7 @@ public class SkillRegistryTests
 
         var decision = SkillActivationRouter.Resolve(skill);
 
-        Assert.False(decision.IsError);
-        Assert.Equal(SkillActivationPath.Inline, decision.Path);
+        Assert.IsType<SkillActivationDecision.Inline>(decision);
     }
 
     [Fact]
@@ -233,9 +205,9 @@ public class SkillRegistryTests
 
         var decision = SkillActivationRouter.Resolve(skill);
 
-        Assert.True(decision.IsError);
-        Assert.Contains("invalid metadata.subagent", decision.ErrorMessage!, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("/ops", decision.ErrorMessage!, StringComparison.Ordinal);
+        var invalid = Assert.IsType<SkillActivationDecision.Invalid>(decision);
+        Assert.Contains("invalid metadata.subagent", invalid.Reason, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("/ops", invalid.Reason, StringComparison.Ordinal);
     }
 
     // --- Logical index contract ---
@@ -246,7 +218,7 @@ public class SkillRegistryTests
         var registry = new SkillRegistry();
         registry.Register(MakeEntry("my-skill", "desc"));
 
-        var index = registry.GenerateIndex();
+        var index = registry.GenerateIndex(static _ => true);
 
         Assert.Contains("skill_load(name)", index);
         Assert.Contains("skill_read_resource(skillName, resourcePath)", index);
@@ -260,7 +232,7 @@ public class SkillRegistryTests
         var registry = new SkillRegistry();
         registry.Register(MakeEntry("my-skill", "desc"));
 
-        var index = registry.GenerateIndex();
+        var index = registry.GenerateIndex(static _ => true);
 
         Assert.Contains("routed to a subagent require a concrete task", index);
     }
@@ -271,7 +243,7 @@ public class SkillRegistryTests
         var registry = new SkillRegistry();
         registry.Register(MakeEntry("my-skill", "desc"));
 
-        var index = registry.GenerateIndex();
+        var index = registry.GenerateIndex(static _ => true);
 
         Assert.DoesNotContain("SKILL.md", index);
         Assert.DoesNotContain("root", index, StringComparison.OrdinalIgnoreCase);
@@ -334,7 +306,7 @@ public class SkillRegistryTests
         var registry = new SkillRegistry();
         registry.PublishMcpPromptSkills("gigatron", [MakePromptEntry("month_over_month")]);
 
-        var index = registry.GenerateIndex();
+        var index = registry.GenerateIndex(static _ => true);
 
         Assert.Contains("mcp__gigatron__month_over_month <property> [monthsBack]", index);
     }

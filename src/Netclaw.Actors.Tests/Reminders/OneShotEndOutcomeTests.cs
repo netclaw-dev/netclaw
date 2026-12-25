@@ -64,7 +64,10 @@ public sealed class OneShotEndOutcomeTests : OneShotReminderTestBase
         Assert.Equal("Delivered", await OccurrenceStatusAsync(definition.Id, definition.Schedule.FireAt!.Value));
         var history = await HistoryAsync(definition.Id, TeamCaller);
         Assert.True(history.Found);
-        Assert.Equal("ok", Assert.Single(history.Records).Status);
+        var run = Assert.Single(history.Records);
+        Assert.Equal("ok", run.Status);
+        // The session of a run that is not a current-session run has the id and the fire time of the occurrence.
+        Assert.Equal($"reminder/{definition.Id.Value}/{definition.Schedule.FireAtMs}", run.SessionId);
     }
 
     [Fact]

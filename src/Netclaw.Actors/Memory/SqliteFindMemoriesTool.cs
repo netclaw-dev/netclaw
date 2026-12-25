@@ -7,7 +7,6 @@ using System.ComponentModel;
 using System.Text;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
-using Netclaw.Actors.Protocol;
 using Netclaw.Actors.Sessions;
 using Netclaw.Configuration;
 using Netclaw.Tools;
@@ -20,10 +19,10 @@ namespace Netclaw.Actors.Memory;
     Grant = "builtin")]
 public sealed partial class SqliteFindMemoriesTool : NetclawTool<SqliteFindMemoriesTool.Params>
 {
+    private const int MaxQueryTerms = 8;
+
     private readonly SQLiteMemoryStore _store;
     private readonly ILogger _logger;
-    private readonly SidecarRecallPlanner _planner = new();
-    private readonly RecallPlanGate _gate = new();
     private readonly TimeProvider _timeProvider;
 
     public record Params(
@@ -45,26 +44,16 @@ public sealed partial class SqliteFindMemoriesTool : NetclawTool<SqliteFindMemor
     {
         var limit = args.Limit is > 0 ? args.Limit.Value : 5;
         var includeStale = args.IncludeStale ?? false;
-        var sessionIdRaw = string.IsNullOrWhiteSpace(context.SessionId)
-            ? "manual/tool"
-            : context.SessionId!;
-        var sessionId = (SessionId)sessionIdRaw;
         var audience = context.Audience;
 
-        var request = _planner.BuildRequest(
-            sessionId,
-            args.Query,
-            [args.Query],
-            [],
-            [],
-            "intentional",
-            8,
-            limit);
-        var plan = _gate.Clamp(null, request);
+        var searchTerms = args.Query
+            .Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Take(MaxQueryTerms)
+            .ToArray();
 
         var results = await _store.SearchByPlanAsync(
-            plan.SearchTerms,
-            plan.MemoryClasses,
+            searchTerms,
+            [MemoryClass.DurableFact.ToWireValue(), MemoryClass.Evidence.ToWireValue()],
             limit,
             MemoryPolicyScopeResolver.ResolveBoundary(context.Boundary?.Value),
             audience,

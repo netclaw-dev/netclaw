@@ -148,6 +148,17 @@ public sealed class DaemonCommandWiringTests : IDisposable
         return ((IPEndPoint)listener.LocalEndpoint).Port;
     }
 
+    // A port that refuses each connection while the caller holds the socket. The socket is bound and
+    // does not listen. FreePort releases its port, so a parallel test process can get that port and
+    // answer a probe there. A test that needs silence on a port must hold the port.
+    private static Socket HoldSilentPort(out int port)
+    {
+        var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        socket.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+        port = ((IPEndPoint)socket.LocalEndPoint!).Port;
+        return socket;
+    }
+
     private static void WriteDaemonConfig(string netclawHome, int port, string? extra = null)
     {
         Directory.CreateDirectory(Path.Combine(netclawHome, "config"));
@@ -908,7 +919,7 @@ public sealed class DaemonCommandWiringTests : IDisposable
     [Fact]
     public async Task Status_ExitsNonZero_WhenTheProcessRunsButReadinessDoesNotAnswer()
     {
-        var port = FreePort();
+        using var silent = HoldSilentPort(out var port);
         WriteDaemonConfig(ScratchHome, port);
         using var lockHolder = HoldDaemonLock(ScratchHome);
 
@@ -992,7 +1003,7 @@ public sealed class DaemonCommandWiringTests : IDisposable
     {
         // A home that is also paired to (or pointed at) a remote daemon must not report that
         // daemon's health as its own.
-        var localPort = FreePort();
+        using var silent = HoldSilentPort(out var localPort);
         var remotePort = FreePort();
         WriteDaemonConfig(ScratchHome, localPort);
         using var lockHolder = HoldDaemonLock(ScratchHome);

@@ -359,6 +359,31 @@ public sealed class ReminderEndpointAuthorizationTests : IAsyncDisposable
         Assert.DoesNotContain(_testActor.ReceivedMessages, m => m is DeleteReminderCommand);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Enable_returns_400_with_the_reason_when_the_manager_did_not_schedule_the_reminder(bool alreadyEnabled)
+    {
+        // The manager keeps the earlier enabled flag when the schedule call fails. A reminder that was
+        // already enabled then has Enabled = true beside the error text.
+        _testActor.EnableResponse = new EnableReminderResponse.NotScheduled(
+            new ReminderId("no-next-fire"),
+            StillEnabled: alreadyEnabled,
+            Reason: "The schedule has no next occurrence.");
+        await using var app = await CreateAppAsync(spoofLoopback: true);
+
+        var response = await app.GetTestClient().PostAsync(
+            "/api/reminders/no-next-fire/enable",
+            content: null,
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var json = await response.Content.ReadFromJsonAsync<JsonElement>(
+            TestContext.Current.CancellationToken);
+        Assert.Equal("The schedule has no next occurrence.", json.GetProperty("error").GetString());
+        Assert.Equal(alreadyEnabled, json.GetProperty("enabled").GetBoolean());
+    }
+
     // ── Re-expressed original tests against the real endpoints ──
 
     [Fact]
@@ -564,6 +589,7 @@ public sealed class ReminderEndpointAuthorizationTests : IAsyncDisposable
         private readonly List<object> _received = [];
         public IReadOnlyList<object> ReceivedMessages => _received;
         public ReminderStatusResponse? StatusResponse { get; set; }
+        public EnableReminderResponse? EnableResponse { get; set; }
 
         public void Record(object message) => _received.Add(message);
     }
@@ -583,22 +609,18 @@ public sealed class ReminderEndpointAuthorizationTests : IAsyncDisposable
                 // so the endpoint returns 400 (mirrors what ReminderManagerActor would do).
                 if (cmd.Authorization?.SourceAudience is null)
                 {
-                    Sender.Tell(new ReminderSavedResponse(
+                    Sender.Tell(new ReminderSavedResponse.Rejected(
                         cmd.Definition.Id,
                         cmd.Definition.Title,
-                        Success: false,
-                        NextFire: null,
-                        Error: ReminderSaveError.Validation,
-                        ErrorMessage: "Reminder audience authorization context is required."));
+                        ReminderSaveError.Validation,
+                        "Reminder audience authorization context is required."));
                 }
                 else
                 {
-                    Sender.Tell(new ReminderSavedResponse(
+                    Sender.Tell(new ReminderSavedResponse.Saved(
                         cmd.Definition.Id,
                         cmd.Definition.Title,
-                        Success: true,
-                        NextFire: DateTimeOffset.UtcNow.AddMinutes(30),
-                        Error: ReminderSaveError.None));
+                        DateTimeOffset.UtcNow.AddMinutes(30)));
                 }
             });
 
@@ -629,13 +651,13 @@ public sealed class ReminderEndpointAuthorizationTests : IAsyncDisposable
             Receive<DisableReminderCommand>(cmd =>
             {
                 sink.Record(cmd);
-                Sender.Tell(new ReminderStateResponse(cmd.Id, Found: false, Enabled: false));
+                Sender.Tell(new DisableReminderResponse.NotFound(cmd.Id, "Reminder not found."));
             });
 
             Receive<EnableReminderCommand>(cmd =>
             {
                 sink.Record(cmd);
-                Sender.Tell(new ReminderStateResponse(cmd.Id, Found: false, Enabled: false));
+                Sender.Tell(sink.EnableResponse ?? new EnableReminderResponse.NotFound(cmd.Id, "Reminder not found."));
             });
 
             Receive<GetReminderStatusQuery>(query =>

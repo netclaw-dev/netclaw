@@ -42,7 +42,6 @@ internal sealed class WorkspacesConfigViewModel : ReactiveViewModel
     }
 
     internal Action<string>? RouteRequested { get; set; }
-    internal bool ShutdownRequestedForTest { get; private set; }
 
     public IFileSystemProvider FileSystemProvider { get; }
 
@@ -112,25 +111,6 @@ internal sealed class WorkspacesConfigViewModel : ReactiveViewModel
         ? CurrentDirectory.Value
         : DirectoryDraft.Value;
 
-    public void AppendText(string text)
-    {
-        DirectoryDraft.Value += text;
-        IsSaved.Value = false;
-        ClearStatus();
-        RequestRedraw();
-    }
-
-    public void Backspace()
-    {
-        if (DirectoryDraft.Value.Length == 0)
-            return;
-
-        DirectoryDraft.Value = DirectoryDraft.Value[..^1];
-        IsSaved.Value = false;
-        ClearStatus();
-        RequestRedraw();
-    }
-
     public bool Save()
     {
         if (!TryNormalizeLocalDirectory(CandidateDirectory, out var fullPath, out var error))
@@ -191,7 +171,6 @@ internal sealed class WorkspacesConfigViewModel : ReactiveViewModel
 
     public void RequestQuit()
     {
-        ShutdownRequestedForTest = true;
         Shutdown();
     }
 
@@ -210,12 +189,6 @@ internal sealed class WorkspacesConfigViewModel : ReactiveViewModel
         return ConfigFileHelper.TryGetPathValue(config, "Workspaces.Directory", out var value)
             ? new NetclawPaths(_paths.BasePath, value?.ToString()).WorkspacesDirectory
             : _paths.WorkspacesDirectory;
-    }
-
-    private void ClearStatus()
-    {
-        if (!string.IsNullOrWhiteSpace(Status.Value.Text))
-            Status.Value = new ConfigStatusMessage(string.Empty, ConfigStatusTone.Neutral);
     }
 
     private static bool TryNormalizeLocalDirectory(string value, out string fullPath, out string error)

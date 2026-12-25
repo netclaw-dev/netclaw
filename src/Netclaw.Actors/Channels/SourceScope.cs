@@ -14,8 +14,6 @@ namespace Netclaw.Actors.Channels;
 /// </summary>
 public readonly record struct SourceScope(string Value)
 {
-    public static explicit operator SourceScope(string value) => new(value);
-
     public override string ToString() => Value;
 }
 
@@ -28,7 +26,5 @@ public readonly record struct SourceScope(string Value)
 /// </summary>
 public readonly record struct SourceKind(string Value)
 {
-    public static explicit operator SourceKind(string value) => new(value);
-
     public override string ToString() => Value;
 }

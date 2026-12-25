@@ -12,7 +12,6 @@ internal sealed class RecordingThreadHistoryFetcher : IThreadHistoryFetcher
 {
     private int _fetchCount;
     private IReadOnlyList<ChannelInput> _history = Array.Empty<ChannelInput>();
-    private Exception? _throwOnFetch;
     private TaskCompletionSource? _gate;
     private readonly TaskCompletionSource _fetchCalled = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -24,8 +23,6 @@ internal sealed class RecordingThreadHistoryFetcher : IThreadHistoryFetcher
     public void ResetFetchCount() => Interlocked.Exchange(ref _fetchCount, 0);
 
     public void SetHistory(IReadOnlyList<ChannelInput> history) => _history = history;
-
-    public void SetThrowOnFetch(Exception ex) => _throwOnFetch = ex;
 
     /// <summary>
     /// Installs a TCS gate that blocks <see cref="FetchThreadHistoryAsync"/>
@@ -45,8 +42,6 @@ internal sealed class RecordingThreadHistoryFetcher : IThreadHistoryFetcher
         _fetchCalled.TrySetResult();
         if (_gate is { } gate)
             await gate.Task.WaitAsync(cancellationToken);
-        if (_throwOnFetch is not null)
-            throw _throwOnFetch;
         return _history;
     }
 }

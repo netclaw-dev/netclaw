@@ -428,8 +428,8 @@ public sealed class McpCatalogRefreshTests
         var b = AIFunctionFactory.Create(() => "unused", name: "tool_b", description: "desc");
 
         Assert.Equal(
-            McpClientManager.ComputeCatalogFingerprint([a, b]),
-            McpClientManager.ComputeCatalogFingerprint([b, a]));
+            McpClientManager.ComputeCatalogFingerprint([a, b], []),
+            McpClientManager.ComputeCatalogFingerprint([b, a], []));
     }
 
     [Fact]
@@ -439,9 +439,9 @@ public sealed class McpCatalogRefreshTests
         var newDescription = AIFunctionFactory.Create(() => "unused", name: "tool", description: "changed");
         var addedTool = AIFunctionFactory.Create(() => "unused", name: "other", description: "desc");
 
-        var baselineHash = McpClientManager.ComputeCatalogFingerprint([baseline]);
-        Assert.NotEqual(baselineHash, McpClientManager.ComputeCatalogFingerprint([newDescription]));
-        Assert.NotEqual(baselineHash, McpClientManager.ComputeCatalogFingerprint([baseline, addedTool]));
+        var baselineHash = McpClientManager.ComputeCatalogFingerprint([baseline], []);
+        Assert.NotEqual(baselineHash, McpClientManager.ComputeCatalogFingerprint([newDescription], []));
+        Assert.NotEqual(baselineHash, McpClientManager.ComputeCatalogFingerprint([baseline, addedTool], []));
     }
 
     [Fact]

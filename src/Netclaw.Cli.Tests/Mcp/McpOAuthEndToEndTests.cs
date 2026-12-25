@@ -10,7 +10,6 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.AI;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using ModelContextProtocol.Client;
@@ -111,7 +110,6 @@ public sealed class McpOAuthEndToEndTests : IDisposable
 
         var daemonApi = new DaemonApi(
             new TestServerHttpClientFactory(app.GetTestClient),
-            new ConfigurationBuilder().Build(),
             paths,
             DaemonApiTestDependencies.CreateProofProtector(),
             TimeProvider.System);
@@ -268,8 +266,6 @@ public sealed class McpOAuthEndToEndTests : IDisposable
     {
         public string? LastMessage { get; private set; }
 
-        public Exception? LastException { get; private set; }
-
         public List<string> Messages { get; } = [];
 
         public List<Exception> Exceptions { get; } = [];
@@ -289,7 +285,6 @@ public sealed class McpOAuthEndToEndTests : IDisposable
             Messages.Add(LastMessage);
             if (exception is not null)
             {
-                LastException = exception;
                 Exceptions.Add(exception);
             }
         }

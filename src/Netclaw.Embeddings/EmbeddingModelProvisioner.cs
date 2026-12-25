@@ -62,8 +62,7 @@ public sealed record ProvisionedEmbeddingModel(
     string ModelPath,
     string VocabPath,
     int Dimensions,
-    string QueryPrefix,
-    double? CalibratedMinCosineSimilarity);
+    string QueryPrefix);
 
 /// <summary>
 /// One entry in <see cref="EmbeddingModelProvisioner.RelevanceAllowlist"/> (memory-relevance-gate
@@ -282,13 +281,13 @@ public sealed class EmbeddingModelProvisioner
         if (await IsValidAsync(modelPath, entry.ModelSha256, entry.ModelByteSize, ct).ConfigureAwait(false)
             && await IsValidAsync(vocabPath, entry.TokenizerSha256, expectedByteSize: null, ct).ConfigureAwait(false))
         {
-            return new ProvisionedEmbeddingModel(modelId, modelPath, vocabPath, entry.Dimensions, entry.QueryPrefix, entry.CalibratedMinCosineSimilarity);
+            return new ProvisionedEmbeddingModel(modelId, modelPath, vocabPath, entry.Dimensions, entry.QueryPrefix);
         }
 
         await DownloadAndVerifyAsync(entry.ModelUrl, modelPath, entry.ModelSha256, entry.ModelByteSize, ct).ConfigureAwait(false);
         await DownloadAndVerifyAsync(entry.TokenizerUrl, vocabPath, entry.TokenizerSha256, expectedByteSize: null, ct).ConfigureAwait(false);
 
-        return new ProvisionedEmbeddingModel(modelId, modelPath, vocabPath, entry.Dimensions, entry.QueryPrefix, entry.CalibratedMinCosineSimilarity);
+        return new ProvisionedEmbeddingModel(modelId, modelPath, vocabPath, entry.Dimensions, entry.QueryPrefix);
     }
 
     /// <summary>
@@ -316,7 +315,7 @@ public sealed class EmbeddingModelProvisioner
         if (!await IsValidAsync(vocabPath, entry.TokenizerSha256, expectedByteSize: null, ct).ConfigureAwait(false))
             return null;
 
-        return new ProvisionedEmbeddingModel(modelId, modelPath, vocabPath, entry.Dimensions, entry.QueryPrefix, entry.CalibratedMinCosineSimilarity);
+        return new ProvisionedEmbeddingModel(modelId, modelPath, vocabPath, entry.Dimensions, entry.QueryPrefix);
     }
 
     /// <summary>

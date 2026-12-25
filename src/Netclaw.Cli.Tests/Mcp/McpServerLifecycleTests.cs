@@ -205,7 +205,6 @@ public sealed class McpServerLifecycleTests : IDisposable
         // A sibling server that differs only by case cannot exist in a loadable config, so entries
         // under another spelling of the name are leftovers. Keys match without regard to case.
         WriteServers("github");
-        ConfigureOperatorState("github");
         ConfigureOperatorState("GITHUB");
         var config = ReadConfig();
         foreach (var audience in new[] { "Team", "Public" })

@@ -41,7 +41,6 @@ public sealed record MattermostGatewayMessage(
 /// <param name="RequesterSenderId">Mattermost user the prompt was originally
 ///   issued for, captured at prompt-mint time. Used by the session actor's
 ///   <c>approval_wrong_requester</c> check.</param>
-/// <param name="ReceivedAt">Timestamp the daemon observed the click.</param>
 /// <param name="PromptPostId">Post ID of the message that contained the
 ///   clicked button. Mattermost's action callback payload always carries
 ///   <c>post_id</c>, so this survives passivation of the per-session
@@ -56,7 +55,6 @@ public sealed record MattermostGatewayInteraction(
     string SelectedKey,
     MattermostUserId SenderId,
     MattermostUserId? RequesterSenderId,
-    DateTimeOffset ReceivedAt,
     MattermostPostId? PromptPostId = null);
 
 public sealed record MattermostGatewaySnapshot(
@@ -88,13 +86,7 @@ public interface IMattermostGatewayClient
     /// </summary>
     event Func<MattermostGatewaySnapshot, Task>? ConnectionRestored;
 
-    bool IsConnected { get; }
-
-    bool IsReady { get; }
-
     MattermostUserId? BotUserId { get; }
-
-    string? BotUsername { get; }
 
     Task<MattermostGatewaySnapshot> GetSnapshotAsync(CancellationToken cancellationToken = default);
 
@@ -187,7 +179,6 @@ public sealed record MattermostAttachmentAction(
 public sealed record MattermostPostResult(
     MattermostPostId? PostId = null)
 {
-    public static readonly MattermostPostResult Default = new();
 }
 
 /// <summary>

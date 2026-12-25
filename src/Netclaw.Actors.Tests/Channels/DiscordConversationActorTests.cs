@@ -111,8 +111,7 @@ public sealed class DiscordConversationActorTests(ITestOutputHelper output) : Te
             CallId: "call-1",
             SelectedKey: ApprovalOptionKeys.ApproveOnce,
             SenderId: new DiscordUserId("u-1"),
-            RequesterSenderId: new DiscordUserId("u-1"),
-            ReceivedAt: TimeProvider.System.GetUtcNow()));
+            RequesterSenderId: new DiscordUserId("u-1")));
 
         var approval = await sink.ExpectMsgAsync<DiscordApprovalResponse>(
             cancellationToken: TestContext.Current.CancellationToken);
@@ -137,8 +136,7 @@ public sealed class DiscordConversationActorTests(ITestOutputHelper output) : Te
             CallId: "call-cold",
             SelectedKey: ApprovalOptionKeys.ApproveOnce,
             SenderId: new DiscordUserId("u-1"),
-            RequesterSenderId: new DiscordUserId("u-1"),
-            ReceivedAt: TimeProvider.System.GetUtcNow()));
+            RequesterSenderId: new DiscordUserId("u-1")));
 
         var approval = await sink.ExpectMsgAsync<DiscordApprovalResponse>(
             cancellationToken: TestContext.Current.CancellationToken);
@@ -211,7 +209,6 @@ public sealed class DiscordConversationActorTests(ITestOutputHelper output) : Te
             SelectedKey: ApprovalOptionKeys.ApproveOnce,
             SenderId: new DiscordUserId("u-1"),
             RequesterSenderId: new DiscordUserId("u-1"),
-            ReceivedAt: TimeProvider.System.GetUtcNow(),
             PromptMessageId: new DiscordMessageId("987654321098765432"),
             ReplyChannelId: new DiscordReplyChannelId("ch-1")));
 

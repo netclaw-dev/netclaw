@@ -71,7 +71,7 @@ The table retains earlier group measurements. Gate notes below describe later ad
 |-------|-------|---------------------|
 | `verb-chain` | `exact-verb-chain` (seven invocations, 53 mutants, 9 to 17.5) | 9.5 to 18 |
 | `reminder` | `reminder-execution` (4.4), `literal-twin` (2.9), `stream-commit-gate` (2.5), `shutdown-notice-identity` (18 mutants, one invocation, 3.4) | 13.7 (estimate) |
-| `authorization-and-directory` | `tool-authorization` (5.8), `approval-directory` (5.2) | 11.3 |
+| `authorization-and-directory` | `tool-authorization` (5.8), `approval-directory` (5.2), `channel-access-writer` (12 mutants, one invocation, 2.4 local) | 13.6 (estimate) |
 | `guard-and-authority` | `skill-manage-guard` (4.6), `no-program` (5.1), `input-one-authority` (3.2), `skill-remove` (2.0 local; hosted cost pending) | About 15.3 with the local addition |
 | `shell-consent` | `shell-once-identity` (2.3 local), `compound-redirect` (2.2 local), `thinking-settings` (74 mutants, three invocations, 6.8 local) | 11.3 local; hosted time pending |
 | `stop-proof` | `stop-proof` (81 mutants, two invocations, 6.9), `secrets-plaintext-leaf` (9 mutants, one invocation, 2 to 3, estimate) | 10 to 11 (estimate) |
@@ -222,6 +222,7 @@ That test also fails when the CI matrix and the manifest groups differ.
 |--------|-----------------|------------------|---------|
 | `ChannelSessionBindingActor.HandleTrustedReminderAsync` session comparison | A trusted turn for another session receives a Nack before the ingress check or queue write. The selected contract also checks closed ingress, unchanged source authority, and the original acknowledgement target. | 1 killed | `./scripts/run-mutation-gates.sh session-binding` |
 | `ChannelSessionBindingActor.IsCurrentPipeline` incarnation, initialized state, and generation | Old output and termination cannot affect a replacement, a failed replacement, or a fresh actor incarnation. The controlled drain case rejects old text before transport effects. | 4 killed | `./scripts/run-mutation-gates.sh session-binding` |
+| `ChannelsConfigPersistenceMapper` default channel and edited entries | A save keeps the default channel out of `AllowedChannelIds`, a removed channel loses its access and its rules, and a save changes no other entry. | 12 killed | `./scripts/run-mutation-gates.sh channel-access-writer` |
 | `SkillCommand.RunRemoveAsync` source, local endpoint, file boundary, and directory boundary | Removal requires a known native source, the local daemon, and two paths within the skills root without links below it. | 5 required | `./scripts/run-mutation-gates.sh skill-remove` |
 | `TurnSilenceClock.TakeWithdrawal` and `TurnSilenceClock.IsWithdrawnCall` (`// <check-in-withdrawal>` to `// </check-in-withdrawal>`) | Change `tool-loop-check-in`, PRD-001 FR-002: only a silent turn without a pending approval loses its tools, only once, and only the response to that request is stopped from running tool calls | 12 killed | `./scripts/run-mutation-gates.sh check-in-withdrawal` |
 | `ChatClientActor.Start` (`// chat-close-dispatch-expiry:begin` to `end`) | Issue #2642, PRD-004: a held bind reply permits text dispatch at 1.5 seconds after Close, but refuses it at two seconds | 2 killed | `./scripts/run-mutation-gates.sh chat-close-dispatch-expiry` |
@@ -240,6 +241,7 @@ That test also fails when the CI matrix and the manifest groups differ.
 | `ActiveExecutionTracker.TryRemove` | Only the current owner can remove its guard; cleanup removes that guard | 2 killed | `./scripts/run-mutation-gates.sh reminder-execution` |
 | `SessionInputFlow.PrepareAdmission` drop decision (`TryFindWaitingFire`, `TryReadFireKey`) and `ReminderFireKey.TryParse` | Rule 3: a session drops a newer fire only while an earlier input of the same reminder waits (the definition id matches, the flow's own queue holds that input, and only reminder-kind inputs count; a journal row that nothing will run never blocks); text that is not a fire key is never dropped and never blocks; the parser refuses any text but `{id}:{digits}` | 21 killed | `./scripts/run-mutation-gates.sh reminder-execution` |
 | `ReminderManagerActor.TombstoneMatches`, `ReminderManagerActor.SettledOccurrenceIsCurrent`, and `ReminderManagerActor.TryRefuseStaleOccurrenceAsync` | A matching tombstone (a one-shot with the same fire time to the millisecond) wins over its definition, and a tombstone never matches a recurring definition; a settlement ends the definition only when its fire time equals the due time of the settled occurrence to the millisecond, so a definition that another save replaced during the run stays; a fire runs only when its due time equals the fire time of the definition, so the occurrence of an earlier definition is refused, and the fire handler returns after the refusal | 8 killed | `./scripts/run-mutation-gates.sh reminder-execution` |
+| `ReminderSettlement.CountFailure` | The failure count stops a reminder at the threshold (`FailurePauseThreshold`), and at any count above it; a series at the threshold is saved disabled, and a one-shot is not, because it ends into a tombstone | 4 killed | `./scripts/run-mutation-gates.sh reminder-execution` |
 | `McpArtifactMaterializer.TryAdmit` | Scanner approval and verified MIME both precede MCP artifact storage | 4 killed | `./scripts/run-mutation-gates.sh mcp-artifact-admission` |
 | `SkillManageTool.GuardMutationTarget` and the filesystem authority link and protection results | A skill mutation cannot follow a link, write a protected path, or skip the atomic-write temp file | 5 killed | `./scripts/run-mutation-gates.sh skill-manage-guard` |
 | `ToolAccessPolicy.ReadOnlyOccurrences`, the read relaxation in `ToolAccessPolicy.EnforceKnownShellPaths`, `PathAccessPolicy.EvaluateShellReadPath`, `FileSystemAuthority.HoldsReadProtectedPath`, and the read-operand exemption of the `ToolPathPolicy` text screen | Decision D6: a read-only shell program (`cat`, `head`, `tail`, `wc`, `grep`, `jq`, `diff`) with bounded arguments can read one exact config file; only a write-protected path gets read protection; a redirect that writes keeps write protection; a directory operand that holds a read-protected path, a plain word that names an entry, a glob, a brace or `$'...'` word, a `..`, the config directory itself, and program text that names it in any spelling (`//`, `/./`, `name/../`, split quotes) stay denied | 58 killed | `./scripts/run-mutation-gates.sh shell-config-read` |
@@ -838,7 +840,7 @@ The gate also selects the body of `SessionState.RequireNoticeRun`, the guard of 
 The linked `ChildNoticeReducerTests` source must kill all 21 mutants there.
 A run gets one notice, only an ended run gets one, and the notice must be a user message with the recorded authority of the run owner.
 The gate also selects the requester loop of `SessionExecutionLifetime.ValidateRestartResume`, from the `HasSameRequester` check to `count++`.
-The linked `RestartResumePartitionTests` source must kill all four mutants there.
+The linked `RestartResumeTests` source must kill all four mutants there.
 A restart resume takes the leading inputs of one requester, and the inputs of another requester wait in the queue.
 The selector rejects a missing or repeated source marker before Stryker starts.
 The gate fails for a survivor, a changed mutant count, or a compile error in the span.
@@ -1265,9 +1267,12 @@ The gate reuses the xUnit 2 harness and selects these spans:
 | Settled occurrence check | Change the fire-time comparison of the settlement | 1 |
 | Stale occurrence refusal | Negate the fire-path check of the due time, or flip its result | 2 |
 | Stale occurrence return | Remove the `return` after the refusal, or negate its condition | 2 |
+| Failure threshold | Change the comparison of the count with the threshold | 2 |
+| Disable rule | Change the series test, or the operator that joins it to the threshold | 2 |
 
-Each location must kill all of its mutants. The report must contain exactly 34 tested mutants.
-`ReminderFireDropRuleTests` and `ReminderFireKeyTests` kill the five locations before the last two.
+Each location must kill all of its mutants. The report must contain exactly 38 tested mutants.
+`ReminderFireDropRuleTests` and `ReminderFireKeyTests` kill the five locations from the drop decision call to the fire key parser.
+`ReminderSettlementTests` kills the failure threshold and the disable rule with cases that use no actor.
 `OneShotEndMutationTests` kills the tombstone match, the settled occurrence check, and the stale occurrence refusal.
 Each case there reads the files that the manager leaves behind, and none depends on a timer.
 The gate fails if a target is absent, ignored, survives, exceeds its time limit, or cannot compile.
@@ -1284,6 +1289,7 @@ Each wait that a mutant can starve has a signal for the bad outcome:
 
 - The completion goes through the query barrier. The health reply comes after any acceptance reply, so a missing acceptance fails at once.
 - A dispatch that the guard blocks logs `reminder_skipped_duplicate_execution`. The dispatch observer fails the wait when it sees that warning.
+- A fire goes through the query barrier. The health reply shows at once a fire that started no run, for example the fire of a reminder that a mutant disabled.
 - `OneShotEndMutationTests` sends its fires and its completions through the same query barrier. The health reply shows at once a fire that started no run.
 
 The one 30-second bound only stops a real hang.

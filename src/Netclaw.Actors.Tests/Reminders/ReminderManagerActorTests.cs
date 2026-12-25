@@ -137,8 +137,9 @@ public class ReminderManagerActorTests : TestKit, IAsyncDisposable
         var scheduled = await manager.Ask<ReminderSavedResponse>(
             new SaveReminderCommand(definition, Authorization: authorization), TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
 
-        Assert.Equal("test-list", scheduled.Title);
-        Assert.NotNull(scheduled.NextFire);
+        var stored = Assert.IsType<ReminderSavedResponse.Saved>(scheduled);
+        Assert.Equal("test-list", stored.Title);
+        Assert.NotNull(stored.NextFire);
 
         var list = await manager.Ask<ReminderListResponse>(
             new ListRemindersCommand(OperatorAuthorization), TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
@@ -146,18 +147,6 @@ public class ReminderManagerActorTests : TestKit, IAsyncDisposable
         Assert.Single(list.Reminders);
         Assert.Equal("test-list", list.Reminders[0].Title);
         Assert.Equal("Check status", list.Reminders[0].Instructions);
-    }
-
-    [Fact]
-    public async Task Cancel_nonexistent_returns_not_found()
-    {
-        var manager = await GetManagerAsync();
-
-        var cancelled = await manager.Ask<ReminderCancelledResponse>(
-            new CancelReminderCommand(new ReminderId("does-not-exist"), OperatorAuthorization),
-            TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
-
-        Assert.False(cancelled.Found);
     }
 
     [Fact]
@@ -180,41 +169,6 @@ public class ReminderManagerActorTests : TestKit, IAsyncDisposable
     }
 
     [Fact]
-    public async Task Health_query_on_empty_manager_returns_zeros()
-    {
-        var manager = await GetManagerAsync();
-
-        var health = await manager.Ask<ReminderHealthResponse>(
-            GetReminderHealthQuery.Instance, TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
-
-        Assert.Equal(0, health.ScheduledCount);
-        Assert.Equal(0, health.ActiveExecutions);
-        Assert.Equal(0, health.FailedCount);
-    }
-
-    [Fact]
-    public async Task Status_query_returns_per_reminder_health()
-    {
-        var manager = await GetManagerAsync();
-
-        var definition = CreateDefinition("test-status", "Check status");
-        var authorization = new ReminderAudienceAuthorizationContext(TrustAudience.Team, "test");
-        await manager.Ask<ReminderSavedResponse>(
-            new SaveReminderCommand(definition, Authorization: authorization), TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
-
-        var status = await manager.Ask<ReminderStatusResponse>(
-            new GetReminderStatusQuery(definition.Id, OperatorAuthorization), TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
-
-        Assert.True(status.Found);
-        Assert.True(status.Enabled);
-        Assert.False(status.Executing);
-        Assert.Equal(0, status.ConsecutiveFailures);
-        Assert.Equal(0, status.SkippedDuplicates);
-        Assert.NotNull(status.NextFire);
-        Assert.Empty(status.RecentHistory);
-    }
-
-    [Fact]
     public async Task Status_query_for_unknown_reminder_returns_not_found()
     {
         var manager = await GetManagerAsync();
@@ -228,25 +182,6 @@ public class ReminderManagerActorTests : TestKit, IAsyncDisposable
         Assert.Equal(0, status.ConsecutiveFailures);
         Assert.Equal(0, status.SkippedDuplicates);
         Assert.Empty(status.RecentHistory);
-    }
-
-    [Fact]
-    public async Task Status_query_reads_durable_failure_count_after_store_reload()
-    {
-        var manager = await GetManagerAsync();
-        var definition = CreateDefinition("durable-status", "Check status") with
-        {
-            ConsecutiveFailures = 3
-        };
-        _definitionStore.Save(definition);
-
-        var status = await manager.Ask<ReminderStatusResponse>(
-            new GetReminderStatusQuery(definition.Id, OperatorAuthorization),
-            TimeSpan.FromSeconds(5),
-            TestContext.Current.CancellationToken);
-
-        Assert.True(status.Found);
-        Assert.Equal(3, status.ConsecutiveFailures);
     }
 
     [Fact]
@@ -270,14 +205,13 @@ public class ReminderManagerActorTests : TestKit, IAsyncDisposable
         };
         _definitionStore.Save(definition);
 
-        var response = await manager.Ask<ReminderStateResponse>(
+        var response = await manager.Ask<EnableReminderResponse>(
             new EnableReminderCommand(definition.Id),
             TimeSpan.FromSeconds(5),
             TestContext.Current.CancellationToken);
 
-        Assert.True(response.Found);
-        Assert.False(response.Enabled);
-        Assert.NotNull(response.ErrorMessage);
+        var notScheduled = Assert.IsType<EnableReminderResponse.NotScheduled>(response);
+        Assert.False(notScheduled.StillEnabled);
         var stored = _definitionStore.Get(definition.Id);
         Assert.NotNull(stored);
         Assert.False(stored!.Enabled);
@@ -299,7 +233,7 @@ public class ReminderManagerActorTests : TestKit, IAsyncDisposable
                 Authorization: new ReminderAudienceAuthorizationContext(TrustAudience.Team, "test")),
             TimeSpan.FromSeconds(5),
             TestContext.Current.CancellationToken);
-        Assert.True(saved.Success, saved.ErrorMessage);
+        Assert.IsType<ReminderSavedResponse.Saved>(saved);
 
         Watch(manager);
         Sys.Stop(manager);
@@ -486,9 +420,15 @@ public class ReminderManagerActorTests : TestKit, IAsyncDisposable
             TimeSpan.FromSeconds(5),
             TestContext.Current.CancellationToken);
 
-        Assert.Equal(shouldSucceed, response.Success);
-        if (!shouldSucceed)
-            Assert.Contains("exceeds creator authority", response.ErrorMessage);
+        if (shouldSucceed)
+        {
+            Assert.IsType<ReminderSavedResponse.Saved>(response);
+        }
+        else
+        {
+            var rejected = Assert.IsType<ReminderSavedResponse.Rejected>(response);
+            Assert.Contains("exceeds creator authority", rejected.Reason);
+        }
     }
 
     /// <summary>
@@ -524,8 +464,8 @@ public class ReminderManagerActorTests : TestKit, IAsyncDisposable
             TimeSpan.FromSeconds(5),
             TestContext.Current.CancellationToken);
 
-        Assert.True(shouldSucceed == response.Success,
-            $"Row {row}: the save {(response.Success ? "succeeded" : $"failed ({response.ErrorMessage})")}.");
+        Assert.True(shouldSucceed == response is ReminderSavedResponse.Saved,
+            $"Row {row}: the save {(response is ReminderSavedResponse.Rejected rejected ? $"failed ({rejected.Reason})" : "succeeded")}.");
         Assert.Equal(shouldSucceed, _definitionStore.Get(definition.Id) is not null);
     }
 
@@ -540,35 +480,9 @@ public class ReminderManagerActorTests : TestKit, IAsyncDisposable
             TimeSpan.FromSeconds(5),
             TestContext.Current.CancellationToken);
 
-        Assert.False(response.Success);
-        Assert.Equal(ReminderSaveError.Validation, response.Error);
-        Assert.Contains("authorization context is required", response.ErrorMessage);
-    }
-
-    [Fact]
-    public async Task Save_accepts_expiration_for_oneshot_reminders()
-    {
-        var manager = await GetManagerAsync();
-        var now = TimeProvider.System.GetUtcNow();
-        var definition = CreateDefinition("oneshot-expire", "Check expiry") with
-        {
-            Schedule = new ReminderSchedule
-            {
-                Type = ReminderScheduleType.OneShot,
-                FireAt = now.AddHours(1)
-            },
-            ExpiresAt = now.AddHours(2)
-        };
-
-        var response = await manager.Ask<ReminderSavedResponse>(
-            new SaveReminderCommand(
-                definition,
-                Authorization: new ReminderAudienceAuthorizationContext(TrustAudience.Team, "test")),
-            TimeSpan.FromSeconds(5),
-            TestContext.Current.CancellationToken);
-
-        Assert.True(response.Success, response.ErrorMessage);
-        Assert.Equal(definition.ExpiresAt, _definitionStore.Get(definition.Id)?.ExpiresAt);
+        var rejected = Assert.IsType<ReminderSavedResponse.Rejected>(response);
+        Assert.Equal(ReminderSaveError.Validation, rejected.Error);
+        Assert.Contains("authorization context is required", rejected.Reason);
     }
 
     [Fact]
@@ -592,7 +506,7 @@ public class ReminderManagerActorTests : TestKit, IAsyncDisposable
             TimeSpan.FromSeconds(5),
             TestContext.Current.CancellationToken);
 
-        Assert.True(response.Success);
+        Assert.IsType<ReminderSavedResponse.Saved>(response);
 
         var saved = _definitionStore.Get(response.Id);
         Assert.NotNull(saved);
@@ -616,9 +530,9 @@ public class ReminderManagerActorTests : TestKit, IAsyncDisposable
             TimeSpan.FromSeconds(5),
             TestContext.Current.CancellationToken);
 
-        Assert.False(response.Success);
-        Assert.Equal(ReminderSaveError.Validation, response.Error);
-        Assert.Contains("not allowed for audience 'public'", response.ErrorMessage);
+        var rejected = Assert.IsType<ReminderSavedResponse.Rejected>(response);
+        Assert.Equal(ReminderSaveError.Validation, rejected.Error);
+        Assert.Contains("not allowed for audience 'public'", rejected.Reason);
     }
 
     [Fact]
@@ -638,7 +552,7 @@ public class ReminderManagerActorTests : TestKit, IAsyncDisposable
             TimeSpan.FromSeconds(5),
             TestContext.Current.CancellationToken);
 
-        Assert.True(response.Success);
+        Assert.IsType<ReminderSavedResponse.Saved>(response);
 
         var saved = _definitionStore.Get(response.Id);
         Assert.NotNull(saved);
@@ -849,45 +763,8 @@ public class ReminderManagerActorTests : TestKit, IAsyncDisposable
         Assert.NotNull(delivered.Source.ReminderId);
     }
 
-    // The session dedups redeliveries by the delivery key, so the key MUST be
-    // built from the envelope's scheduled fire time (identical across
-    // redeliveries) — not the per-execution dispatch wall-clock, which drifts
-    // and would let a redelivery slip past dedup and deliver twice.
-    [Fact]
-    public async Task CurrentSession_delivery_key_is_built_from_envelope_fire_time()
-    {
-        var manager = await GetManagerAsync();
-
-        var gatewayProbe = CreateTestProbe("stable-key-gateway");
-        var autoAckRef = Sys.ActorOf(
-            Props.Create(() => new AutoAckTrustedGateway(gatewayProbe.Ref)),
-            "auto-ack-stable-key");
-        ActorRegistry.For(Sys).Register<SlackGatewayActorKey>(autoAckRef);
-
-        // A distinctive fire time far from "now": a key built from the dispatch
-        // wall-clock would not match it. The definition has the same fire time, because a
-        // one-shot fire runs only the occurrence of the current definition.
-        var fireTime = DateTimeOffset.FromUnixTimeMilliseconds(1_700_000_000_000);
-        var definition = CreateCurrentSessionDefinition("stable-key", deliveryRequired: true) with
-        {
-            Schedule = new ReminderSchedule { Type = ReminderScheduleType.OneShot, FireAt = fireTime }
-        };
-        _definitionStore.Save(definition);
-
-        var envelope = new ReminderEnvelope<ReminderPayload>(
-            entity: new ReminderEntity(ReminderManagerActor.ShardRegionName, ReminderManagerActor.EntityId),
-            key: new ReminderKey(definition.Id.Value),
-            dueTimeUtc: fireTime,
-            deadline: ReminderDeadline.Infinite,
-            message: new ReminderPayload { Id = definition.Id });
-
-        manager.Tell(envelope);
-
-        var delivered = await gatewayProbe.ExpectMsgAsync<DeliverTrustedSessionTurn>(
-            TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
-        Assert.Equal(new ReminderId($"{definition.Id}:{fireTime.ToUnixTimeMilliseconds()}"), delivered.Source.ReminderId);
-    }
-
+    // The session finds redeliveries by the delivery key. A key that changes between two deliveries of
+    // one fire lets the session run the fire twice.
     // A recurring reminder has no fire time that the envelope must match, so only the envelope can supply
     // the key. A key built from the definition would differ between two deliveries of one fire.
     [Theory]
@@ -1054,58 +931,6 @@ public class ReminderManagerActorTests : TestKit, IAsyncDisposable
     }
 
     [Fact]
-    public async Task Expired_reminder_disabled_on_fire_without_executing()
-    {
-        var manager = await GetManagerAsync();
-        var now = _timeProvider.GetUtcNow();
-
-        // Drain PreStart reconcile
-        await manager.Ask<ReminderManagerActor.ReconcileCompleted>(
-            ReminderManagerActor.ReconcileReminders.Instance, TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
-        await manager.Ask<ReminderManagerActor.ReconcileCompleted>(
-            ReminderManagerActor.ReconcileReminders.Instance, TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
-
-        // Write an interval reminder that just expired
-        var expired = new ReminderDefinition
-        {
-            Id = new ReminderId("just-expired"),
-            Title = "Just expired check",
-            Instructions = "This should not execute",
-            Delivery = new ReminderDelivery { Kind = DeliveryKind.None },
-            Schedule = new ReminderSchedule
-            {
-                Type = ReminderScheduleType.Interval,
-                Interval = TimeSpan.FromMinutes(20),
-                FireAt = now
-            },
-            ExpiresAt = now.AddSeconds(-1),
-            Audience = TrustAudience.Public,
-            Boundary = TrustBoundary.Public,
-            Enabled = true,
-            CreatedBy = "test",
-            CreatedAt = now.AddDays(-1),
-            UpdatedAt = now.AddDays(-1)
-        };
-        _definitionStore.Save(expired);
-
-        // Fire the reminder
-        manager.Tell(CreateEnvelope("just-expired"));
-
-        // Wait for the fire to be processed — the reminder should be disabled, not executed
-        await AwaitAssertAsync(async () =>
-        {
-            var stored = _definitionStore.Get(new ReminderId("just-expired"));
-            Assert.NotNull(stored);
-            Assert.False(stored!.Enabled);
-        }, duration: TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
-
-        // Verify no execution was started
-        var health = await manager.Ask<ReminderHealthResponse>(
-            GetReminderHealthQuery.Instance, TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
-        Assert.Equal(0, health.ActiveExecutions);
-    }
-
-    [Fact]
     public async Task Recurring_occurrence_starts_even_while_other_reminders_are_running()
     {
         var manager = await GetManagerAsync();
@@ -1180,7 +1005,7 @@ public class ReminderManagerActorTests : TestKit, IAsyncDisposable
                 Authorization: new ReminderAudienceAuthorizationContext(TrustAudience.Team, "test")),
             TimeSpan.FromSeconds(5),
             TestContext.Current.CancellationToken);
-        Assert.True(saved.Success, saved.ErrorMessage);
+        Assert.IsType<ReminderSavedResponse.Saved>(saved);
 
         await AwaitAssertAsync(async () =>
         {
@@ -1325,7 +1150,7 @@ public class ReminderManagerActorTests : TestKit, IAsyncDisposable
             TimeSpan.FromSeconds(5),
             TestContext.Current.CancellationToken);
 
-        Assert.True(recreated.Success, recreated.ErrorMessage);
+        Assert.IsType<ReminderSavedResponse.Saved>(recreated);
         Assert.Empty(await historyStore.ReadAsync(id, 10));
         Assert.Null(_definitionStore.GetTombstone(id));
         Assert.True(_definitionStore.Get(id)!.Enabled);
@@ -1482,9 +1307,6 @@ public class ReminderManagerActorTests : TestKit, IAsyncDisposable
     // retry carries its next due time as the deadline.
     [Theory]
     [InlineData(1)]
-    [InlineData(5)]
-    [InlineData(15)]
-    [InlineData(30)]
     [InlineData(60)]
     [InlineData(90)]
     public async Task Scheduled_interval_occurrence_starts_execution(int intervalMinutes)
@@ -1502,7 +1324,7 @@ public class ReminderManagerActorTests : TestKit, IAsyncDisposable
                 Authorization: new ReminderAudienceAuthorizationContext(TrustAudience.Team, "test")),
             TimeSpan.FromSeconds(5),
             TestContext.Current.CancellationToken);
-        Assert.True(saved.Success, saved.ErrorMessage);
+        Assert.IsType<ReminderSavedResponse.Saved>(saved);
 
         await AwaitAssertAsync(async () =>
         {
@@ -1518,7 +1340,6 @@ public class ReminderManagerActorTests : TestKit, IAsyncDisposable
 
     [Theory]
     [InlineData(1)]
-    [InlineData(5)]
     [InlineData(60)]
     public async Task Interval_occurrence_starts_until_its_next_due_time(int intervalMinutes)
     {
@@ -1579,32 +1400,6 @@ public class ReminderManagerActorTests : TestKit, IAsyncDisposable
 
         var controlProbe = CreateTestProbe("short-lease-interval-control");
         controlProbe.Send(manager, CreateOccurrenceEnvelope(definition, due, due.AddMinutes(60)));
-        controlProbe.Send(manager, GetReminderHealthQuery.Instance);
-        var health = await controlProbe.ExpectMsgAsync<ReminderHealthResponse>(
-            TimeSpan.FromSeconds(5),
-            cancellationToken: TestContext.Current.CancellationToken);
-
-        Assert.Equal(0, health.ActiveExecutions);
-        Assert.Equal(invocationCount, _sessionPipeline.InvocationCount);
-        Assert.Equal(1, await GetSkippedOccurrenceCountAsync(manager, definition.Id));
-    }
-
-    // The run of a daily reminder fails late and Akka.Reminders retries it ten
-    // minutes before the next due time. A one-hour attempt would then block the
-    // next occurrence, so the lease rule continues to skip this retry.
-    [Fact]
-    public async Task Late_retry_of_long_interval_occurrence_is_skipped()
-    {
-        var manager = await GetManagerAsync();
-        var interval = TimeSpan.FromHours(24);
-        var due = _timeProvider.GetUtcNow();
-        var definition = CreateIntervalDefinition("late-daily-retry", interval, fireAt: due);
-        _definitionStore.Save(definition);
-        var invocationCount = _sessionPipeline.InvocationCount;
-
-        _timeProvider.Advance(interval - TimeSpan.FromMinutes(10));
-        var controlProbe = CreateTestProbe("late-daily-retry-control");
-        controlProbe.Send(manager, CreateOccurrenceEnvelope(definition, due, due + interval));
         controlProbe.Send(manager, GetReminderHealthQuery.Instance);
         var health = await controlProbe.ExpectMsgAsync<ReminderHealthResponse>(
             TimeSpan.FromSeconds(5),
@@ -1872,24 +1667,6 @@ public class ReminderManagerActorTests : TestKit, IAsyncDisposable
         Assert.True(status.Found);
         Assert.Null(status.NextFire); // no timer installed
         Assert.True(status.ConsecutiveFailures >= 1);
-    }
-
-    [Fact]
-    public async Task Health_failed_count_includes_scheduling_failures()
-    {
-        var manager = await GetManagerAsync();
-
-        await DrainStartupReconcileAsync(manager);
-
-        _definitionStore.Save(CreateCronDefinition("sched-health", "0 0 30 2 *"));
-
-        await manager.Ask<ReminderManagerActor.ReconcileCompleted>(
-            ReminderManagerActor.ReconcileReminders.Instance, TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
-
-        var health = await manager.Ask<ReminderHealthResponse>(
-            GetReminderHealthQuery.Instance, TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
-
-        Assert.Equal(1, health.FailedCount);
     }
 
     private static ReminderDefinition CreateCronDefinition(

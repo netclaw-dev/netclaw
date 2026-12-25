@@ -9,11 +9,6 @@ using System.Text.Json;
 
 namespace Netclaw.Cli.Mattermost;
 
-public sealed record MattermostProbeResult(
-    bool Success,
-    string? ErrorMessage,
-    string? BotUsername);
-
 public sealed record ResolvedMattermostChannel(
     string ChannelId,
     string ChannelName,
@@ -27,15 +22,12 @@ public sealed record MattermostChannelResolutionResult(
 
 public interface IMattermostProbe
 {
-    Task<MattermostProbeResult> ProbeAsync(string serverUrl, string botToken, CancellationToken ct = default);
-
     Task<MattermostChannelResolutionResult> ResolveChannelIdsAsync(
         string serverUrl, string botToken, IReadOnlyList<string> channelIds, CancellationToken ct = default);
 }
 
 public sealed class MattermostProbe : IMattermostProbe
 {
-    private static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan ResolveTimeout = TimeSpan.FromSeconds(30);
 
     private readonly HttpClient _httpClient;
@@ -43,48 +35,6 @@ public sealed class MattermostProbe : IMattermostProbe
     public MattermostProbe(HttpClient httpClient)
     {
         _httpClient = httpClient;
-    }
-
-    public async Task<MattermostProbeResult> ProbeAsync(string serverUrl, string botToken, CancellationToken ct = default)
-    {
-        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeoutCts.CancelAfter(ProbeTimeout);
-
-        try
-        {
-            using var request = CreateRequest(HttpMethod.Get, serverUrl, "/api/v4/users/me", botToken);
-            using var response = await _httpClient.SendAsync(request, timeoutCts.Token);
-            if (!response.IsSuccessStatusCode)
-            {
-                var body = await response.Content.ReadAsStringAsync(timeoutCts.Token);
-                return new MattermostProbeResult(false, MapHttpError(response.StatusCode, body), null);
-            }
-
-            var json = await response.Content.ReadAsStringAsync(timeoutCts.Token);
-            using var doc = JsonDocument.Parse(json);
-            var root = doc.RootElement;
-            var username = root.TryGetProperty("username", out var usernameProp)
-                ? usernameProp.GetString()
-                : null;
-            return new MattermostProbeResult(true, null, username);
-        }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-        {
-            return new MattermostProbeResult(false,
-                "Connection timed out after 10 seconds. Check your network connection.", null);
-        }
-        catch (OperationCanceledException)
-        {
-            return new MattermostProbeResult(false, "Validation cancelled.", null);
-        }
-        catch (HttpRequestException ex)
-        {
-            return new MattermostProbeResult(false, $"Connection failed: {ex.Message}", null);
-        }
-        catch (InvalidOperationException ex)
-        {
-            return new MattermostProbeResult(false, ex.Message, null);
-        }
     }
 
     // Accepts channel IDs (26-char) OR names/display-names (#town-square). Enumerates the bot's team

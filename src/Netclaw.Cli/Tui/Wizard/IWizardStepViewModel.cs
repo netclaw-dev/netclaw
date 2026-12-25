@@ -37,12 +37,6 @@ public interface IWizardStepViewModel : IDisposable
     /// </summary>
     bool IsApplicable(WizardContext context);
 
-    /// <summary>Current sub-step index (0-based). Steps with no sub-steps always return 0.</summary>
-    int CurrentSubStep { get; }
-
-    /// <summary>Total number of sub-steps. Returns 1 for steps with no sub-steps.</summary>
-    int SubStepCount { get; }
-
     /// <summary>Help text for the current sub-step state.</summary>
     string GetHelpText();
 

@@ -41,11 +41,7 @@ public enum DaemonConnectionState
 
 public sealed record DaemonConnectionEvent(
     DaemonConnectionState State,
-    string Endpoint,
-    string Message,
-    int? Attempt = null,
-    int? MaxAttempts = null,
-    int? SecondsUntilRetry = null)
+    string Message)
 {
     public string? SessionId { get; init; }
 }

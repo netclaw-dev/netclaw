@@ -3,6 +3,7 @@
 //      Copyright (C) 2026 - 2026 Petabridge, LLC <https://petabridge.com>
 // </copyright>
 // -----------------------------------------------------------------------
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.Configuration;
@@ -33,9 +34,16 @@ internal static class ConfigFileHelper
         LoadConfigFiles(Configuration.NetclawPaths paths)
     {
         var config = LoadJsonDict(paths.NetclawConfigPath);
-        var secrets = LoadJsonDict(paths.SecretsPath);
-        return (config, secrets);
+        return (config, LoadSecrets(paths));
     }
+
+    /// <summary>
+    /// Loads secrets.json with each provider and webhook in the nested form. See <see cref="ConfigJson.ParseSecrets"/>.
+    /// </summary>
+    internal static Dictionary<string, object> LoadSecrets(Configuration.NetclawPaths paths, bool readOnly = false)
+        => File.Exists(paths.SecretsPath)
+            ? ToDictionary(ConfigJson.ParseSecrets(File.ReadAllText(paths.SecretsPath), readOnly ? JsonDefaults.ConfigDocument : default))
+            : LoadJsonDict(paths.SecretsPath);
 
     /// <summary>
     /// Binds the <c>Tools</c> section of netclaw.json the same way as the daemon: on top of the
@@ -58,35 +66,30 @@ internal static class ConfigFileHelper
         return PolicyConfiguration.Bind(configuration);
     }
 
-    /// <summary>
-    /// Returns <paramref name="path"/> with each segment replaced by the key that the file already
-    /// has, when one differs only in letter case. The daemon reads keys without case, so a write
-    /// to <c>AllowedTools</c> beside an existing <c>allowedTools</c> gives a duplicate key, and
-    /// the daemon then stops at startup.
-    /// </summary>
-    internal static string ResolveExistingKeyPath(Dictionary<string, object> root, string path)
-    {
-        var segments = path.Split('.', StringSplitOptions.RemoveEmptyEntries);
-        object? current = root;
-        for (var i = 0; i < segments.Length; i++)
-        {
-            // A loaded file holds nested objects as JsonElement until a writer converts them.
-            IEnumerable<string>? keys = current switch
-            {
-                Dictionary<string, object> dictionary => dictionary.Keys,
-                JsonElement { ValueKind: JsonValueKind.Object } element => element.EnumerateObject().Select(static property => property.Name),
-                _ => null
-            };
-            var segment = segments[i];
-            var existing = keys?.FirstOrDefault(key => string.Equals(key, segment, StringComparison.OrdinalIgnoreCase));
-            if (existing is null)
-                break;
+    /// <summary>Like <see cref="ConfigJson.Parse"/>, as the mutable dictionary that the config writers use.</summary>
+    internal static Dictionary<string, object> ParseObject(string json, JsonDocumentOptions options = default)
+        => ToDictionary(ConfigJson.Parse(json, options));
 
-            segments[i] = existing;
-            current = current is Dictionary<string, object> parent ? parent[existing] : ((JsonElement)current!).GetProperty(existing);
+    private static Dictionary<string, object> ToDictionary(JsonObject root)
+        => root.ToDictionary(
+            static property => property.Key,
+            static property => property.Value is null ? null! : (object)JsonSerializer.SerializeToElement(property.Value),
+            StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Finds a property of a configuration object without letter case, as the daemon does.</summary>
+    internal static bool TryGetKey(this JsonElement element, string key, out JsonElement value)
+    {
+        foreach (var property in element.EnumerateObject())
+        {
+            if (string.Equals(property.Name, key, StringComparison.OrdinalIgnoreCase))
+            {
+                value = property.Value;
+                return true;
+            }
         }
 
-        return string.Join('.', segments);
+        value = default;
+        return false;
     }
 
     /// <summary>
@@ -109,12 +112,9 @@ internal static class ConfigFileHelper
     /// </summary>
     internal static Dictionary<string, object> LoadJsonDict(string path, bool readOnly = false)
     {
-        if (!File.Exists(path))
-            return new Dictionary<string, object> { ["configVersion"] = EmbeddedSchemaLoader.CurrentSchemaVersion };
-
-        var text = File.ReadAllText(path);
-        return JsonSerializer.Deserialize<Dictionary<string, object>>(text, readOnly ? JsonDefaults.ConfigDictRead : null)
-            ?? new Dictionary<string, object> { ["configVersion"] = EmbeddedSchemaLoader.CurrentSchemaVersion };
+        return File.Exists(path)
+            ? ParseObject(File.ReadAllText(path), readOnly ? JsonDefaults.ConfigDocument : default)
+            : new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase) { ["configVersion"] = EmbeddedSchemaLoader.CurrentSchemaVersion };
     }
 
     /// <summary>
@@ -165,13 +165,12 @@ internal static class ConfigFileHelper
             {
                 if (je.ValueKind == JsonValueKind.Null)
                 {
-                    var fresh = new Dictionary<string, object>();
+                    var fresh = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
                     dict[key] = fresh;
                     return fresh;
                 }
 
-                var parsed = JsonSerializer.Deserialize<Dictionary<string, object>>(je.GetRawText())
-                    ?? [];
+                var parsed = ParseObject(je.GetRawText());
                 dict[key] = parsed;
                 return parsed;
             }
@@ -179,7 +178,7 @@ internal static class ConfigFileHelper
             return (Dictionary<string, object>)existing;
         }
 
-        var section = new Dictionary<string, object>();
+        var section = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
         dict[key] = section;
         return section;
     }
@@ -195,8 +194,7 @@ internal static class ConfigFileHelper
 
         if (existing is JsonElement je)
         {
-            var parsed = JsonSerializer.Deserialize<Dictionary<string, object>>(je.GetRawText())
-                ?? [];
+            var parsed = ParseObject(je.GetRawText());
             dict[key] = parsed;
             return parsed;
         }
@@ -239,6 +237,42 @@ internal static class ConfigFileHelper
     internal static void WriteConfigFile(string path, Dictionary<string, object> data)
         => WriteConfigFile(path, data, AtomicFile.WriteAllText);
 
+    /// <summary>
+    /// Refuses an edit that a key with a colon would undo. With <c>"github:0": "delete_repo"</c> in the file, the
+    /// daemon still grants that tool after an edit of the list <c>github</c>.
+    /// </summary>
+    internal static void RequireNoColonKey(Dictionary<string, object> config, params string[] path)
+        => RequireNoColonKey(JsonSerializer.SerializeToElement(config, JsonDefaults.ConfigFile), "netclaw.json", path);
+
+    internal static void RequireNoColonKey(JsonElement root, string fileName, IReadOnlyList<string> path, bool insideValue = false)
+    {
+        if (ConfigJson.FindColonKey(root, path, insideValue) is { } key)
+        {
+            throw new ConfigWriteRefusedException(
+                $"{fileName} has the key \"{key}\", and this change does not replace it. Write that value in the nested form, and repeat the change. The file is unchanged.");
+        }
+    }
+
+    /// <summary>Refuses an edit that reads all models. It would lose or miss a model that is in colon form.</summary>
+    internal static void RequireNoColonKeyInModels(Dictionary<string, object> config)
+        => RequireNoColonKey(JsonSerializer.SerializeToElement(config, JsonDefaults.ConfigFile), "netclaw.json", ["Models"], insideValue: true);
+
+    /// <summary>Refuses an edit of a provider that has a setting in colon form in one of the two files.</summary>
+    internal static void RequireNoColonKeyOfProvider(Dictionary<string, object> config, Dictionary<string, object> secrets, string name)
+    {
+        RequireNoColonKey(config, "Providers", name);
+        RequireNoColonKey(JsonSerializer.SerializeToElement(secrets, JsonDefaults.ConfigFile), "secrets.json", ["Providers", name]);
+    }
+
+    internal const string ToolWithColonAdvice = "To limit this tool, set McpServersMode to Allowlist and list the permitted tools of the server.";
+
+    /// <summary>Refuses a new key that the daemon would read as two names, such as the provider <c>lab:a100</c>.</summary>
+    internal static void RequireNameWithoutColon(string name, string advice)
+    {
+        if (name.Contains(':', StringComparison.Ordinal))
+            throw new ConfigWriteRefusedException($"\"{name}\" has a colon, and the daemon cannot read it as a name here. {advice} The file is unchanged.");
+    }
+
     // The writer is a parameter so a test can make the write fail like a full disk.
     internal static void WriteConfigFile(
         string path,
@@ -248,6 +282,7 @@ internal static class ConfigFileHelper
         var info = new FileInfo(path);
         var target = info.LinkTarget is null ? path : info.ResolveLinkTarget(returnFinalTarget: true)?.FullName ?? path;
         var json = JsonSerializer.Serialize(data, JsonDefaults.ConfigFile);
+        ConfigJson.RequireLoads(json, Path.GetFileName(path));
 
         try
         {
@@ -288,10 +323,14 @@ internal static class ConfigFileHelper
             || !newModels.ContainsKey("Definitions"))
             return;
 
-        using var existing = JsonDocument.Parse(File.ReadAllText(path));
-        if (!existing.RootElement.TryGetProperty("Models", out var oldModels)
-            || oldModels.ValueKind != JsonValueKind.Object
-            || !oldModels.TryGetProperty("Main", out _))
+        var old = ConfigJson.Parse(File.ReadAllText(path));
+        var oldModels = old["Models"] as JsonObject;
+        if (oldModels?.ContainsKey("Definitions") == true)
+            return;
+
+        // The migration reads the nested form only, so a value such as "Main:ModelId" would be lost.
+        RequireNoColonKey(JsonSerializer.SerializeToElement(old), Path.GetFileName(path), ["Models"], insideValue: true);
+        if (oldModels?.ContainsKey("Main") != true)
             return;
 
         ModelEntryWriter.ThrowIfLegacyEnvironmentOverride();
@@ -336,10 +375,7 @@ internal static class ConfigFileHelper
             paths.SecretsPath,
             (root, fileExisted) =>
             {
-                var secrets = JsonSerializer.Deserialize<Dictionary<string, object>>(
-                                  root.ToJsonString(JsonDefaults.ConfigFile),
-                                  JsonDefaults.ConfigRead)
-                              ?? [];
+                var secrets = ParseObject(root.ToJsonString());
                 var outcome = update(secrets, fileExisted);
                 if (!outcome.Write)
                     return (null, outcome.Result);
@@ -459,7 +495,7 @@ internal static class ConfigFileHelper
             case JsonObject jsonObject when jsonObject.TryGetPropertyValue(segment, out var node):
                 child = node;
                 return true;
-            case JsonElement element when element.ValueKind == JsonValueKind.Object && element.TryGetProperty(segment, out var property):
+            case JsonElement element when element.ValueKind == JsonValueKind.Object && element.TryGetKey(segment, out var property):
                 child = property;
                 return true;
             default:
@@ -472,7 +508,7 @@ internal static class ConfigFileHelper
         => value switch
         {
             JsonElement element when element.ValueKind == JsonValueKind.Object
-                => JsonSerializer.Deserialize<Dictionary<string, object>>(element.GetRawText()),
+                => ParseObject(element.GetRawText()),
             JsonElement element when element.ValueKind == JsonValueKind.Array
                 => JsonSerializer.Deserialize<object[]>(element.GetRawText()),
             JsonElement element when element.ValueKind == JsonValueKind.String
@@ -481,6 +517,8 @@ internal static class ConfigFileHelper
                 => true,
             JsonElement element when element.ValueKind == JsonValueKind.False
                 => false,
+            JsonElement element when element.ValueKind == JsonValueKind.Null
+                => null,
             JsonElement element when element.ValueKind == JsonValueKind.Number && element.TryGetInt64(out var longValue)
                 => longValue,
             JsonElement element when element.ValueKind == JsonValueKind.Number

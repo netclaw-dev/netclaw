@@ -205,7 +205,6 @@ public sealed class ChannelBotFilterOrderTests(ITestOutputHelper output) : TestK
         var deps = new SlackGatewayDependencies(
             Pipeline: null!,
             IngressGate: null,
-            ActorSystem: null!,
             TimeProvider: TimeProvider.System,
             Options: new SlackChannelOptions
             {

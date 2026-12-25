@@ -24,8 +24,7 @@ public sealed record DeterministicRetrievalRequestPlan(
     IReadOnlyList<string> AnchorHints,
     int CandidateLimit,
     IReadOnlyList<string> AllowedMemoryClasses,
-    IReadOnlyList<string> ExcludedSensitivity,
-    bool ExcludeExpired);
+    IReadOnlyList<string> ExcludedSensitivity);
 
 public sealed class DeterministicRetrievalRequestPlanner
 {
@@ -36,7 +35,7 @@ public sealed class DeterministicRetrievalRequestPlanner
             : request.Query;
         var tokens = TextTokenizer.Tokenize(prompt);
         var bigrams = TextTokenizer.MakeBigrams(tokens);
-        var anchorHints = InferAnchorHints(request, prompt, tokens).ToArray();
+        var anchorHints = InferAnchorHints(prompt, tokens).ToArray();
         var softScopes = InferSoftScopes(request, tokens, anchorHints).ToArray();
         var facets = InferFacets(tokens, bigrams, anchorHints).ToArray();
         var retrievalMode = InferMode(tokens, facets);
@@ -49,8 +48,7 @@ public sealed class DeterministicRetrievalRequestPlanner
             AnchorHints: anchorHints,
             CandidateLimit: retrievalMode == DeterministicRetrievalMode.Bundle ? BundleCandidateLimit : RankedCandidateLimit,
             AllowedMemoryClasses: [MemoryClass.DurableFact.ToWireValue(), MemoryClass.Evidence.ToWireValue()],
-            ExcludedSensitivity: [MemorySensitivity.Secret.ToWireValue()],
-            ExcludeExpired: true);
+            ExcludedSensitivity: [MemorySensitivity.Secret.ToWireValue()]);
     }
 
     // Words that commonly appear in conversational messages but carry no
@@ -79,12 +77,8 @@ public sealed class DeterministicRetrievalRequestPlanner
         "ok", "okay", "yeah", "yes", "no", "sure", "right", "well",
     };
 
-    private static IEnumerable<string> InferAnchorHints(AutomaticRecallRequest request, string prompt, IReadOnlyList<string> tokens)
+    private static IEnumerable<string> InferAnchorHints(string prompt, IReadOnlyList<string> tokens)
     {
-        foreach (var entity in request.RecentEntities ?? [])
-            if (!string.IsNullOrWhiteSpace(entity))
-                yield return entity.Trim();
-
         foreach (Match match in Regex.Matches(prompt, "\\b[A-Z][A-Za-z0-9._-]{2,}\\b"))
         {
             // Filter sentence-start capitalized stopwords. These pull

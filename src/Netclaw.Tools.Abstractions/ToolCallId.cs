@@ -12,7 +12,5 @@ namespace Netclaw.Tools;
 /// </summary>
 public readonly record struct ToolCallId(string Value)
 {
-    public static explicit operator ToolCallId(string value) => new(value);
-
     public override string ToString() => Value;
 }

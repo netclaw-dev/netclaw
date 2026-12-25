@@ -129,37 +129,6 @@ public sealed class CurrentTimeContextLayer(TimeProvider timeProvider) : IContex
 }
 
 /// <summary>
-/// Context layer provider backed by a file on disk.
-/// Returns empty content when the file is missing or unreadable.
-/// </summary>
-public sealed class FileContextLayerProvider : IContextLayerProvider
-{
-    private readonly string _filePath;
-    private readonly ContextLayerTiming _timing;
-
-    public FileContextLayerProvider(string filePath, ContextLayerTiming timing = ContextLayerTiming.EveryTurn)
-    {
-        _filePath = filePath;
-        _timing = timing;
-    }
-
-    public ContextLayerTiming Timing => _timing;
-
-    public string GetContextLayer(TrustAudience audience)
-    {
-        // File-backed layers serve all audiences (e.g. tool index shadow file).
-        try
-        {
-            return File.Exists(_filePath) ? File.ReadAllText(_filePath) : string.Empty;
-        }
-        catch (IOException)
-        {
-            return string.Empty;
-        }
-    }
-}
-
-/// <summary>
 /// Loads system prompt layers from the filesystem under <see cref="NetclawPaths.IdentityDirectory"/>.
 /// Operating rules combine audience-specific embedded resources with an optional deployment
 /// playbook from disk. Public gets a stripped-down embedded core; all audiences receive the same

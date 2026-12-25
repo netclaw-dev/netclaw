@@ -10,12 +10,8 @@ using Netclaw.Tools;
 
 namespace Netclaw.Daemon.Webhooks;
 
-public sealed record RegisteredWebhookRoute(string Name, string FilePath, DateTimeOffset LastModifiedUtc, WebhookRouteConfig Config)
+public sealed record RegisteredWebhookRoute(string Name, DateTimeOffset LastModifiedUtc, WebhookRouteConfig Config)
 {
-    public string Path => $"/api/webhooks/{Name}";
-
-    public string FileName => System.IO.Path.GetFileName(FilePath);
-
     public string SignatureHeaderName => Config.Verification.Kind switch
     {
         WebhookVerifierKind.Hmac => string.IsNullOrWhiteSpace(Config.Verification.SignatureHeaderName)

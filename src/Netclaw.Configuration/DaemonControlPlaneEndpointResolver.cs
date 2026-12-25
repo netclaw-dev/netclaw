@@ -11,8 +11,6 @@ namespace Netclaw.Configuration;
 /// </summary>
 public static class DaemonControlPlaneEndpointResolver
 {
-    public static readonly string DefaultEndpoint = $"http://127.0.0.1:{DaemonConfig.DefaultPort}";
-
     public static string ResolveFallbackEndpoint(DaemonConfig daemonConfig)
     {
         var host = NormalizeConnectHost(daemonConfig.Host);

@@ -48,7 +48,7 @@ public sealed class SkillCommandTests : IDisposable
         // Nested under the test's own temp dir so Dispose cleans it up.
         var paths = new NetclawPaths(Path.Combine(_dir.Path, $"api-{Guid.NewGuid():N}"));
         paths.EnsureDirectoriesExist();
-        return new DaemonApi(new FakeHttpClientFactory(handler), configuration, paths, DaemonApiTestDependencies.CreateProofProtector(), TimeProvider.System);
+        return new DaemonApi(new FakeHttpClientFactory(handler), paths, DaemonApiTestDependencies.CreateProofProtector(), TimeProvider.System);
     }
 
     private Task<int> RunListAsync(DaemonApi? daemonApi)
@@ -56,6 +56,19 @@ public sealed class SkillCommandTests : IDisposable
 
     private Task<int> RunSyncAsync(DaemonApi? daemonApi)
         => SkillCommand.RunAsync(["skill", "sync"], _paths, daemonApi, output: _output);
+
+    [Fact]
+    public async Task Source_add_writes_no_null_fields()
+    {
+        var skills = Path.Combine(_dir.Path, "team-skills");
+        Directory.CreateDirectory(skills);
+
+        Assert.Equal(0, await SkillCommand.RunAsync(["skill", "source", "add", "team", "--path", skills], _paths, daemonApi: null, output: _output));
+
+        var saved = File.ReadAllText(_paths.NetclawConfigPath);
+        Assert.Contains("team-skills", saved, StringComparison.Ordinal);
+        Assert.DoesNotContain("null", saved, StringComparison.Ordinal);
+    }
 
     // ── Success paths ─────────────────────────────────────────────────
 

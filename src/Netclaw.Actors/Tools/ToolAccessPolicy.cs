@@ -1689,8 +1689,11 @@ public sealed class ToolAccessPolicy
         return DefaultApprovalMatcher.Instance;
     }
 
-    private ShellExecutionMode ResolveShellMode()
-        => _toolConfig.ShellMode ?? _defaults.ShellExecutionMode;
+    private ShellExecutionMode ResolveShellMode() => ResolveShellMode(_toolConfig, _defaults);
+
+    // The access report of the tests calls this method, so the report cannot drift from the policy.
+    internal static ShellExecutionMode ResolveShellMode(ToolConfig toolConfig, EffectivePolicyDefaults defaults)
+        => toolConfig.ShellMode ?? defaults.ShellExecutionMode;
 
     private static TrustAudience ResolveAudience(ToolInvocationContext context)
         => context.Audience;

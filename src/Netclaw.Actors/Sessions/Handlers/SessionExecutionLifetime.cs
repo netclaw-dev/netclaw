@@ -403,7 +403,7 @@ internal sealed class SessionExecutionLifetime(ITimerScheduler timers, IActorRef
     // One turn serves one requester. The resume takes the leading pending inputs that share the requester of the
     // first one. The other pending inputs run in their own turns after it. Only a damaged first input refuses the
     // resume. A later damaged input ends the leading inputs, and the caller keeps it pending (#2576).
-    public RestartContextResult ValidateRestartResume(IReadOnlyList<InputAdmitted> pending)
+    public static RestartContextResult ValidateRestartResume(IReadOnlyList<InputAdmitted> pending)
     {
         TurnContext? first = null;
         var count = 0;
@@ -485,8 +485,6 @@ internal sealed class SessionExecutionLifetime(ITimerScheduler timers, IActorRef
             ? new RestartContextResult(context, null, 0)
             : new RestartContextResult(null, reason, 0);
     }
-
-    public long CurrentModelCallId => _modelCallId;
     public bool HasLiveModel => _modelCts is not null;
     public bool HasContentStreamed => _anyContentStreamed;
     public bool IsCurrentWatchdog(ProcessingWatchdogExpired message) => _watchdog.IsCurrent(message);

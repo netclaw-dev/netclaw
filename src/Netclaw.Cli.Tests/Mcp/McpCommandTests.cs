@@ -235,6 +235,8 @@ public sealed class McpCommandTests : IDisposable
             }
             """;
         File.WriteAllText(_paths.SecretsPath, unreadableSecrets);
+        if (!OperatingSystem.IsWindows())
+            File.SetUnixFileMode(_paths.NetclawConfigPath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
 
         var exception = await Assert.ThrowsAsync<IOException>(() => McpCommand.RunAsync(
             [
@@ -249,6 +251,8 @@ public sealed class McpCommandTests : IDisposable
         Assert.Contains("restored the prior configuration", exception.Message, StringComparison.Ordinal);
         Assert.Equal(configBefore, File.ReadAllText(_paths.NetclawConfigPath));
         Assert.Equal(unreadableSecrets, File.ReadAllText(_paths.SecretsPath));
+        if (!OperatingSystem.IsWindows())
+            Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(_paths.NetclawConfigPath));
     }
 
     // ── Fail-closed defaults for new MCP servers ──
@@ -765,16 +769,17 @@ public sealed class McpCommandTests : IDisposable
     }
 
     [Fact]
-    public async Task TwoServersDifferingOnlyByCase_ExactSpellingStillRemovesThatOne()
+    public async Task TwoServersDifferingOnlyByCase_AreRefusedAndTheFileIsKept()
     {
-        File.WriteAllText(_paths.NetclawConfigPath,
-            """{"McpServers":{"git":{"Transport":"stdio","Command":"echo","Enabled":true},"Git":{"Transport":"stdio","Command":"echo","Enabled":true}}}""");
+        // The daemon refuses this file, and so does `netclaw` before a command starts.
+        const string Config = """{"McpServers":{"git":{"Transport":"stdio","Command":"echo"},"Git":{"Transport":"stdio","Command":"echo"}}}""";
+        File.WriteAllText(_paths.NetclawConfigPath, Config);
 
-        var exitCode = await McpCommand.RunAsync(["mcp", "remove", "Git"], _paths, output: _output);
+        var error = await Assert.ThrowsAsync<JsonException>(
+            () => McpCommand.RunAsync(["mcp", "remove", "Git"], _paths, output: _output));
 
-        Assert.Equal(0, exitCode);
-        Assert.Contains("Removed MCP server 'Git'", _output.ToString());
-        Assert.Equal("git", Assert.Single(ReadConfigFile(_paths.NetclawConfigPath).RootElement.GetProperty("McpServers").EnumerateObject()).Name);
+        Assert.Contains("'McpServers:Git:Transport'", error.Message, StringComparison.Ordinal);
+        Assert.Equal(Config, File.ReadAllText(_paths.NetclawConfigPath));
     }
 
     [Fact]
@@ -800,6 +805,47 @@ public sealed class McpCommandTests : IDisposable
 
         var servers = McpCommand.LoadMcpServers(_paths);
         Assert.False(servers["memorizer"].Enabled);
+    }
+
+    [Theory]
+    [InlineData("stdio", "npx", "Command")]
+    [InlineData("http", "https://mcp.example.test/mcp", "Url")]
+    public async Task Add_WritesNoNullFields(string transport, string target, string targetKey)
+    {
+        Assert.Equal(0, await McpCommand.RunAsync(
+            ["mcp", "add", "--transport", transport, "memorizer", target], _paths, output: _output));
+
+        using var config = JsonDocument.Parse(File.ReadAllText(_paths.NetclawConfigPath));
+        var entry = config.RootElement.GetProperty("McpServers").GetProperty("memorizer");
+        Assert.Equal(["Transport", targetKey, "Enabled"], entry.EnumerateObject().Select(static property => property.Name));
+    }
+
+    // A toggle changes one value and keeps each key in the spelling of a hand-written entry. A later
+    // `mcp add` must still see that the server is disabled.
+    [Fact]
+    public async Task Toggle_ChangesOnlyTheEnabledKey()
+    {
+        File.WriteAllText(_paths.NetclawConfigPath,
+            """
+            {
+              "configVersion": 1,
+              "McpServers": { "memorizer": { "transport": "http", "url": "https://mcp.example.test/mcp", "enabled": true } }
+            }
+            """);
+
+        Assert.Equal(0, await McpCommand.RunAsync(["mcp", "disable", "memorizer"], _paths, output: _output));
+
+        using (var config = JsonDocument.Parse(File.ReadAllText(_paths.NetclawConfigPath)))
+        {
+            var entry = config.RootElement.GetProperty("McpServers").GetProperty("memorizer");
+            Assert.Equal(["enabled", "transport", "url"], entry.EnumerateObject().Select(static property => property.Name).Order(StringComparer.Ordinal));
+            Assert.Equal("http", entry.GetProperty("transport").GetString());
+            Assert.Equal("https://mcp.example.test/mcp", entry.GetProperty("url").GetString());
+        }
+
+        Assert.Equal(0, await McpCommand.RunAsync(
+            ["mcp", "add", "--transport", "http", "memorizer", "https://other.example.test/mcp"], _paths, output: _output));
+        Assert.False(McpCommand.LoadMcpServers(_paths)["memorizer"].Enabled);
     }
 
     [Fact]
@@ -1314,7 +1360,7 @@ public sealed class McpCommandTests : IDisposable
         var paths = new NetclawPaths(Path.Combine(_dir.Path, Guid.NewGuid().ToString("N")));
         paths.EnsureDirectoriesExist();
 
-        return new DaemonApi(new FakeHttpClientFactory(handler), configuration, paths, DaemonApiTestDependencies.CreateProofProtector(), TimeProvider.System);
+        return new DaemonApi(new FakeHttpClientFactory(handler), paths, DaemonApiTestDependencies.CreateProofProtector(), TimeProvider.System);
     }
 
 }

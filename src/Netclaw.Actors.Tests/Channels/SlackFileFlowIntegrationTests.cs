@@ -122,7 +122,7 @@ public sealed class SlackFileFlowIntegrationTests : TestKit, IAsyncDisposable
         var httpClient = new HttpClient(_httpHandler);
 
         var deps = TestSlackGatewayDeps.Create(
-            Sys, _paths, _replyClient, pipeline,
+            _paths, _replyClient, pipeline,
             options: CreateOptions(mentionOnly: false, allowDirectMessages: true, allowedChannelIds: []),
             ingressGate: null,
             defaultChannelId: null,
@@ -195,7 +195,7 @@ public sealed class SlackFileFlowIntegrationTests : TestKit, IAsyncDisposable
         var httpClient = new HttpClient(_httpHandler);
 
         var deps = TestSlackGatewayDeps.Create(
-            Sys, _paths, _replyClient, pipeline,
+            _paths, _replyClient, pipeline,
             options: CreateOptions(mentionOnly: true, allowDirectMessages: false, allowedChannelIds: ["C_TEST"]),
             ingressGate: null,
             defaultChannelId: null,
@@ -258,7 +258,7 @@ public sealed class SlackFileFlowIntegrationTests : TestKit, IAsyncDisposable
         var httpClient = new HttpClient(_httpHandler);
 
         var deps = TestSlackGatewayDeps.Create(
-            Sys, _paths, _replyClient, pipeline,
+            _paths, _replyClient, pipeline,
             options: CreateOptions(mentionOnly: false, allowDirectMessages: true, allowedChannelIds: []),
             ingressGate: null,
             defaultChannelId: null,
@@ -317,7 +317,7 @@ public sealed class SlackFileFlowIntegrationTests : TestKit, IAsyncDisposable
         var pipeline = Host.Services.GetRequiredService<SessionPipeline>();
 
         var deps = TestSlackGatewayDeps.Create(
-            Sys, _paths, _replyClient, pipeline,
+            _paths, _replyClient, pipeline,
             options: CreateOptions(mentionOnly: false, allowDirectMessages: true, allowedChannelIds: []),
             ingressGate: null,
             defaultChannelId: null,
@@ -359,7 +359,7 @@ public sealed class SlackFileFlowIntegrationTests : TestKit, IAsyncDisposable
         _chatClient.Failure = new InvalidOperationException("synthetic provider failure");
 
         var deps = TestSlackGatewayDeps.Create(
-            Sys, _paths, _replyClient, pipeline,
+            _paths, _replyClient, pipeline,
             options: CreateOptions(mentionOnly: false, allowDirectMessages: true, allowedChannelIds: []),
             ingressGate: null,
             defaultChannelId: null,
@@ -402,7 +402,7 @@ public sealed class SlackFileFlowIntegrationTests : TestKit, IAsyncDisposable
         _replyClient.BlockPostsUntilCanceled = true;
 
         var deps = TestSlackGatewayDeps.Create(
-            Sys, _paths, _replyClient, pipeline,
+            _paths, _replyClient, pipeline,
             options: CreateOptions(mentionOnly: false, allowDirectMessages: true, allowedChannelIds: []),
             ingressGate: null,
             defaultChannelId: null,
@@ -467,7 +467,7 @@ public sealed class SlackFileFlowIntegrationTests : TestKit, IAsyncDisposable
             message: "invalid_blocks"));
 
         var deps = TestSlackGatewayDeps.Create(
-            Sys, _paths, _replyClient, pipeline,
+            _paths, _replyClient, pipeline,
             options: CreateOptions(mentionOnly: false, allowDirectMessages: true, allowedChannelIds: []),
             ingressGate: null,
             defaultChannelId: null,
@@ -532,7 +532,7 @@ public sealed class SlackFileFlowIntegrationTests : TestKit, IAsyncDisposable
             message: "too_many_attachments"));
 
         var deps = TestSlackGatewayDeps.Create(
-            Sys, _paths, _replyClient, feedbackPipeline,
+            _paths, _replyClient, feedbackPipeline,
             options: CreateOptions(mentionOnly: false, allowDirectMessages: true, allowedChannelIds: []),
             ingressGate: null,
             defaultChannelId: null,
@@ -581,7 +581,7 @@ public sealed class SlackFileFlowIntegrationTests : TestKit, IAsyncDisposable
         _replyClient.PostFailures.Enqueue(new OperationCanceledException("The operation was canceled."));
 
         var deps = TestSlackGatewayDeps.Create(
-            Sys, _paths, _replyClient, feedbackPipeline,
+            _paths, _replyClient, feedbackPipeline,
             options: CreateOptions(mentionOnly: false, allowDirectMessages: true, allowedChannelIds: []),
             ingressGate: null,
             defaultChannelId: null,
@@ -634,7 +634,7 @@ public sealed class SlackFileFlowIntegrationTests : TestKit, IAsyncDisposable
         ]);
 
         var deps = TestSlackGatewayDeps.Create(
-            Sys, _paths, _replyClient, feedbackPipeline,
+            _paths, _replyClient, feedbackPipeline,
             options: CreateOptions(mentionOnly: false, allowDirectMessages: true, allowedChannelIds: []),
             ingressGate: null,
             defaultChannelId: null,
@@ -657,8 +657,6 @@ public sealed class SlackFileFlowIntegrationTests : TestKit, IAsyncDisposable
 
         actor.Tell(new SlackThreadInbound(
             SessionId: new SessionId("D7/9050.1"),
-            ChannelId: new SlackChannelId("D7"),
-            ThreadTs: new SlackThreadTs("9050.1"),
             EventId: new SlackEventId("D7:approval-reply"),
             TurnId: new Netclaw.Actors.Protocol.TurnId("approval-turn"),
             SenderId: new SenderId("U123"),
@@ -714,7 +712,7 @@ public sealed class SlackFileFlowIntegrationTests : TestKit, IAsyncDisposable
         ]);
 
         var deps = TestSlackGatewayDeps.Create(
-            Sys, _paths, _replyClient, feedbackPipeline,
+            _paths, _replyClient, feedbackPipeline,
             options: CreateOptions(mentionOnly: false, allowDirectMessages: true, allowedChannelIds: []),
             ingressGate: null,
             defaultChannelId: null,
@@ -775,7 +773,7 @@ public sealed class SlackFileFlowIntegrationTests : TestKit, IAsyncDisposable
         ]);
 
         var deps = TestSlackGatewayDeps.Create(
-            Sys, _paths, _replyClient, feedbackPipeline,
+            _paths, _replyClient, feedbackPipeline,
             options: CreateOptions(mentionOnly: false, allowDirectMessages: true, allowedChannelIds: []),
             ingressGate: null,
             defaultChannelId: null,
@@ -836,7 +834,7 @@ public sealed class SlackFileFlowIntegrationTests : TestKit, IAsyncDisposable
         var feedbackPipeline = new RecordingSessionPipeline([]);
 
         var deps = TestSlackGatewayDeps.Create(
-            Sys, _paths, _replyClient, feedbackPipeline,
+            _paths, _replyClient, feedbackPipeline,
             options: CreateOptions(mentionOnly: false, allowDirectMessages: true, allowedChannelIds: []),
             ingressGate: null,
             defaultChannelId: null,
@@ -893,7 +891,7 @@ public sealed class SlackFileFlowIntegrationTests : TestKit, IAsyncDisposable
         _replyClient.PostFailures.Enqueue(new InvalidOperationException("Unexpected Slack error"));
 
         var deps = TestSlackGatewayDeps.Create(
-            Sys, _paths, _replyClient, feedbackPipeline,
+            _paths, _replyClient, feedbackPipeline,
             options: CreateOptions(mentionOnly: false, allowDirectMessages: true, allowedChannelIds: []),
             ingressGate: null,
             defaultChannelId: null,
@@ -945,7 +943,7 @@ public sealed class SlackFileFlowIntegrationTests : TestKit, IAsyncDisposable
             message: "msg_too_long"));
 
         var deps = TestSlackGatewayDeps.Create(
-            Sys, _paths, _replyClient, feedbackPipeline,
+            _paths, _replyClient, feedbackPipeline,
             options: CreateOptions(mentionOnly: false, allowDirectMessages: true, allowedChannelIds: []),
             ingressGate: null,
             defaultChannelId: null,
@@ -998,7 +996,7 @@ public sealed class SlackFileFlowIntegrationTests : TestKit, IAsyncDisposable
             message: "invalid_blocks"));
 
         var deps = TestSlackGatewayDeps.Create(
-            Sys, _paths, _replyClient, feedbackPipeline,
+            _paths, _replyClient, feedbackPipeline,
             options: CreateOptions(mentionOnly: false, allowDirectMessages: true, allowedChannelIds: []),
             ingressGate: null,
             defaultChannelId: null,
@@ -1037,7 +1035,7 @@ public sealed class SlackFileFlowIntegrationTests : TestKit, IAsyncDisposable
         var httpClient = new HttpClient(_httpHandler);
 
         var deps = TestSlackGatewayDeps.Create(
-            Sys, _paths, _replyClient, pipeline,
+            _paths, _replyClient, pipeline,
             options: CreateOptions(mentionOnly: false, allowDirectMessages: true, allowedChannelIds: []),
             ingressGate: null,
             defaultChannelId: null,
@@ -1089,7 +1087,7 @@ public sealed class SlackFileFlowIntegrationTests : TestKit, IAsyncDisposable
         var httpClient = new HttpClient(_httpHandler);
 
         var deps = TestSlackGatewayDeps.Create(
-            Sys, _paths, _replyClient, pipeline,
+            _paths, _replyClient, pipeline,
             options: CreateOptions(mentionOnly: false, allowDirectMessages: true, allowedChannelIds: []),
             ingressGate: null,
             defaultChannelId: null,
@@ -1213,11 +1211,6 @@ public sealed class SlackFileFlowIntegrationTests : TestKit, IAsyncDisposable
         public IReadOnlyList<(SlackChannelId ChannelId, SlackEventTs MessageTs, string Text, IReadOnlyList<Block>? Blocks)> UpdatedMessages
         {
             get { lock (_lock) return _updatedMessages.ToList(); }
-        }
-
-        public IReadOnlyList<(SlackChannelId ChannelId, SlackThreadTs ThreadTs, string FilePath, string? FileName)> UploadedFiles
-        {
-            get { lock (_lock) return _uploadedFiles.ToList(); }
         }
 
         public Queue<Exception> PostFailures { get; } = new();

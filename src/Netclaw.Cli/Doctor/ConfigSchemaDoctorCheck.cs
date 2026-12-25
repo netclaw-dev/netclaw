@@ -38,7 +38,7 @@ public sealed class ConfigSchemaDoctorCheck(NetclawPaths paths) : IDoctorCheck
         JsonNode? root;
         try
         {
-            root = JsonNode.Parse(File.ReadAllText(paths.NetclawConfigPath), documentOptions: JsonDefaults.ConfigDocument);
+            root = ConfigJson.Parse(File.ReadAllText(paths.NetclawConfigPath), JsonDefaults.ConfigDocument);
         }
         catch (Exception ex)
         {
@@ -97,6 +97,8 @@ public sealed class ConfigSchemaDoctorCheck(NetclawPaths paths) : IDoctorCheck
                 $"Failed parsing embedded schema for v{version}: {ex.Message}"));
         }
 
+        // The daemon reads a key in any letter case, but the schema knows one spelling.
+        SchemaFixResolver.RestoreDeclaredKeys(JsonNode.Parse(schemaText)!.AsObject(), obj);
         var evaluation = schema.Evaluate(obj, new EvaluationOptions
         {
             OutputFormat = OutputFormat.List

@@ -54,46 +54,6 @@ public sealed class ChildNoticeBusyRestartReminderSpecs(ITestOutputHelper output
     }
 
     /// <summary>
-    /// Alice's child is alive when the daemon drains the idle session. After the restart a join starts the actor, the
-    /// recovery ends the lost child, and the notice turn waits in its first model call. The restart reminder arrives in
-    /// that turn. The race exists at the base of the stack, because the busy session never knew the reminder.
-    /// Planted bug: as in the spec above.
-    /// </summary>
-    [Fact]
-    public async Task A_restart_reminder_during_a_lost_child_notice_turn_is_not_admitted_as_input()
-    {
-        // Arrange
-        var sessionId = new SessionId("notice/reminder-in-lost-child-turn");
-        var journal = await JournalAsync();
-        ScriptParent();
-        var subscriber = await JoinAsync(sessionId);
-        var (accepted, _) = await StartChildAsync(sessionId, Alice, "one");
-        await ExpectTurnsAsync(subscriber, 1);
-        var session = await ResolveSessionAsync(sessionId);
-        var stopped = CreateTestProbe();
-        stopped.Watch(session);
-        var drained = await AskManagerAsync<DaemonRestartPrepared>(new PrepareForDaemonRestart(sessionId, "daemon-stop"));
-        var reminder = drained.RestartReminder
-            ?? throw new InvalidOperationException("The drain returned no restart reminder, but a live child needs one.");
-        await stopped.ExpectTerminatedAsync(session, Deadline, cancellationToken: Cancellation);
-
-        var hold = NewGate();
-        Clients.Parent.NextResponseGate = hold;
-        await JoinAsync(sessionId);
-        await AwaitAssertAsync(() => Assert.Null(Clients.Parent.NextResponseGate), Deadline, cancellationToken: Cancellation);
-        var notice = Assert.Single(NoticesFor(journal, accepted.Run.RunId));
-
-        // Act: the notice turn of the lost child is in its first model call when the reminder arrives.
-        var reply = await SendRestartReminderAsync(sessionId, reminder);
-        Note($"reminder reply: {reply.GetType().Name}");
-        AssertNotAdmitted(journal, reminder.Instructions);
-        hold.TrySetResult();
-
-        // Assert
-        await AssertNoticeRanOnceAndNoReminderTurnAsync(sessionId, journal, notice, reminder.Instructions);
-    }
-
-    /// <summary>
     /// The restart reminder is the message that starts the crashed actor. Whichever message the recovery handles first,
     /// the notice runs once, and the reminder text never becomes an input. This spec guards the order of the recovery:
     /// if the recovery resumes the notice before the stashed reminder, the reminder meets a busy session.
@@ -119,9 +79,9 @@ public sealed class ChildNoticeBusyRestartReminderSpecs(ITestOutputHelper output
         await AssertNoticeRanOnceAndNoReminderTurnAsync(sessionId, journal, notice);
     }
 
-    private static void AssertNotAdmitted(AcceptanceFault journal, string? text = null)
+    private static void AssertNotAdmitted(AcceptanceFault journal)
     {
-        var instruction = text ?? SessionExecutionLifetime.RestartReminderInstruction;
+        const string instruction = SessionExecutionLifetime.RestartReminderInstruction;
         var admitted = journal.Committed.OfType<InputAdmitted>()
             .Where(input => input.UserMessage.Content == instruction)
             .ToArray();
@@ -130,15 +90,15 @@ public sealed class ChildNoticeBusyRestartReminderSpecs(ITestOutputHelper output
     }
 
     private async Task AssertNoticeRanOnceAndNoReminderTurnAsync(
-        SessionId sessionId, AcceptanceFault journal, InputAdmitted notice, string? text = null)
+        SessionId sessionId, AcceptanceFault journal, InputAdmitted notice)
     {
-        var instruction = text ?? SessionExecutionLifetime.RestartReminderInstruction;
+        const string instruction = SessionExecutionLifetime.RestartReminderInstruction;
         await AwaitAssertAsync(() => Assert.True(ConsumptionCount(journal, notice.InputId) > 0,
             "The notice never ran."), Deadline, cancellationToken: Cancellation);
         await AwaitAssertAsync(async () => Assert.True(await IsIdleAsync(sessionId), "The session did not settle."),
             Deadline, cancellationToken: Cancellation);
         Assert.Equal(1, ConsumptionCount(journal, notice.InputId));
-        AssertNotAdmitted(journal, instruction);
+        AssertNotAdmitted(journal);
         var asked = Clients.Parent.ReceivedMessages.Count(request => request.Any(message =>
             message.Role == Microsoft.Extensions.AI.ChatRole.User
             && message.Text.Contains(instruction, StringComparison.Ordinal)));

@@ -56,9 +56,6 @@ internal static class ReminderEndedProtocol
         return property.GetValue(target);
     }
 
-    public static bool HasMember(object target, string member)
-        => target.GetType().GetProperty(member, BindingFlags.Public | BindingFlags.Instance) is not null;
-
     /// <summary>Builds a <c>ReminderEndedInfo</c> by constructor parameter name.</summary>
     public static object NewEndedInfo(
         string outcome,

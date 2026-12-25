@@ -99,14 +99,17 @@ public sealed partial class SetWebhookTool : NetclawTool<SetWebhookTool.Params>
 
         try
         {
-            var response = await _routeActor.Ask<RouteSaved>(
+            var response = await _routeActor.Ask<RouteSaveResponse>(
                 BuildCommand(routeName, args, context.Audience, verificationKind, requestedAudience),
                 AskTimeout,
                 ct);
 
-            return response.Success
-                ? $"Webhook route '{routeName.Value}' saved at /api/webhooks/{routeName.Value}. Secret stored in the route file; keep it aligned with the sender configuration."
-                : $"Error: {response.ErrorMessage}";
+            return response switch
+            {
+                RouteSaveResponse.Stored =>
+                    $"Webhook route '{routeName.Value}' saved at /api/webhooks/{routeName.Value}. Secret stored in the route file; keep it aligned with the sender configuration.",
+                RouteSaveResponse.Rejected rejected => $"Error: {rejected.Reason}"
+            };
         }
         catch (InvalidDataException ex)
         {

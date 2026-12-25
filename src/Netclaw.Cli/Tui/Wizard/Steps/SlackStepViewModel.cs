@@ -59,9 +59,6 @@ public sealed class SlackStepViewModel : IWizardStepViewModel, IChannelAdapterVi
     public bool IsApplicable(WizardContext context) => true;
 
     public int CurrentSubStep => _currentSubStep;
-    public int SubStepCount => SlackEnabled
-        ? (SkipEnableSubStep ? 5 : 6) + (RestrictToSpecificUsers ? 1 : 0)
-        : 1;
 
     public string GetHelpText() => _currentSubStep switch
     {

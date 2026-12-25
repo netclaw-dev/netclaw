@@ -67,7 +67,6 @@ public sealed class SessionBindingDeactivationIntegrationTests : LlmSessionTestB
         var dependencies = new SlackGatewayDependencies(
             Pipeline: Host.Services.GetRequiredService<ISessionPipeline>(),
             IngressGate: null,
-            ActorSystem: Sys,
             TimeProvider: TimeProvider.System,
             Options: new SlackChannelOptions
             {

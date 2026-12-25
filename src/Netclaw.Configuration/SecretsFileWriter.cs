@@ -67,17 +67,23 @@ public static class SecretsFileWriter
     private static JsonObject ReadUnlocked(string secretsPath, ISecretsProtector protector)
     {
         ArgumentNullException.ThrowIfNull(protector);
-        var json = DecryptJsonLeaves(File.ReadAllText(secretsPath), protector);
-
-        var node = JsonNode.Parse(json);
-        return node as JsonObject
-               ?? throw new InvalidDataException($"Secrets file '{secretsPath}' must contain a JSON object.");
+        var root = ConfigJson.ParseSecrets(File.ReadAllText(secretsPath));
+        DecryptNode(root, protector);
+        return root;
     }
 
     private static void WriteUnlocked(string secretsPath, string json, ISecretsProtector protector)
     {
         ArgumentNullException.ThrowIfNull(protector);
         json = EncryptJsonLeaves(json, protector);
+
+        // A secret beside the same secret in colon form, such as "Providers:my:ApiKey", is a duplicate, and the
+        // daemon would not start. When the old text does not load either, this write can be the repair.
+        if (ConfigJson.FindLoadError(json) is not null
+            && (!File.Exists(secretsPath) || ConfigJson.FindLoadError(File.ReadAllText(secretsPath)) is null))
+        {
+            ConfigJson.RequireLoads(json, Path.GetFileName(secretsPath));
+        }
 
         // Atomic rename, with owner-only perms applied to the temp BEFORE it becomes the
         // destination so secrets.json is never momentarily world-readable.
@@ -139,10 +145,7 @@ public static class SecretsFileWriter
     /// </summary>
     public static string DecryptJsonLeaves(string json, ISecretsProtector protector)
     {
-        var node = JsonNode.Parse(json);
-        if (node is null)
-            return json;
-
+        var node = ConfigJson.Parse(json);
         DecryptNode(node, protector);
         return node.ToJsonString(DefaultJsonOptions);
     }
@@ -153,10 +156,7 @@ public static class SecretsFileWriter
     public static (int Encrypted, int Plaintext) CountEncryptionStatus(string json)
     {
         // Read-only: comments and trailing commas load, as they do for the daemon.
-        var node = JsonNode.Parse(json, documentOptions: new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
-        if (node is null)
-            return (0, 0);
-
+        var node = ConfigJson.Parse(json, new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
         int encrypted = 0, plaintext = 0;
         CountNode(node, [], ref encrypted, ref plaintext);
         return (encrypted, plaintext);

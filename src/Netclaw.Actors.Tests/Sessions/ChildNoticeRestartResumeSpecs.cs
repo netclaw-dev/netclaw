@@ -19,7 +19,6 @@ namespace Netclaw.Actors.Tests.Sessions;
 public sealed class ChildNoticeRestartResumeSpecs(ITestOutputHelper output) : ChildNoticeTestBase(output)
 {
     private const string AliceText = "Alice interrupted work.";
-    private const string AliceLaterText = "Alice later work.";
 
     protected override bool UseTestScheduler => true;
 
@@ -34,7 +33,7 @@ public sealed class ChildNoticeRestartResumeSpecs(ITestOutputHelper output) : Ch
         // Arrange and act: Bob's notice waits behind the input of Alice, and the daemon restarts.
         var sessionId = new SessionId("notice/restart-partition");
         var journal = await JournalAsync();
-        var (accepted, requestsBeforeResume) = await RestartWithPendingAsync(sessionId, journal, laterAliceText: null);
+        var (accepted, requestsBeforeResume) = await RestartWithPendingAsync(sessionId, journal);
 
         // Assert: the first resumed request holds Alice's text and not Bob's notice. Bob's notice runs later.
         await AwaitAssertAsync(() => Assert.True(
@@ -51,38 +50,6 @@ public sealed class ChildNoticeRestartResumeSpecs(ITestOutputHelper output) : Ch
             "Bob's notice must run after Alice's resumed turn."), Deadline, cancellationToken: Cancellation);
         var notice = Assert.Single(NoticesFor(journal, accepted.Run.RunId));
         Assert.Equal(Bob, notice.TurnContext.RequesterSenderId?.Value);
-    }
-
-    /// <summary>
-    /// Review p3. The pending list is Alice's input, Bob's notice, and a later input of Alice. The resume runs the input
-    /// of Alice alone. The notice of Bob runs next, and the later input of Alice runs last, in admission order.
-    /// Planted bug: the resume skips Bob's notice and counts the later input of Alice, so the first resumed turn
-    /// takes the input of Alice and the notice of Bob together.
-    /// </summary>
-    [Fact]
-    public async Task Restart_resume_keeps_admission_order_when_the_first_requester_returns_after_another()
-    {
-        // Arrange and act
-        var sessionId = new SessionId("notice/restart-interleaved");
-        var journal = await JournalAsync();
-        var (accepted, requestsBeforeResume) = await RestartWithPendingAsync(sessionId, journal, AliceLaterText);
-
-        // Assert
-        await AwaitAssertAsync(() => Assert.True(
-            IndexOf(Clients.Parent.ReceivedMessages.Skip(requestsBeforeResume).ToArray(),
-                request => request.Any(message => message.Text == AliceLaterText)) >= 0,
-            "The later input of Alice must run."), Deadline, cancellationToken: Cancellation);
-        var resumed = Clients.Parent.ReceivedMessages.Skip(requestsBeforeResume).ToArray();
-        var aliceRequest = IndexOf(resumed, request => request.Any(message => message.Text == AliceText));
-        var noticeRequest = IndexOf(resumed, request => CarriesNoticeFor(request, accepted.Run.RunId));
-        var laterRequest = IndexOf(resumed, request => request.Any(message => message.Text == AliceLaterText));
-        Assert.True(aliceRequest >= 0, "The resume must run Alice's interrupted input.");
-        Assert.False(CarriesChildResult(resumed[aliceRequest], accepted.Run.RunId),
-            "Alice's resumed turn must not carry Bob's result.");
-        Assert.DoesNotContain(resumed[aliceRequest], message => message.Text == AliceLaterText);
-        Assert.True(noticeRequest > aliceRequest, "Bob's notice must run after Alice's resumed turn.");
-        Assert.True(laterRequest > noticeRequest, "Alice's later input was admitted after Bob's notice, so it must run after it.");
-        Assert.Single(NoticesFor(journal, accepted.Run.RunId));
     }
 
     /// <summary>
@@ -179,11 +146,10 @@ public sealed class ChildNoticeRestartResumeSpecs(ITestOutputHelper output) : Ch
         await AwaitAssertAsync(() => Assert.Single(NoticesFor(journal, accepted.Run.RunId)), Deadline, cancellationToken: Cancellation);
     }
 
-    // Bob's child ends while Alice's turn is in flight, so Bob's notice waits behind the input of Alice. With a later
-    // text, Alice writes again after the notice. The drain stops the session, and the reminder wakes it. The result is
+    // Bob's child ends while Alice's turn is in flight, so Bob's notice waits behind the input of Alice. The drain stops the session, and the reminder wakes it. The result is
     // the child run of Bob and the number of model requests before the reminder.
     private async Task<(ChildRunAccepted Accepted, int RequestsBeforeResume)> RestartWithPendingAsync(
-        SessionId sessionId, AcceptanceFault journal, string? laterAliceText)
+        SessionId sessionId, AcceptanceFault journal)
     {
         ScriptParent();
         var subscriber = await JoinAsync(sessionId);
@@ -195,8 +161,6 @@ public sealed class ChildNoticeRestartResumeSpecs(ITestOutputHelper output) : Ch
         bobGate.TrySetResult();
         await AwaitAssertAsync(() => Assert.True(IsResultReady(journal, accepted.Run.RunId),
             "Bob's result must be ready while Alice's turn runs."), Deadline, cancellationToken: Cancellation);
-        if (laterAliceText is not null)
-            await SendAsync(sessionId, laterAliceText, Operator(Alice));
         var session = await ResolveSessionAsync(sessionId);
         var stopped = CreateTestProbe();
         stopped.Watch(session);

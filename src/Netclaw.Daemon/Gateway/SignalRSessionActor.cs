@@ -54,10 +54,6 @@ internal sealed class SignalRSessionActor : ReceiveActor, IWithUnboundedStash, I
         Initializing();
     }
 
-    public static Props CreateProps(string entityId, ISessionPipeline pipeline,
-        IHubContext<SessionHub, ISessionHubClient> hubContext)
-        => Props.Create(() => new SignalRSessionActor(entityId, pipeline, hubContext));
-
     private SessionPipelineOptions BuildOptions() => new()
     {
         ChannelType = _channelType

@@ -26,15 +26,26 @@ public sealed class SecurityPolicyDoctorCheckTests : IDisposable
     public void Dispose() => _dir.Dispose();
 
     [Fact]
-    public async Task MissingSecuritySection_IsError()
+    public async Task MissingSecuritySection_ReportsTheStrictDefaults_AsAnEmptySectionDoes()
     {
         WriteConfig(new { configVersion = 1 });
-        var check = new SecurityPolicyDoctorCheck(_paths);
+        var missing = await new SecurityPolicyDoctorCheck(_paths).RunAsync(TestContext.Current.CancellationToken);
+        WriteConfig("""{ "configVersion": 1, "Security": {} }""");
+        var empty = await new SecurityPolicyDoctorCheck(_paths).RunAsync(TestContext.Current.CancellationToken);
 
-        var result = await check.RunAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(DoctorSeverity.Warning, missing.Severity);
+        Assert.Contains("Public with shell Off", missing.Message, StringComparison.Ordinal);
+        Assert.Equal(empty, missing);
+    }
+
+    [Fact]
+    public async Task SecurityThatIsNotAnObject_IsError()
+    {
+        WriteConfig("""{ "configVersion": 1, "Security": "Personal" }""");
+
+        var result = await new SecurityPolicyDoctorCheck(_paths).RunAsync(TestContext.Current.CancellationToken);
 
         Assert.Equal(DoctorSeverity.Error, result.Severity);
-        Assert.Contains("Security section is missing", result.Message);
     }
 
     [Fact]

@@ -25,12 +25,9 @@ public sealed class DiscordStepView : IWizardStepView
     private TextInputNode? _botTokenInput;
     private TextInputNode? _channelIdsInput;
     private SelectionListNode<string>? _dmEnabledList;
-    private IDisposable? _userAccessChoiceList;
     private TextInputNode? _allowedUserIdsInput;
     private IFocusable? _lastFocusedList;
     private TextInputBaseNode? _lastFocusedInput;
-
-    public string StepId => WizardStepIds.Discord;
 
     public ILayoutNode BuildContent(IWizardStepViewModel stepVm, StepViewCallbacks callbacks)
     {
@@ -184,7 +181,6 @@ public sealed class DiscordStepView : IWizardStepView
         var (list, layout) = WizardStepHelpers.BuildUserAccessChoiceSubStep(
             restrict => vm.RestrictToSpecificUsers = restrict, callbacks);
 
-        _userAccessChoiceList = list;
         _lastFocusedList = list;
         _lastFocusedInput = null;
 
@@ -203,7 +199,8 @@ public sealed class DiscordStepView : IWizardStepView
         WizardStepHelpers.SyncInputToViewModel(_allowedUserIdsInput, StageFocusedInput, callbacks);
 
         _allowedUserIdsInput.Submitted
-            .Where(text => !string.IsNullOrWhiteSpace(text))
+            // A text such as "," has no ID, and an empty list admits everyone.
+            .Where(static text => ChannelCsv.ParseCsv(text, trimHash: false).Count > 0)
             .Subscribe(text =>
             {
                 vm.AllowedUserIdsInput = text;
@@ -262,7 +259,6 @@ public sealed class DiscordStepView : IWizardStepView
         _botTokenInput = null;
         _channelIdsInput = null;
         _dmEnabledList = null;
-        _userAccessChoiceList = null;
         _allowedUserIdsInput = null;
     }
 }

@@ -309,7 +309,7 @@ public sealed class SQLiteMemoryRecallCoordinator(
                 if (logger.IsEnabled(LogLevel.Information))
                 {
                     var redactedSources = SecretOutputRedactor.RedactForLogging(string.Join('\n',
-                        [request.Query, .. request.RecentUserMessages, .. request.RecentEntities ?? [], request.ThreadTitle ?? string.Empty]));
+                        [request.Query, .. request.RecentUserMessages, request.ThreadTitle ?? string.Empty]));
                     string LoggedWords(IEnumerable<string> words)
                         => string.Join("|", words.Where(word => redactedSources.Contains(word, StringComparison.OrdinalIgnoreCase)));
 

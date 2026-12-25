@@ -127,7 +127,7 @@ public sealed class SlackThreadBackfillIntegrationTests : TestKit, IAsyncDisposa
             httpClient, new NullContentScanner(), ToolAudienceProfileDefaults.CreateProfiles());
 
         var deps = TestSlackGatewayDeps.Create(
-            Sys, _paths, _replyClient, pipeline,
+            _paths, _replyClient, pipeline,
             options: new SlackChannelOptions
             {
                 Enabled = true,
@@ -206,7 +206,7 @@ public sealed class SlackThreadBackfillIntegrationTests : TestKit, IAsyncDisposa
             httpClient, new NullContentScanner(), ToolAudienceProfileDefaults.CreateProfiles());
 
         var deps = TestSlackGatewayDeps.Create(
-            Sys, _paths, _replyClient, pipeline,
+            _paths, _replyClient, pipeline,
             options: new SlackChannelOptions
             {
                 Enabled = true,
@@ -330,7 +330,7 @@ public sealed class SlackThreadBackfillIntegrationTests : TestKit, IAsyncDisposa
             httpClient, new NullContentScanner(), ToolAudienceProfileDefaults.CreateProfiles());
 
         var deps = TestSlackGatewayDeps.Create(
-            Sys, _paths, _replyClient, pipeline,
+            _paths, _replyClient, pipeline,
             options: new SlackChannelOptions
             {
                 Enabled = true,
@@ -442,7 +442,7 @@ public sealed class SlackThreadBackfillIntegrationTests : TestKit, IAsyncDisposa
             httpClient, new NullContentScanner(), ToolAudienceProfileDefaults.CreateProfiles());
 
         var deps = TestSlackGatewayDeps.Create(
-            Sys, _paths, _replyClient, pipeline,
+            _paths, _replyClient, pipeline,
             options: new SlackChannelOptions
             {
                 Enabled = true,
@@ -540,7 +540,7 @@ public sealed class SlackThreadBackfillIntegrationTests : TestKit, IAsyncDisposa
             httpClient, new NullContentScanner(), ToolAudienceProfileDefaults.CreateProfiles());
 
         var deps = TestSlackGatewayDeps.Create(
-            Sys, _paths, _replyClient, pipeline,
+            _paths, _replyClient, pipeline,
             options: new SlackChannelOptions
             {
                 Enabled = true,
@@ -642,7 +642,7 @@ public sealed class SlackThreadBackfillIntegrationTests : TestKit, IAsyncDisposa
             httpClient, new NullContentScanner(), ToolAudienceProfileDefaults.CreateProfiles());
 
         var deps = TestSlackGatewayDeps.Create(
-            Sys, _paths, _replyClient, pipeline,
+            _paths, _replyClient, pipeline,
             options: new SlackChannelOptions
             {
                 Enabled = true,
@@ -721,7 +721,7 @@ public sealed class SlackThreadBackfillIntegrationTests : TestKit, IAsyncDisposa
             httpClient, new NullContentScanner(), ToolAudienceProfileDefaults.CreateProfiles());
 
         var deps = TestSlackGatewayDeps.Create(
-            Sys, _paths, _replyClient, pipeline,
+            _paths, _replyClient, pipeline,
             options: new SlackChannelOptions
             {
                 Enabled = true,
@@ -857,7 +857,7 @@ public sealed class SlackThreadBackfillIntegrationTests : TestKit, IAsyncDisposa
             httpClient, new NullContentScanner(), profiles);
 
         var deps = TestSlackGatewayDeps.Create(
-            Sys, _paths, _replyClient, pipeline,
+            _paths, _replyClient, pipeline,
             options: new SlackChannelOptions
             {
                 Enabled = true,
@@ -942,7 +942,7 @@ public sealed class SlackThreadBackfillIntegrationTests : TestKit, IAsyncDisposa
             httpClient, new NullContentScanner(), ToolAudienceProfileDefaults.CreateProfiles());
 
         var deps = TestSlackGatewayDeps.Create(
-            Sys, _paths, _replyClient, pipeline,
+            _paths, _replyClient, pipeline,
             options: new SlackChannelOptions
             {
                 Enabled = true,
@@ -1090,7 +1090,6 @@ public sealed class SlackThreadBackfillIntegrationTests : TestKit, IAsyncDisposa
     private sealed class FakeSlackFileHandler : DelegatingHandler
     {
         private int _requestCount;
-        public int RequestCount => _requestCount;
 
         protected override Task<HttpResponseMessage> SendAsync(
             HttpRequestMessage request, CancellationToken cancellationToken)

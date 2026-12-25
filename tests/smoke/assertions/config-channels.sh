@@ -29,7 +29,8 @@ assert_field '(.Slack.AllowedChannelIds | length)' '3' "$config_json" || :
 assert_field '.Slack.AllowedChannelIds[0]' 'C01' "$config_json" || :
 assert_field '.Slack.AllowedChannelIds[1]' 'C02' "$config_json" || :
 assert_field '.Slack.AllowedChannelIds[2]' 'C09' "$config_json" || :
-assert_field '.Slack.DefaultChannelId' 'C01' "$config_json" || :
+# A copy of an allowed channel would keep its access open after an operator removes it.
+assert_field '(.Slack | has("DefaultChannelId"))' 'false' "$config_json" || :
 assert_field '(.Slack.AllowedUserIds | length)' '1' "$config_json" || :
 assert_field '.Slack.AllowedUserIds[0]' 'U09' "$config_json" || :
 assert_field '.Slack.AllowDirectMessages' 'false' "$config_json" || :

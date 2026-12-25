@@ -25,8 +25,6 @@ namespace Netclaw.Actors.Protocol;
 [JsonConverter(typeof(ApprovalOptionKeyJsonConverter))]
 public readonly record struct ApprovalOptionKey(string Value)
 {
-    public static explicit operator ApprovalOptionKey(string value) => new(value);
-
     public override string ToString() => Value;
 }
 

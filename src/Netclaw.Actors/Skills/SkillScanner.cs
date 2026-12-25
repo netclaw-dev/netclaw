@@ -207,19 +207,6 @@ public static partial class SkillScanner
     }
 
     /// <summary>
-    /// Scans the native skills directory and all external sources, merging results.
-    /// Native skills take highest precedence (strict frontmatter-name matching);
-    /// external sources follow config order and use relaxed name matching (trust
-    /// the frontmatter <c>name</c>, since platforms like Claude Code treat it as
-    /// canonical). Duplicate names from lower-precedence sources are logged as
-    /// issues and skipped.
-    /// </summary>
-    public static MergedSkillScanResult ScanAndMerge(
-        string nativeSkillsDirectory,
-        IReadOnlyList<ResolvedExternalSource> externalSources)
-        => ScanAndMerge(nativeSkillsDirectory, Array.Empty<ResolvedExternalSource>(), externalSources);
-
-    /// <summary>
     /// Scans the native skills directory, server feed sources, and external sources,
     /// merging results with three-tier precedence: native &gt; server feeds &gt; external.
     /// Server feed sources are org-managed private skill servers that take precedence

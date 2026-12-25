@@ -7,7 +7,6 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.AI;
-using Microsoft.Extensions.Configuration;
 using Netclaw.Actors.Tools;
 using Netclaw.Cli.Config;
 using Netclaw.Cli.Daemon;
@@ -62,7 +61,7 @@ public sealed class McpGrantAllowListTests : IDisposable
             : new HttpResponseMessage(HttpStatusCode.NotFound));
         var paths = new NetclawPaths(Path.Combine(_dir.Path, Guid.NewGuid().ToString("N")));
         paths.EnsureDirectoriesExist();
-        return new DaemonApi(factory, new ConfigurationBuilder().Build(), paths, DaemonApiTestDependencies.CreateProofProtector(), TimeProvider.System);
+        return new DaemonApi(factory, paths, DaemonApiTestDependencies.CreateProofProtector(), TimeProvider.System);
     }
 
     // The tools the audience can call after the command, by the policy the daemon builds from the file.

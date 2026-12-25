@@ -269,7 +269,6 @@ public sealed class MattermostThreadHistoryFetcherTests : IAsyncLifetime
             scanner ?? new NullContentScanner(),
             options ?? new MattermostChannelOptions(),
             ServerUrl,
-            BotUserId,
             profiles ?? TestMattermostGatewayDeps.DefaultAudienceProfiles,
             modelCapabilities ?? TestMattermostGatewayDeps.DefaultVisionCapableModel,
             NullLogger<MattermostThreadHistoryFetcher>.Instance,

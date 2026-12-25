@@ -188,7 +188,6 @@ static async Task RunAsync(string[] args)
             builder.Services.AddSingleton(TimeProvider.System);
             builder.Services.AddSingleton<DaemonManager>();
             builder.Services.AddTransient<HealthCheckStepViewModel>();
-            builder.Services.AddSingleton<IBrowserAutomationBootstrapper, BrowserAutomationBootstrapper>();
             builder.Services
                 .AddSectionEditor<ProviderStepViewModel>()
                 .AddSectionEditor<IdentityStepViewModel>()
@@ -279,7 +278,7 @@ static async Task RunAsync(string[] args)
                             foreach (var backup in await fixService.ApplyAsync(fixPlan))
                                 backupOutput.WriteLine($"Backed up the original to {backup}");
                         }
-                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
                         {
                             Console.Error.WriteLine($"Error: could not apply the fixes: {ex.Message}");
                             Environment.ExitCode = 1;
@@ -1305,7 +1304,7 @@ static async Task RunConfigEditorAsync(string[] args)
         t.RegisterRoute<ConfigDashboardPage, ConfigDashboardViewModel>("/config");
         t.RegisterRoute<ProviderManagerPage, ProviderManagerViewModel>("/provider");
         t.RegisterRoute<ModelManagerPage, ModelManagerViewModel>("/model");
-        t.RegisterRoute<ChannelsConfigPage, ChannelsConfigViewModel>("/channels");
+        t.RegisterRoute<ChannelsConfigPage, ChannelsConfigViewModel>("/channels", ChannelsConfigPage.RouteBehavior);
         t.RegisterRoute<InboundWebhooksConfigPage, InboundWebhooksConfigViewModel>("/inbound-webhooks");
         t.RegisterRoute<SkillSourcesConfigPage, SkillSourcesConfigViewModel>("/skill-sources");
         t.RegisterRoute<SearchConfigEditorPage, SearchConfigEditorViewModel>("/search", Termina.Pages.NavigationBehavior.PreserveState);
@@ -1605,7 +1604,8 @@ static void WriteDoctorJsonResult(DoctorRunResult result, DoctorFixPlan? fixPlan
             {
                 path = f.FilePath,
                 description = f.Description
-            })
+            }),
+            notApplied = fixPlan?.NotApplied ?? []
         }
     };
 
@@ -1614,6 +1614,9 @@ static void WriteDoctorJsonResult(DoctorRunResult result, DoctorFixPlan? fixPlan
 
 static void WriteDoctorFixPlan(DoctorFixPlan plan, bool dryRun)
 {
+    foreach (var reason in plan.NotApplied)
+        Console.WriteLine($"Not applied: {reason}");
+
     if (!plan.HasChanges)
     {
         Console.WriteLine("No safe autofixes available.");
