@@ -197,37 +197,19 @@ public sealed partial class ReminderManagerActor : ReceiveActor, IWithTimers
     {
         var replyTo = Sender;
 
-        static ReminderSavedResponse ValidationFailure(ReminderId id, string title, string message)
-            => new(
-                id,
-                title,
-                Success: false,
-                NextFire: null,
-                Error: ReminderSaveError.Validation,
-                ErrorMessage: message);
+        static ReminderSavedResponse.Rejected ValidationFailure(ReminderId id, string title, string message)
+            => new(id, title, ReminderSaveError.Validation, message);
 
         if (cmd.Definition is null)
         {
-            replyTo.Tell(new ReminderSavedResponse(
-                new ReminderId("unknown"),
-                "unknown",
-                Success: false,
-                NextFire: null,
-                Error: ReminderSaveError.Validation,
-                ErrorMessage: "Reminder definition is required."));
+            replyTo.Tell(ValidationFailure(new ReminderId("unknown"), "unknown", "Reminder definition is required."));
             return;
         }
 
         var title = cmd.Definition.Title?.Trim() ?? string.Empty;
         if (string.IsNullOrWhiteSpace(title))
         {
-            replyTo.Tell(new ReminderSavedResponse(
-                cmd.Definition.Id,
-                string.Empty,
-                Success: false,
-                NextFire: null,
-                Error: ReminderSaveError.Validation,
-                ErrorMessage: "Reminder title is required."));
+            replyTo.Tell(ValidationFailure(cmd.Definition.Id, string.Empty, "Reminder title is required."));
             return;
         }
 
@@ -247,13 +229,11 @@ public sealed partial class ReminderManagerActor : ReceiveActor, IWithTimers
         if (existing is not null && !CanAccessAudience(cmd.Authorization, existing.Audience))
         {
             LogAudienceDenied("save", id, existing.Audience, cmd.Authorization);
-            replyTo.Tell(new ReminderSavedResponse(
+            replyTo.Tell(new ReminderSavedResponse.Rejected(
                 id,
                 title,
-                Success: false,
-                NextFire: null,
-                Error: ReminderSaveError.NotFound,
-                ErrorMessage: $"Reminder '{id.Value}' was not found."));
+                ReminderSaveError.NotFound,
+                $"Reminder '{id.Value}' was not found."));
             return;
         }
 
@@ -262,13 +242,11 @@ public sealed partial class ReminderManagerActor : ReceiveActor, IWithTimers
         if (existing is null && tombstone is not null && !CanAccessAudience(cmd.Authorization, tombstone.Audience))
         {
             LogAudienceDenied("save", id, tombstone.Audience, cmd.Authorization);
-            replyTo.Tell(new ReminderSavedResponse(
+            replyTo.Tell(new ReminderSavedResponse.Rejected(
                 id,
                 title,
-                Success: false,
-                NextFire: null,
-                Error: ReminderSaveError.NotFound,
-                ErrorMessage: $"Reminder '{id.Value}' was not found."));
+                ReminderSaveError.NotFound,
+                $"Reminder '{id.Value}' was not found."));
             return;
         }
 
@@ -276,23 +254,19 @@ public sealed partial class ReminderManagerActor : ReceiveActor, IWithTimers
         {
             // The id of an ended one-shot is free again: only a definition makes an id exist.
             case ReminderWriteMode.CreateOnly when exists:
-                replyTo.Tell(new ReminderSavedResponse(
+                replyTo.Tell(new ReminderSavedResponse.Rejected(
                     id,
                     title,
-                    Success: false,
-                    NextFire: null,
-                    Error: ReminderSaveError.Conflict,
-                    ErrorMessage: $"Reminder '{id.Value}' already exists."));
+                    ReminderSaveError.Conflict,
+                    $"Reminder '{id.Value}' already exists."));
                 return;
 
             case ReminderWriteMode.Replace when !exists && tombstone is null:
-                replyTo.Tell(new ReminderSavedResponse(
+                replyTo.Tell(new ReminderSavedResponse.Rejected(
                     id,
                     title,
-                    Success: false,
-                    NextFire: null,
-                    Error: ReminderSaveError.NotFound,
-                    ErrorMessage: $"Reminder '{id.Value}' was not found."));
+                    ReminderSaveError.NotFound,
+                    $"Reminder '{id.Value}' was not found."));
                 return;
         }
 
@@ -360,13 +334,9 @@ public sealed partial class ReminderManagerActor : ReceiveActor, IWithTimers
 
             if (!scheduleResult.IsSuccess)
             {
-                replyTo.Tell(new ReminderSavedResponse(
-                    id,
-                    normalized.Title,
-                    Success: false,
-                    NextFire: null,
-                    Error: ReminderSaveError.Validation,
-                    ErrorMessage: scheduleResult.ErrorMessage));
+                // Each ScheduleAttempt.Fail call gives a message, so the throw shows a defect in the manager.
+                replyTo.Tell(ValidationFailure(id, normalized.Title, scheduleResult.ErrorMessage
+                    ?? throw new InvalidOperationException("A failed schedule attempt has no error message.")));
                 return;
             }
 
@@ -401,11 +371,7 @@ public sealed partial class ReminderManagerActor : ReceiveActor, IWithTimers
 
         _log.Info("Saved reminder '{0}' (enabled={1})", normalized.Id, normalized.Enabled);
 
-        replyTo.Tell(new ReminderSavedResponse(
-            id,
-            normalized.Title,
-            Success: true,
-            NextFire: nextFire));
+        replyTo.Tell(new ReminderSavedResponse.Saved(id, normalized.Title, nextFire));
     }
 
     private static ReminderAudienceAuthorizationResult ValidateRequestedAudience(

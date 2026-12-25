@@ -281,37 +281,39 @@ public sealed partial class SetReminderTool : NetclawTool<SetReminderTool.Params
             TimeSpan.FromSeconds(10),
             ct);
 
-        if (!response.Success)
+        return response switch
         {
-            var message = response.ErrorMessage ?? "unknown error";
-            return response.Error == ReminderSaveError.Validation
-                ? $"Error: {message}"
-                : $"Failed to schedule reminder '{args.Name}': {message}";
+            ReminderSavedResponse.Saved saved => DescribeScheduled(saved.NextFire),
+            ReminderSavedResponse.Rejected { Error: ReminderSaveError.Validation } rejected => $"Error: {rejected.Reason}",
+            ReminderSavedResponse.Rejected rejected => $"Failed to schedule reminder '{args.Name}': {rejected.Reason}"
+        };
+
+        string DescribeScheduled(DateTimeOffset? nextFire)
+        {
+            var nextFireStr = FormatTimestamp(nextFire);
+
+            var scheduleDesc = schedule.Type switch
+            {
+                ReminderScheduleType.OneShot => $"Runs once. Next execution: {nextFireStr}. The reminder deletes itself after it runs or after you cancel it.",
+                ReminderScheduleType.Interval => $"Runs every {FormatInterval(schedule.Interval!.Value)}. Next execution: {nextFireStr}.",
+                ReminderScheduleType.Cron => $"Runs {CronScheduleHelper.Describe(schedule.CronExpression!)}. Next execution: {nextFireStr}.",
+                _ => $"Next execution: {nextFireStr}."
+            };
+
+            var deliveryDesc = deliveryKind switch
+            {
+                DeliveryKind.CurrentSession => "Delivery: reply to this session.",
+                DeliveryKind.Channel => $"Delivery: post to {delivery.Transport} target {delivery.Address}.",
+                DeliveryKind.None => "Delivery: none (silent execution).",
+                _ => ""
+            };
+
+            var expiresDesc = expiresAt is not null
+                ? $" Expires: {FormatTimestamp(expiresAt)}."
+                : "";
+
+            return $"Reminder '{args.Name}' scheduled. {scheduleDesc} {deliveryDesc}{expiresDesc} ID: {id.Value}";
         }
-
-        var nextFireStr = FormatTimestamp(response.NextFire);
-
-        var scheduleDesc = schedule.Type switch
-        {
-            ReminderScheduleType.OneShot => $"Runs once. Next execution: {nextFireStr}. The reminder deletes itself after it runs or after you cancel it.",
-            ReminderScheduleType.Interval => $"Runs every {FormatInterval(schedule.Interval!.Value)}. Next execution: {nextFireStr}.",
-            ReminderScheduleType.Cron => $"Runs {CronScheduleHelper.Describe(schedule.CronExpression!)}. Next execution: {nextFireStr}.",
-            _ => $"Next execution: {nextFireStr}."
-        };
-
-        var deliveryDesc = deliveryKind switch
-        {
-            DeliveryKind.CurrentSession => "Delivery: reply to this session.",
-            DeliveryKind.Channel => $"Delivery: post to {delivery.Transport} target {delivery.Address}.",
-            DeliveryKind.None => "Delivery: none (silent execution).",
-            _ => ""
-        };
-
-        var expiresDesc = expiresAt is not null
-            ? $" Expires: {FormatTimestamp(expiresAt)}."
-            : "";
-
-        return $"Reminder '{args.Name}' scheduled. {scheduleDesc} {deliveryDesc}{expiresDesc} ID: {id.Value}";
     }
 
     private static string FormatInterval(TimeSpan interval) => interval.TotalHours switch

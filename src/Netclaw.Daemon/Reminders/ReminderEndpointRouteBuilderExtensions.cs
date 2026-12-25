@@ -179,27 +179,24 @@ public static class ReminderEndpointRouteBuilderExtensions
                 TimeSpan.FromSeconds(10),
                 ct);
 
-            if (!response.Success)
+            return response switch
             {
-                var status = response.Error is ReminderSaveError.Conflict
-                    ? StatusCodes.Status409Conflict
-                    : response.Error is ReminderSaveError.NotFound
-                        ? StatusCodes.Status404NotFound
-                        : StatusCodes.Status400BadRequest;
-
-                return TypedResults.Json(
+                ReminderSavedResponse.Saved saved => TypedResults.Ok(new ReminderImportResponse(
+                    Id: saved.Id.Value,
+                    Title: saved.Title,
+                    NextFire: saved.NextFire,
+                    Message: $"Imported reminder '{saved.Id.Value}'.")),
+                ReminderSavedResponse.Rejected rejected => TypedResults.Json(
                     new ReminderImportErrorResponse(
-                        Error: response.ErrorMessage ?? "Import failed.",
-                        Code: response.Error.ToString(),
-                        Id: response.Id.Value),
-                    statusCode: status);
-            }
-
-            return TypedResults.Ok(new ReminderImportResponse(
-                Id: response.Id.Value,
-                Title: response.Title,
-                NextFire: response.NextFire,
-                Message: $"Imported reminder '{response.Id.Value}'."));
+                        Error: rejected.Reason,
+                        Code: rejected.Error.ToString(),
+                        Id: rejected.Id.Value),
+                    statusCode: rejected.Error is ReminderSaveError.Conflict
+                        ? StatusCodes.Status409Conflict
+                        : rejected.Error is ReminderSaveError.NotFound
+                            ? StatusCodes.Status404NotFound
+                            : StatusCodes.Status400BadRequest)
+            };
         })
         .WithName("ImportReminder")
         .WithSummary("Import a reminder definition with the requested write mode.");
