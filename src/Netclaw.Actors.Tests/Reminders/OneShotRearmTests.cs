@@ -42,7 +42,7 @@ public sealed class OneShotRearmTests : OneShotReminderTestBase
         var replacement = NewOneShot("hourly-check", fireIn: TimeSpan.FromHours(-1));
         var saved = await SaveAsync(replacement);
 
-        Assert.False(saved.Success);
+        Assert.IsType<ReminderSavedResponse.Rejected>(saved);
         Assert.Equal(ReminderScheduleType.Interval, Definitions.Get(series.Id)!.Schedule.Type);
         Assert.True(await IsScheduledAsync(series.Id), "The rejected save removed the schedule of the stored reminder.");
     }
