@@ -56,9 +56,6 @@ public sealed class DiscordStepViewModel : IWizardStepViewModel, IChannelAdapter
     public bool IsApplicable(WizardContext context) => true;
 
     public int CurrentSubStep => _currentSubStep;
-    public int SubStepCount => DiscordEnabled
-        ? (SkipEnableSubStep ? 4 : 5) + (RestrictToSpecificUsers ? 1 : 0)
-        : 1;
 
     public string GetHelpText() => _currentSubStep switch
     {

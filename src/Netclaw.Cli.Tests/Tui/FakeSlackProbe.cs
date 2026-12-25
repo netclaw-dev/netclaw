@@ -18,7 +18,7 @@ public sealed class FakeSlackProbe : ISlackProbe
     /// Defaults to a successful probe.
     /// </summary>
     public SlackProbeResult NextResult { get; set; } = new(
-        true, null, "Test Team", new SlackUserId("U12345"));
+        true, null, "Test Team");
 
     /// <summary>
     /// Number of times <see cref="ProbeAsync"/> has been called.
@@ -34,7 +34,7 @@ public sealed class FakeSlackProbe : ISlackProbe
     /// The result to return from <see cref="ResolveChannelNamesAsync"/>.
     /// Defaults to a successful empty resolution.
     /// </summary>
-    public SlackChannelResolutionResult NextResolutionResult { get; set; } = new(true, null, [], []);
+    public SlackChannelResolutionResult NextResolutionResult { get; set; } = new(null, [], []);
 
     /// <summary>
     /// Number of times <see cref="ResolveChannelNamesAsync"/> has been called.
@@ -117,6 +117,6 @@ public sealed class FakeSlackProbe : ISlackProbe
                 unresolved.Add(name);
         }
 
-        return new SlackChannelResolutionResult(unresolved.Count == 0, null, resolved, unresolved);
+        return new SlackChannelResolutionResult(null, resolved, unresolved);
     }
 }

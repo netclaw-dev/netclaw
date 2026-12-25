@@ -121,8 +121,6 @@ public sealed class SlackConversationActor : ReceiveActor
 
             thread.Forward(new SlackThreadInbound(
                 SessionId: sessionId,
-                ChannelId: message.ChannelId,
-                ThreadTs: threadTs,
                 EventId: message.EventId,
                 TurnId: new Netclaw.Actors.Protocol.TurnId(turnId),
                 SenderId: new Netclaw.Actors.Protocol.SenderId(message.UserId?.Value ?? "slack-user"),

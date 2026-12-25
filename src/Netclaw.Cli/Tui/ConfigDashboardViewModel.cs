@@ -176,7 +176,11 @@ internal sealed class ConfigDashboardStatusReader
     {
         // Read once per call so edits made in sub-editors are reflected on
         // return to the dashboard (no caching = no staleness).
-        var config = ConfigFileHelper.LoadJsonDict(_paths.NetclawConfigPath);
+        var config = ConfigFileHelper.TryLoadJsonDictOrNull(_paths.NetclawConfigPath, out var error);
+        if (error is not null)
+            return "– config error";
+
+        config ??= [];
         return label switch
         {
             "Inference Providers" => ProvidersSummary(config),

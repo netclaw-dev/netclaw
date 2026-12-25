@@ -58,12 +58,12 @@ public sealed class WizardOrchestratorTests : WizardStepTestBase
         // First advance: sub-step 0 → 1 (handled internally)
         Assert.True(orchestrator.GoNext());
         Assert.Equal("a", orchestrator.CurrentStep!.StepId);
-        Assert.Equal(1, orchestrator.CurrentStep.CurrentSubStep);
+        Assert.Equal(1, ((FakeStep)steps[0]).CurrentSubStep);
 
         // Second advance: sub-step 1 → 2
         Assert.True(orchestrator.GoNext());
         Assert.Equal("a", orchestrator.CurrentStep!.StepId);
-        Assert.Equal(2, orchestrator.CurrentStep.CurrentSubStep);
+        Assert.Equal(2, ((FakeStep)steps[0]).CurrentSubStep);
 
         // Third advance: step complete → move to b
         Assert.True(orchestrator.GoNext());
@@ -133,7 +133,7 @@ public sealed class WizardOrchestratorTests : WizardStepTestBase
         // Go back to a — should resume at last sub-step (2)
         Assert.True(orchestrator.GoBack());
         Assert.Equal("a", orchestrator.CurrentStep!.StepId);
-        Assert.Equal(2, orchestrator.CurrentStep.CurrentSubStep);
+        Assert.Equal(2, ((FakeStep)steps[0]).CurrentSubStep);
     }
 
     [Fact]
@@ -148,17 +148,17 @@ public sealed class WizardOrchestratorTests : WizardStepTestBase
         orchestrator.GoNext(); // b sub-step 1
         orchestrator.GoNext(); // b sub-step 2
         Assert.Equal("b", orchestrator.CurrentStep!.StepId);
-        Assert.Equal(2, orchestrator.CurrentStep.CurrentSubStep);
+        Assert.Equal(2, ((FakeStep)steps[1]).CurrentSubStep);
 
         // Go back within b: sub-step 2 → 1
         Assert.True(orchestrator.GoBack());
         Assert.Equal("b", orchestrator.CurrentStep!.StepId);
-        Assert.Equal(1, orchestrator.CurrentStep.CurrentSubStep);
+        Assert.Equal(1, ((FakeStep)steps[1]).CurrentSubStep);
 
         // Go back within b: sub-step 1 → 0
         Assert.True(orchestrator.GoBack());
         Assert.Equal("b", orchestrator.CurrentStep!.StepId);
-        Assert.Equal(0, orchestrator.CurrentStep.CurrentSubStep);
+        Assert.Equal(0, ((FakeStep)steps[1]).CurrentSubStep);
 
         // Go back from b sub-step 0 → previous step a
         Assert.True(orchestrator.GoBack());
@@ -351,7 +351,6 @@ public sealed class WizardOrchestratorTests : WizardStepTestBase
         public bool IsApplicable(WizardContext context) => Applicable;
 
         public int CurrentSubStep => _currentSubStep;
-        public int SubStepCount => _subStepCount;
 
         public void SetSubStepCount(int count) => _subStepCount = count;
 

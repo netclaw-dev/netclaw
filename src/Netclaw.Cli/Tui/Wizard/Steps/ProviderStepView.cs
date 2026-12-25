@@ -47,7 +47,6 @@ public sealed class ProviderStepView : IWizardStepView
         _clipboardService = clipboardService;
     }
 
-    public string StepId => WizardStepIds.Provider;
     public bool ManagesOwnFocusState => (_vm?.CurrentSubStep ?? 0) is 3 or 5 or 6;
 
     public ILayoutNode BuildContent(IWizardStepViewModel stepVm, StepViewCallbacks callbacks)
@@ -63,7 +62,7 @@ public sealed class ProviderStepView : IWizardStepView
             3 => BuildValidation(vm),
             4 => BuildModelSelection(vm, callbacks),
             5 => BuildOAuthDeviceFlow(vm),
-            6 => BuildBrowserOAuthFlow(vm, callbacks),
+            6 => BuildBrowserOAuthFlow(vm),
             7 => BuildGitHubCopilotAuthHost(vm, callbacks),
             8 => BuildGitHubCopilotEnterpriseHost(vm, callbacks),
             9 => BuildGitHubCopilotEnterpriseApiBase(vm, callbacks),
@@ -573,7 +572,7 @@ public sealed class ProviderStepView : IWizardStepView
         return children;
     }
 
-    private ILayoutNode BuildBrowserOAuthFlow(ProviderStepViewModel vm, StepViewCallbacks callbacks)
+    private ILayoutNode BuildBrowserOAuthFlow(ProviderStepViewModel vm)
     {
         _lastFocusedList = null;
         var providerType = vm.SelectedProviderType ?? "unknown";

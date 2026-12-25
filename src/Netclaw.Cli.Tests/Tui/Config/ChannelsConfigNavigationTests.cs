@@ -395,7 +395,7 @@ public sealed class ChannelsConfigNavigationTests : IDisposable
         var slackProbe = new FakeSlackProbe
         {
             NextResolutionResult = new SlackChannelResolutionResult(
-                true, null, [new ResolvedSlackChannel("general", "C100")], [])
+                null, [new ResolvedSlackChannel("general", "C100")], [])
         };
         var discordProbe = new FakeDiscordProbe
         {

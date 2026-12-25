@@ -89,7 +89,6 @@ internal sealed class TelemetryAlertingConfigViewModel : ReactiveViewModel
     }
 
     internal Action<string>? RouteRequested { get; set; }
-    internal bool ShutdownRequestedForTest { get; private set; }
 
     public ReactiveProperty<bool> TelemetryEnabled { get; }
     public ReactiveProperty<string> OtlpEndpointDraft { get; }
@@ -500,7 +499,6 @@ internal sealed class TelemetryAlertingConfigViewModel : ReactiveViewModel
 
     public void RequestQuit()
     {
-        ShutdownRequestedForTest = true;
         Shutdown();
     }
 
@@ -581,7 +579,7 @@ internal sealed class TelemetryAlertingConfigViewModel : ReactiveViewModel
     private static (bool TelemetryEnabled, string OtlpEndpoint, IReadOnlyList<TelemetryWebhookRow> Webhooks) LoadState(NetclawPaths paths)
     {
         var root = ConfigFileHelper.LoadJsonDict(paths.NetclawConfigPath);
-        var telemetry = LoadRawSection(root, "Telemetry");
+        var telemetry = ConfigFileHelper.GetSectionOrNull(root, "Telemetry") ?? [];
         var enabled = ConfigFileHelper.TryGetPathValue(telemetry, "Enabled", out var enabledValue)
             && enabledValue is bool enabledFlag
             && enabledFlag;
@@ -628,15 +626,4 @@ internal sealed class TelemetryAlertingConfigViewModel : ReactiveViewModel
 
     // Lets the constructor name secrets.json, not netclaw.json, when the failure is in secrets.json.
     private sealed class SecretsReadException(Exception inner) : Exception(inner.Message, inner);
-
-    private static Dictionary<string, object> LoadRawSection(Dictionary<string, object> root, string sectionName)
-    {
-        if (!root.TryGetValue(sectionName, out var raw) || raw is null)
-            return [];
-
-        if (raw is JsonElement element)
-            return JsonSerializer.Deserialize<Dictionary<string, object>>(element.GetRawText(), JsonDefaults.ConfigRead) ?? [];
-
-        return raw as Dictionary<string, object> ?? [];
-    }
 }

@@ -23,8 +23,6 @@ internal interface IDaemonHubTransport : IAsyncDisposable
 
 internal sealed class SignalRDaemonHubTransport(HubConnection connection) : IDaemonHubTransport
 {
-    internal static SignalRDaemonHubTransport FromConnection(HubConnection connection) => new(connection);
-
     public static SignalRDaemonHubTransport Create(
         string hubUrl, Func<Task<string?>>? accessTokenProvider, TimeSpan? serverTimeout)
     {

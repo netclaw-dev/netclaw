@@ -28,11 +28,5 @@ public readonly record struct ModelId
     /// <summary>The raw model identifier string.</summary>
     public string Value { get; }
 
-    /// <summary>
-    /// Explicit conversion from the raw model-id string. Routes through the
-    /// validating constructor — there is deliberately no implicit conversion.
-    /// </summary>
-    public static explicit operator ModelId(string value) => new(value);
-
     public override string ToString() => Value;
 }

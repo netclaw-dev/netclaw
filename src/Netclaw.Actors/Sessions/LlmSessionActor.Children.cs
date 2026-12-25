@@ -958,7 +958,7 @@ public sealed partial class LlmSessionActor
             return;
         var result = terminal.Result.Result;
         var findings = SessionToolExecutionPipeline.ReviewChildFindings(run.RunId, run.AgentName,
-            TimeSpan.Zero, result.Findings, _sessionId);
+            TimeSpan.Zero, result.Findings);
         ProcessChildFindings([new CompletedSubAgentRun
         {
             RunId = run.RunId, AgentName = run.AgentName, Completion = result.Completion,

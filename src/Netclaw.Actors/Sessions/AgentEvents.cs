@@ -219,13 +219,8 @@ internal static class AgentEventRenderer
     /// <summary>
     /// Renders the digest of one session. A request with no later resolution is open. With an open request the text
     /// lists the open requests, the answers that no earlier notice gave, and the rules of the pause. With none open,
-    /// the text lists each answer.
-    /// </summary>
-    public static string Render(IReadOnlyList<AgentEvent> events) => Render(events, []);
-
-    /// <summary>
-    /// Renders the digest, and names in the closing notice the reminder fires that waited for the pause. An open
-    /// notice ignores <paramref name="heldFires"/>, because those fires still wait.
+    /// the text lists each answer, and names the reminder fires that waited for the pause. An open notice ignores
+    /// <paramref name="heldFires"/>, because those fires still wait.
     /// </summary>
     public static string Render(IReadOnlyList<AgentEvent> events, IReadOnlyList<ReminderFireKey> heldFires)
     {

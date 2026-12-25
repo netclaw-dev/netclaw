@@ -84,7 +84,7 @@ public sealed class DaemonApiAuthenticationTests : IDisposable
                     new PairingCodeResultDto("ABCD-EFGH", expiresAt));
             });
         var protector = DaemonApiTestDependencies.CreateProofProtector();
-        var api = new DaemonApi(factory, new ConfigurationBuilder().Build(), _paths, protector, TimeProvider.System);
+        var api = new DaemonApi(factory, _paths, protector, TimeProvider.System);
 
         var result = await api.RequestPairingCodeAsync(TestContext.Current.CancellationToken);
 
@@ -128,7 +128,7 @@ public sealed class DaemonApiAuthenticationTests : IDisposable
             });
         });
         var protector = DaemonApiTestDependencies.CreateProofProtector();
-        var api = new DaemonApi(factory, new ConfigurationBuilder().Build(), _paths, protector, TimeProvider.System);
+        var api = new DaemonApi(factory, _paths, protector, TimeProvider.System);
 
         var result = await api.ReadProviderOAuthResultAsync("flow-state", TestContext.Current.CancellationToken);
 
@@ -166,7 +166,7 @@ public sealed class DaemonApiAuthenticationTests : IDisposable
                 Headers = { Location = new Uri("https://remote.example.test/capture") },
             };
         });
-        var api = new DaemonApi(factory, new ConfigurationBuilder().Build(), _paths, DaemonApiTestDependencies.CreateProofProtector(), TimeProvider.System);
+        var api = new DaemonApi(factory, _paths, DaemonApiTestDependencies.CreateProofProtector(), TimeProvider.System);
 
         var result = await api.RequestPairingCodeAsync(TestContext.Current.CancellationToken);
 
@@ -510,7 +510,6 @@ public sealed class DaemonApiAuthenticationTests : IDisposable
         HttpRequestMessage? captured = null;
         var api = new DaemonApi(
             new FakeHttpClientFactory(request => { captured = request; return new HttpResponseMessage(HttpStatusCode.OK); }),
-            new ConfigurationBuilder().Build(),
             _paths,
             DaemonApiTestDependencies.CreateProofProtector(),
             TimeProvider.System);
@@ -530,7 +529,7 @@ public sealed class DaemonApiAuthenticationTests : IDisposable
         ClientConfigFile.WriteEndpoint(_paths, endpoint);
         var configuration = new ConfigurationBuilder().Build();
 
-        return new DaemonApi(new FakeHttpClientFactory(handler), configuration, _paths, DaemonApiTestDependencies.CreateProofProtector(), TimeProvider.System);
+        return new DaemonApi(new FakeHttpClientFactory(handler), _paths, DaemonApiTestDependencies.CreateProofProtector(), TimeProvider.System);
     }
 
     private void WriteDeviceToken(string token)

@@ -369,7 +369,6 @@ public sealed class HeadlessAsyncChildEndToEndTests : IAsyncDisposable
             [],
             new FixedWorkingContext(),
             TimeProvider.System,
-            paths,
             storage));
         builder.Services.AddSingleton(new SessionToolServices(
             new DispatchingToolExecutor(registry, policy, null, NullLogger<DispatchingToolExecutor>.Instance),

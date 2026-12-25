@@ -398,7 +398,6 @@ public sealed class HeadlessTurnErrorCategoryEndToEndTests : IAsyncDisposable
             [],
             new FixedWorkingContext(),
             TimeProvider.System,
-            paths,
             storage));
         // A tool batch needs the effective trust context of the turn. A Personal posture narrows nothing.
         var trust = new TrustContextDeriver(new EffectivePolicyDefaults(DeploymentPosture.Personal,

@@ -89,7 +89,7 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
 
         var result = validator.Validate(model);
 
-        var issue = Assert.Single(result.IssuesFor(ChannelsEditorFieldPaths.SlackBotToken));
+        var issue = Assert.Single(result.Issues, issue => issue.FieldId == ChannelsEditorFieldPaths.SlackBotToken);
         Assert.Equal(ChannelsEditorValidationMessages.SlackBotTokenPrefix, issue.Message);
     }
 
@@ -406,7 +406,7 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
             WriteAllChannelSecrets();
         using var vm = CreateViewModel(slackProbe: new FakeSlackProbe
         {
-            NextResolutionResult = new SlackChannelResolutionResult(false, "token_revoked", [], [])
+            NextResolutionResult = new SlackChannelResolutionResult("token_revoked", [], [])
         });
 
         await AddChannel(vm, ChannelType.Slack, "C222, typed-name");
@@ -830,7 +830,7 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
         WriteAllChannelSecrets();
         using var vm = CreateViewModel(slackProbe: new FakeSlackProbe
         {
-            NextResolutionResult = new SlackChannelResolutionResult(false, "token_revoked", [], [])
+            NextResolutionResult = new SlackChannelResolutionResult("token_revoked", [], [])
         });
 
         await AddChannel(vm, ChannelType.Slack, "C222");
@@ -2244,7 +2244,6 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
         var slackProbe = new FakeSlackProbe
         {
             NextResolutionResult = new SlackChannelResolutionResult(
-                true,
                 null,
                 [new ResolvedSlackChannel("general", "C100")],
                 [])
@@ -2311,7 +2310,6 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
         var slackProbe = new FakeSlackProbe
         {
             NextResolutionResult = new SlackChannelResolutionResult(
-                true,
                 null,
                 [new ResolvedSlackChannel("general", "C100")],
                 [])
@@ -2439,7 +2437,7 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
             """);
         var slackProbe = new FakeSlackProbe
         {
-            NextResolutionResult = new SlackChannelResolutionResult(false, null, [], ["C0B9JCJASP3"])
+            NextResolutionResult = new SlackChannelResolutionResult(null, [], ["C0B9JCJASP3"])
         };
         using var vm = CreateViewModel(slackProbe: slackProbe);
 
@@ -2639,7 +2637,6 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
         var slackProbe = new FakeSlackProbe
         {
             NextResolutionResult = new SlackChannelResolutionResult(
-                true,
                 null,
                 [new ResolvedSlackChannel("netclaw-support", "C09")],
                 [])
@@ -2669,7 +2666,6 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
         var slackProbe = new FakeSlackProbe
         {
             NextResolutionResult = new SlackChannelResolutionResult(
-                true,
                 null,
                 [new ResolvedSlackChannel("dm-collision", "dm")],
                 [])
@@ -2696,7 +2692,7 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
         WriteChannelSecrets();
         var slackProbe = new FakeSlackProbe
         {
-            NextResolutionResult = new SlackChannelResolutionResult(false, null, [], ["ghost"])
+            NextResolutionResult = new SlackChannelResolutionResult(null, [], ["ghost"])
         };
         using var vm = CreateViewModel(slackProbe: slackProbe);
         vm.OpenAdapterManagement(ChannelType.Slack);
@@ -2900,7 +2896,6 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
         var slackProbe = new FakeSlackProbe
         {
             NextResolutionResult = new SlackChannelResolutionResult(
-                true,
                 null,
                 [new ResolvedSlackChannel("netclaw-support", "C09")],
                 [])
@@ -2986,7 +2981,7 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
             ChannelType.Slack,
             "openclaw, fake-channel",
             new SlackChannelResolutionResult(
-                false, null, [new ResolvedSlackChannel("openclaw", "C99")], ["fake-channel"]),
+                null, [new ResolvedSlackChannel("openclaw", "C99")], ["fake-channel"]),
             "#fake-channel"
         },
         {
@@ -3044,7 +3039,7 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
     // persist nothing — not even the resolved channels or token. Holds for all three adapters.
     public static TheoryData<ChannelType, string, object, string> ProbeFailureCases { get; } = new()
     {
-        { ChannelType.Slack, "openclaw", new SlackChannelResolutionResult(false, "invalid_auth", [], []), "invalid_auth" },
+        { ChannelType.Slack, "openclaw", new SlackChannelResolutionResult("invalid_auth", [], []), "invalid_auth" },
         { ChannelType.Discord, "987654321", new DiscordChannelResolutionResult(false, "Unauthorized", [], []), "Unauthorized" },
         { ChannelType.Mattermost, "bogus", new MattermostChannelResolutionResult(false, "connection refused", [], []), "connection refused" }
     };
@@ -3153,7 +3148,6 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
         var slackProbe = new FakeSlackProbe
         {
             NextResolutionResult = new SlackChannelResolutionResult(
-                true,
                 null,
                 [new ResolvedSlackChannel("general", "C01")],
                 [])
@@ -3278,7 +3272,6 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
         {
             ReleaseResolve = gate.Task, // park the probe in flight until we release it
             NextResolutionResult = new SlackChannelResolutionResult(
-                true,
                 null,
                 [new ResolvedSlackChannel("general", "C01"), new ResolvedSlackChannel("netclaw-test", "C99")],
                 [])
@@ -3379,7 +3372,6 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
         var slackProbe = new FakeSlackProbe
         {
             NextResolutionResult = new SlackChannelResolutionResult(
-                true,
                 null,
                 [new ResolvedSlackChannel("general", "C01"), new ResolvedSlackChannel("netclaw-test", "C99")],
                 [])
@@ -3415,7 +3407,6 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
         var slackProbe = new FakeSlackProbe
         {
             NextResolutionResult = new SlackChannelResolutionResult(
-                true,
                 null,
                 [
                     new ResolvedSlackChannel("general", "C01"),
@@ -3510,7 +3501,6 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
         var slackProbe = new FakeSlackProbe
         {
             NextResolutionResult = new SlackChannelResolutionResult(
-                false,
                 null,
                 [new ResolvedSlackChannel("openclaw", "C77")],
                 ["netclaw-test", "fake-channel"])
@@ -3556,7 +3546,7 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
     {
         ChannelType.Slack => CreateViewModel(slackProbe: new FakeSlackProbe
         {
-            NextResolutionResult = new SlackChannelResolutionResult(true, null, [new ResolvedSlackChannel(name, id)], [])
+            NextResolutionResult = new SlackChannelResolutionResult(null, [new ResolvedSlackChannel(name, id)], [])
         }),
         ChannelType.Discord => CreateViewModel(discordProbe: new FakeDiscordProbe
         {
@@ -3574,7 +3564,7 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
     {
         ChannelType.Slack => CreateViewModel(slackProbe: new FakeSlackProbe
         {
-            NextResolutionResult = new SlackChannelResolutionResult(false, null, [], [name])
+            NextResolutionResult = new SlackChannelResolutionResult(null, [], [name])
         }),
         ChannelType.Discord => CreateViewModel(discordProbe: new FakeDiscordProbe
         {
@@ -3592,7 +3582,7 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
     {
         ChannelType.Slack => CreateViewModel(slackProbe: new FakeSlackProbe
         {
-            NextResolutionResult = new SlackChannelResolutionResult(false, error, [], [name])
+            NextResolutionResult = new SlackChannelResolutionResult(error, [], [name])
         }),
         ChannelType.Discord => CreateViewModel(discordProbe: new FakeDiscordProbe
         {

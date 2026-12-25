@@ -1069,7 +1069,6 @@ public sealed class McpClientManagerLifecycleTests
             Registry = new ToolRegistry();
             var dependencies = McpManagerTestDependencies.Create();
             SkillRegistry = dependencies.SkillRegistry;
-            SkillIndex = dependencies.SkillIndex;
             Logger = new RecordingLogger<McpClientManager>();
             Manager = new McpClientManager(
                 serverEntries,
@@ -1099,8 +1098,6 @@ public sealed class McpClientManagerLifecycleTests
         public ToolRegistry Registry { get; }
 
         public SkillRegistry SkillRegistry { get; }
-
-        public SkillIndexContextLayer SkillIndex { get; }
 
         public RecordingLogger<McpClientManager> Logger { get; }
 

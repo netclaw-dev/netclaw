@@ -612,8 +612,6 @@ public sealed class ChildParkSpecs(ITestOutputHelper output) : ChildParkTestBase
         public string GrantCategory => "builtin";
         public JsonElement ParameterSchema => default;
         public AITool ToAITool() => AIFunctionFactory.Create((string Path) => Path, Name, Description);
-        public Task<string> ExecuteAsync(IDictionary<string, object?>? arguments, CancellationToken ct = default)
-            => throw new InvalidOperationException("This test requires invocation authority.");
 
         public Task<string> ExecuteAsync(IDictionary<string, object?>? arguments, ToolInvocationContext context,
             CancellationToken ct = default)

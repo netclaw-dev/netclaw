@@ -140,7 +140,6 @@ public sealed class SlackAttachmentIngressVisionTests : TestKit, IAsyncDisposabl
         var deps = new SlackGatewayDependencies(
             Pipeline: pipeline,
             IngressGate: null,
-            ActorSystem: Sys,
             TimeProvider: TimeProvider.System,
             Options: options ?? new SlackChannelOptions
             {

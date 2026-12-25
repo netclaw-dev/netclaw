@@ -76,9 +76,6 @@ internal sealed class McpOAuthFlowBroker : IDisposable
         }
     }
 
-    public McpOAuthFlowStatus GetStatus(McpServerName serverName)
-        => GetLatestStatus(serverName).Status;
-
     public McpOAuthFlowTerminal GetLatestStatus(McpServerName serverName)
     {
         lock (_sync)

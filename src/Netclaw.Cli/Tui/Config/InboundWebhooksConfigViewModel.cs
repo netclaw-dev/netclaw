@@ -35,7 +35,6 @@ internal sealed class InboundWebhooksConfigViewModel : ReactiveViewModel
     }
 
     internal Action<string>? RouteRequested { get; set; }
-    internal bool ShutdownRequestedForTest { get; private set; }
 
     public ReactiveProperty<bool> Enabled { get; }
     public ReactiveProperty<string> TimeoutDraft { get; }
@@ -152,7 +151,6 @@ internal sealed class InboundWebhooksConfigViewModel : ReactiveViewModel
 
     public void RequestQuit()
     {
-        ShutdownRequestedForTest = true;
         Shutdown();
     }
 

@@ -557,7 +557,6 @@ internal sealed class DiscordNetGatewayLifecycleActor :
             RequesterSenderId: requesterSenderId is not null
                 ? new DiscordUserId(requesterSenderId)
                 : null,
-            ReceivedAt: TimeProvider.GetUtcNow(),
             PromptMessageId: promptMessageId,
             ReplyChannelId: new DiscordReplyChannelId(replyChannelId));
 

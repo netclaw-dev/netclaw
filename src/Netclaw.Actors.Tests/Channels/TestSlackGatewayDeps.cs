@@ -3,7 +3,6 @@
 //      Copyright (C) 2026 - 2026 Petabridge, LLC <https://petabridge.com>
 // </copyright>
 // -----------------------------------------------------------------------
-using Akka.Actor;
 using Netclaw.Actors.Channels;
 using Netclaw.Configuration;
 using Netclaw.Actors.Tests.Channels.TestHelpers;
@@ -52,7 +51,6 @@ internal static class TestSlackGatewayDeps
     /// accepts images. Each test passes its admission, audience, and content-safety inputs.
     /// </summary>
     public static SlackGatewayDependencies Create(
-        ActorSystem actorSystem,
         NetclawPaths paths,
         ISlackReplyClient replyClient,
         ISessionPipeline pipeline,
@@ -67,7 +65,6 @@ internal static class TestSlackGatewayDeps
         => new(
             Pipeline: pipeline,
             IngressGate: ingressGate,
-            ActorSystem: actorSystem,
             TimeProvider: TimeProvider.System,
             Options: options,
             BotUserId: new SlackUserId("UBOT"),

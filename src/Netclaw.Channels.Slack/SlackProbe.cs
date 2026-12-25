@@ -14,8 +14,7 @@ namespace Netclaw.Channels.Slack;
 public sealed record SlackProbeResult(
     bool Success,
     string? ErrorMessage,
-    string? TeamName,
-    SlackUserId? BotUserId);
+    string? TeamName);
 
 /// <summary>
 /// A Slack channel resolved from a user-provided name to its API ID.
@@ -27,7 +26,6 @@ public sealed record ResolvedSlackChannel(string Name, string Id);
 /// via the <c>conversations.list</c> API.
 /// </summary>
 public sealed record SlackChannelResolutionResult(
-    bool Success,
     string? ErrorMessage,
     IReadOnlyList<ResolvedSlackChannel> Resolved,
     IReadOnlyList<string> Unresolved);
@@ -82,26 +80,24 @@ public sealed class SlackProbe : ISlackProbe
             if (ok)
             {
                 var team = root.TryGetProperty("team", out var teamProp) ? teamProp.GetString() : null;
-                var userId = root.TryGetProperty("user_id", out var userProp) ? userProp.GetString() : null;
-                return new SlackProbeResult(true, null, team,
-                    userId is not null ? new SlackUserId(userId) : null);
+                return new SlackProbeResult(true, null, team);
             }
 
             var error = root.TryGetProperty("error", out var errProp) ? errProp.GetString() : "unknown_error";
-            return new SlackProbeResult(false, MapSlackError(error), null, null);
+            return new SlackProbeResult(false, MapSlackError(error), null);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
             return new SlackProbeResult(false,
-                "Connection timed out after 10 seconds. Check your network connection.", null, null);
+                "Connection timed out after 10 seconds. Check your network connection.", null);
         }
         catch (OperationCanceledException)
         {
-            return new SlackProbeResult(false, "Validation cancelled.", null, null);
+            return new SlackProbeResult(false, "Validation cancelled.", null);
         }
         catch (HttpRequestException ex)
         {
-            return new SlackProbeResult(false, $"Connection failed: {ex.Message}", null, null);
+            return new SlackProbeResult(false, $"Connection failed: {ex.Message}", null);
         }
     }
 
@@ -116,7 +112,7 @@ public sealed class SlackProbe : ISlackProbe
             .ToList();
 
         if (normalized.Count == 0)
-            return new SlackChannelResolutionResult(true, null, [], []);
+            return new SlackChannelResolutionResult(null, [], []);
 
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeoutCts.CancelAfter(ChannelResolveTimeout);
@@ -147,7 +143,7 @@ public sealed class SlackProbe : ISlackProbe
                 if (!ok)
                 {
                     var error = root.TryGetProperty("error", out var errProp) ? errProp.GetString() : "unknown_error";
-                    return new SlackChannelResolutionResult(false, MapSlackError(error), resolved, remaining.ToList());
+                    return new SlackChannelResolutionResult(MapSlackError(error), resolved, remaining.ToList());
                 }
 
                 if (root.TryGetProperty("channels", out var channels))
@@ -200,21 +196,19 @@ public sealed class SlackProbe : ISlackProbe
             } while (cursor is not null);
 
             return new SlackChannelResolutionResult(
-                remaining.Count == 0, null, resolved, remaining.ToList());
+                null, resolved, remaining.ToList());
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
-            return new SlackChannelResolutionResult(false,
-                "Channel lookup timed out after 30 seconds.", resolved, remaining.ToList());
+            return new SlackChannelResolutionResult("Channel lookup timed out after 30 seconds.", resolved, remaining.ToList());
         }
         catch (OperationCanceledException)
         {
-            return new SlackChannelResolutionResult(false, "Channel lookup cancelled.", resolved, remaining.ToList());
+            return new SlackChannelResolutionResult("Channel lookup cancelled.", resolved, remaining.ToList());
         }
         catch (HttpRequestException ex)
         {
-            return new SlackChannelResolutionResult(false,
-                $"Channel lookup failed: {ex.Message}", resolved, remaining.ToList());
+            return new SlackChannelResolutionResult($"Channel lookup failed: {ex.Message}", resolved, remaining.ToList());
         }
     }
 

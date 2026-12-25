@@ -68,12 +68,6 @@ public sealed class MattermostStepViewModel : IWizardStepViewModel, IChannelAdap
 
     public int CurrentSubStep => _currentSubStep;
 
-    // Sub-steps when enabled: server URL, bot token, channel IDs, DM enabled,
-    // user access choice, callback URL (+ allowed user IDs when restricting).
-    public int SubStepCount => MattermostEnabled
-        ? (SkipEnableSubStep ? 6 : 7) + (RestrictToSpecificUsers ? 1 : 0)
-        : 1;
-
     public string GetHelpText() => _currentSubStep switch
     {
         0 => "  Enable Mattermost to connect Netclaw with a bot token.",

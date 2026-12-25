@@ -84,7 +84,6 @@ public sealed partial class SessionModelContextTests
         DiscoveredToolCache? discoveredTools = null,
         SessionToolServices? tools = null)
     {
-        var paths = new NetclawPaths(Path.Combine(AppContext.BaseDirectory, "model-context-tests"));
         var storage = TestSessionStorageResolver.Instance.Resolve(SessionId);
         var services = new SessionServices(
             new UnexpectedChatClientProvider(),
@@ -92,7 +91,6 @@ public sealed partial class SessionModelContextTests
             [],
             snapshots ?? new ImmediateSnapshotProvider(),
             TimeProvider.System,
-            paths,
             TestSessionStorageResolver.Instance);
         return new SessionModelContext(
             SessionId,

@@ -390,7 +390,7 @@ public sealed class DiscordFileFlowIntegrationTests : TestKit, IAsyncDisposable
             }
             else
             {
-                result = DiscordPostResult.Default;
+                result = new DiscordPostResult();
             }
 
             return Task.FromResult(result);

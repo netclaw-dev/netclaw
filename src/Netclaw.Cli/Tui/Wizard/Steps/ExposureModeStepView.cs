@@ -36,7 +36,6 @@ public sealed class ExposureModeStepView : IWizardStepView
 
     private ActiveSelectionList<SelectionOption<ExposureMode>>? _modeList;
     private SelectionListNode<string>? _confirmList;
-    private IDisposable? _webhookList;
     private TextInputNode? _hostInput;
     private TextInputNode? _trustedProxiesInput;
     private IFocusable? _lastFocusedList;
@@ -47,8 +46,6 @@ public sealed class ExposureModeStepView : IWizardStepView
     // ClearFocusState (i.e. when navigating away from this wizard step).
     private string? _hostInputError;
     private string? _trustedProxiesInputError;
-
-    public string StepId => WizardStepIds.ExposureMode;
 
     public ILayoutNode BuildContent(IWizardStepViewModel stepVm, StepViewCallbacks callbacks)
     {
@@ -69,9 +66,6 @@ public sealed class ExposureModeStepView : IWizardStepView
         if (vm.IsReverseProxy && vm.CurrentSubStep == vm.NoticeSubStep)
             return BuildReverseProxyNotice(vm, callbacks);
 
-        if (vm.CurrentSubStep == vm.WebhookSubStep)
-            return BuildWebhookToggle(vm, callbacks);
-
         return BuildConfirmation(vm, callbacks);
     }
 
@@ -81,7 +75,6 @@ public sealed class ExposureModeStepView : IWizardStepView
         _lastFocusedList = null;
         _lastFocusedInput = null;
         _confirmList = null;
-        _webhookList = null;
         _hostInput = null;
         _trustedProxiesInput = null;
 
@@ -281,7 +274,7 @@ public sealed class ExposureModeStepView : IWizardStepView
         {
             ExposureMode.TailscaleFunnel => BuildTailscaleFunnelWarning(callbacks),
             ExposureMode.CloudflareTunnel => BuildCloudflareTunnelWarning(callbacks),
-            _ => BuildTailscaleServeNotice(vm, callbacks)
+            _ => BuildTailscaleServeNotice(callbacks)
         };
     }
 
@@ -335,7 +328,7 @@ public sealed class ExposureModeStepView : IWizardStepView
         return layout.WithSpacing(1).WithChild(_confirmList);
     }
 
-    private ILayoutNode BuildTailscaleServeNotice(ExposureModeStepViewModel vm, StepViewCallbacks callbacks)
+    private ILayoutNode BuildTailscaleServeNotice(StepViewCallbacks callbacks)
     {
         _confirmList = Layouts.SelectionList("Got it — continue")
             .WithMode(SelectionMode.Single)
@@ -358,39 +351,6 @@ public sealed class ExposureModeStepView : IWizardStepView
             ],
             confirmation: _confirmList,
             titleColor: Color.Cyan);
-    }
-
-    private ILayoutNode BuildWebhookToggle(ExposureModeStepViewModel vm, StepViewCallbacks callbacks)
-    {
-        var disableOption = new SelectionOption<bool>(false, "No — do not accept inbound webhooks (default)");
-        var enableOption = new SelectionOption<bool>(true, "Yes — accept inbound webhook requests");
-
-        var webhookList = Layouts.SelectionList<SelectionOption<bool>>(
-                [disableOption, enableOption], static o => o.ToString())
-            .WithMode(SelectionMode.Single)
-            .WithHighlightColors(Color.Black, Color.Cyan);
-
-        _webhookList = webhookList;
-        webhookList.OnFocused();
-        _lastFocusedList = webhookList;
-        _lastFocusedInput = null;
-
-        webhookList.SelectionConfirmed
-            .Subscribe(selected =>
-            {
-                if (selected.Count > 0)
-                {
-                    vm.WebhooksEnabled = selected[0].Value;
-                    callbacks.AdvanceStep();
-                }
-            })
-            .DisposeWith(callbacks.Subscriptions);
-
-        return WorkflowViewComponents.BuildSelectionScreen(
-            heading: "Should this daemon accept inbound webhooks?",
-            selector: webhookList,
-            supportText: "Inbound webhooks let external services trigger autonomous runs via HTTP POST.\nThis is separate from outbound notification webhooks.",
-            supportColor: Color.BrightBlack);
     }
 
     private static string FormatServingUrl(string host)
@@ -436,7 +396,6 @@ public sealed class ExposureModeStepView : IWizardStepView
         _lastFocusedInput = null;
         _modeList = null;
         _confirmList = null;
-        _webhookList = null;
         _hostInput = null;
         _trustedProxiesInput = null;
         _hostInputError = null;

@@ -356,9 +356,6 @@ internal static class DiscordApprovalPromptBuilder
     internal static string BuildButtonValue(ToolInteractionRequest request, ToolInteractionOption option)
         => ApprovalButtonValueCodec.Encode(request, option);
 
-    internal static bool TryParseButtonValue(string? value, out string? callId, out string? selectedKey, out string? requesterSenderId)
-        => ApprovalButtonValueCodec.TryDecode(value, out callId, out selectedKey, out requesterSenderId);
-
     private static DiscordButtonStyle GetButtonStyle(string optionKey)
     {
         if (ApprovalOptionKeys.IsDangerStyled(optionKey))

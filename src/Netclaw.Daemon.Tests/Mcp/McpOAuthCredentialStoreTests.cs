@@ -4,6 +4,7 @@
 // </copyright>
 // -----------------------------------------------------------------------
 using System.Text;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using ModelContextProtocol.Authentication;
@@ -58,6 +59,39 @@ public sealed class McpOAuthCredentialStoreTests : IDisposable
         var restarted = CreateStore(paths).GetActiveForTests(ServerName);
         Assert.Equal("refreshed", restarted?.AccessToken.Value);
         Assert.Equal("rotated-refresh", restarted?.RefreshToken?.Value);
+    }
+
+    [Fact]
+    public async Task RecordUnderAnotherLetterCaseLoadsAndIsReplaced()
+    {
+        var paths = Paths();
+        await PublishStaticAsync(CreateStore(paths), "first-access", "first-refresh");
+        var json = File.ReadAllText(paths.SecretsPath);
+        var camelCase = char.ToLowerInvariant(McpOAuthCredentialStore.SectionKey[0]) + McpOAuthCredentialStore.SectionKey[1..];
+        File.WriteAllText(paths.SecretsPath, json.Replace(McpOAuthCredentialStore.SectionKey, camelCase, StringComparison.Ordinal));
+
+        var store = CreateStore(paths);
+        Assert.Equal("first-access", store.GetActiveForTests(ServerName)?.AccessToken.Value);
+        await PublishStaticAsync(store, "second-access", "second-refresh");
+
+        // The daemon refuses a file with two spellings of one key.
+        new ConfigurationBuilder().AddNetclawJsonFile(paths.SecretsPath).Build();
+        Assert.Equal("second-access", CreateStore(paths).GetActiveForTests(ServerName)?.AccessToken.Value);
+    }
+
+    [Fact]
+    public async Task TokensOfAServerWhoseNameChangedLetterCaseSurviveARestart()
+    {
+        var paths = Paths();
+        await PublishStaticAsync(CreateStore(paths), "first-access", "first-refresh");
+        var json = File.ReadAllText(paths.SecretsPath);
+        var older = $"\"{ServerName.Value.ToUpperInvariant()}\"";
+        File.WriteAllText(paths.SecretsPath, json.Replace($"\"{ServerName.Value}\"", older, StringComparison.Ordinal));
+        Assert.Contains(older, File.ReadAllText(paths.SecretsPath), StringComparison.Ordinal);
+
+        await PublishStaticAsync(CreateStore(paths), "second-access", "second-refresh");
+
+        Assert.Equal("second-access", CreateStore(paths).GetActiveForTests(ServerName)?.AccessToken.Value);
     }
 
     [Fact]

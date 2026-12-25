@@ -278,16 +278,22 @@ public sealed class RecoveredApprovalLogTests : ApprovalWaitTestBase
     {
         var logs = CreateTestProbe("approval-log-reader");
         Sys.EventStream.Subscribe(logs.Ref, typeof(Info));
+        // Recovery can publish TurnCompleted before the first subscriber joins. The session does not replay it.
+        var noticeTurn = runsNoticeTurn ? HoldTheNoticeTurnOfTheEndedRun() : null;
         try
         {
             var subscriber = await JoinNewSubscriberAsync(sessionId);
             await AssertNoApprovalRequestBeforeJoinLineAsync(logs, subscriber);
-            if (runsNoticeTurn)
+            if (noticeTurn is not null)
+            {
+                noticeTurn.TrySetResult();
                 await ExpectTurnsAsync(subscriber, 1);
+            }
             await AssertNoApprovalRequestBeforeJoinLineAsync(logs, await JoinNewSubscriberAsync(sessionId));
         }
         finally
         {
+            noticeTurn?.TrySetResult();
             Sys.EventStream.Unsubscribe(logs.Ref);
         }
     }

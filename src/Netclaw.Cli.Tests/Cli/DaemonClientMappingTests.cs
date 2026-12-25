@@ -38,7 +38,7 @@ public sealed class DaemonClientMappingTests
 
         var json = JsonSerializer.Serialize(SessionOutputDtoMapper.ToDto(original), JsonSerializerOptions.Web);
         var dto = JsonSerializer.Deserialize<SessionOutputDto>(json, JsonSerializerOptions.Web);
-        var result = Assert.IsType<CompactionOutput>(DaemonClient.FromDto(Assert.IsType<SessionOutputDto>(dto)));
+        var result = Assert.IsType<CompactionOutput>(SessionOutputDtoMapper.FromDto(Assert.IsType<SessionOutputDto>(dto)));
 
         Assert.Equal(original, result);
     }
@@ -53,7 +53,7 @@ public sealed class DaemonClientMappingTests
         Assert.Null(dto.Summarized);
         Assert.Null(dto.ToolResultsCleared);
 
-        var result = Assert.IsType<CompactionOutput>(DaemonClient.FromDto(dto));
+        var result = Assert.IsType<CompactionOutput>(SessionOutputDtoMapper.FromDto(dto));
         Assert.Equal(7, result.MessagesBefore);
         Assert.Equal(2, result.MessagesAfter);
         Assert.False(result.Summarized);
@@ -91,7 +91,7 @@ public sealed class DaemonClientMappingTests
             Text = "hel"
         };
 
-        var output = DaemonClient.FromDto(dto);
+        var output = SessionOutputDtoMapper.FromDto(dto);
 
         var delta = Assert.IsType<TextDeltaOutput>(output);
         Assert.Equal("signalr/test", delta.SessionId.Value);
@@ -111,7 +111,7 @@ public sealed class DaemonClientMappingTests
             Result = "ok"
         };
 
-        var output = DaemonClient.FromDto(dto);
+        var output = SessionOutputDtoMapper.FromDto(dto);
 
         var result = Assert.IsType<ToolResultOutput>(output);
         Assert.Equal("signalr/test", result.SessionId.Value);
@@ -130,7 +130,7 @@ public sealed class DaemonClientMappingTests
             TimestampMs = 123
         };
 
-        var output = DaemonClient.FromDto(dto);
+        var output = SessionOutputDtoMapper.FromDto(dto);
 
         var error = Assert.IsType<ErrorOutput>(output);
         Assert.Contains("Unknown output type", error.Message);
@@ -154,7 +154,7 @@ public sealed class DaemonClientMappingTests
             ]
         };
 
-        var output = DaemonClient.FromDto(dto);
+        var output = SessionOutputDtoMapper.FromDto(dto);
 
         var joined = Assert.IsType<SessionJoined>(output);
         Assert.Equal("signalr/test", joined.SessionId.Value);
@@ -181,7 +181,7 @@ public sealed class DaemonClientMappingTests
             RecentMessages = null
         };
 
-        var output = DaemonClient.FromDto(dto);
+        var output = SessionOutputDtoMapper.FromDto(dto);
 
         var joined = Assert.IsType<SessionJoined>(output);
         Assert.Equal("signalr/test", joined.SessionId.Value);
@@ -211,7 +211,7 @@ public sealed class DaemonClientMappingTests
         Assert.Null(dto.SubAgentOutcomeReason);
         Assert.Null(dto.MemoryDecision);
 
-        var roundTripped = DaemonClient.FromDto(dto);
+        var roundTripped = SessionOutputDtoMapper.FromDto(dto);
         var result = Assert.IsType<SubAgentOutput>(roundTripped);
         Assert.Equal("memory-curator", result.AgentName.Value);
         Assert.Equal(SubAgentPhase.Started, result.Phase);
@@ -247,7 +247,7 @@ public sealed class DaemonClientMappingTests
             FindingsCount = 2
         };
 
-        var roundTripped = DaemonClient.FromDto(enrichedDto);
+        var roundTripped = SessionOutputDtoMapper.FromDto(enrichedDto);
         var result = Assert.IsType<SubAgentOutput>(roundTripped);
         Assert.Equal("memory-retriever", result.AgentName.Value);
         Assert.Equal(SubAgentPhase.Completed, result.Phase);
@@ -282,7 +282,7 @@ public sealed class DaemonClientMappingTests
         Assert.Equal(correlationId.ToString("N"), dto.ErrorCorrelationId);
         Assert.Equal(category.ToString(), dto.ErrorCategory);
 
-        var roundTripped = DaemonClient.FromDto(dto);
+        var roundTripped = SessionOutputDtoMapper.FromDto(dto);
         var result = Assert.IsType<ErrorOutput>(roundTripped);
         Assert.Equal(correlationId, result.CorrelationId);
         Assert.Equal(category, result.Category);
@@ -303,7 +303,7 @@ public sealed class DaemonClientMappingTests
         Assert.Equal("signalr/test", dto.SessionId);
         Assert.Equal(777, dto.TimestampMs);
 
-        var roundTripped = DaemonClient.FromDto(dto);
+        var roundTripped = SessionOutputDtoMapper.FromDto(dto);
         var result = Assert.IsType<BufferFlush>(roundTripped);
         Assert.Equal("signalr/test", result.SessionId.Value);
         Assert.Equal(777, result.TimestampMs);
@@ -324,7 +324,7 @@ public sealed class DaemonClientMappingTests
         Assert.True(dto.IsProcessing);
         Assert.True(dto.ProcessingStateRequired);
 
-        var roundTripped = DaemonClient.FromDto(dto);
+        var roundTripped = SessionOutputDtoMapper.FromDto(dto);
         var result = Assert.IsType<ProcessingStateOutput>(roundTripped);
         Assert.Equal("signalr/test", result.SessionId.Value);
         Assert.Equal(778, result.TimestampMs);
@@ -370,7 +370,7 @@ public sealed class DaemonClientMappingTests
         Assert.Equal(["git push"], dto.InteractionCandidateVerbs);
         Assert.Equal(5, dto.InteractionOptions!.Count);
 
-        var roundTripped = DaemonClient.FromDto(dto);
+        var roundTripped = SessionOutputDtoMapper.FromDto(dto);
         var result = Assert.IsType<ToolInteractionRequest>(roundTripped);
         Assert.Equal("call-1", result.CallId.Value);
         Assert.Equal("shell_execute", result.ToolName.Value);
@@ -396,7 +396,7 @@ public sealed class DaemonClientMappingTests
             // ErrorCategory and ErrorCorrelationId intentionally absent
         };
 
-        var output = DaemonClient.FromDto(dto);
+        var output = SessionOutputDtoMapper.FromDto(dto);
 
         var error = Assert.IsType<ErrorOutput>(output);
         Assert.Equal(ErrorCategory.Unknown, error.Category);

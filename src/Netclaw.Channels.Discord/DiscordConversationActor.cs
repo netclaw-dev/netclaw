@@ -100,9 +100,6 @@ internal sealed class DiscordConversationActor : ChannelConversationActor<Discor
         new DiscordThreadInbound(
             SessionId: sessionId,
             ChannelId: _channelId,
-            ReplyChannelId: message.ReplyChannelId,
-            ThreadOrMessageId: message.ThreadOrMessageId,
-            RootMessageId: message.RootMessageId,
             EventId: message.EventId,
             SenderId: message.SenderId,
             Audience: aclDecision.Audience,

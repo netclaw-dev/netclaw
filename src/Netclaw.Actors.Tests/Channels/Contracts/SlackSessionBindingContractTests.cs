@@ -60,8 +60,6 @@ public sealed class SlackSessionBindingContractTests(ITestOutputHelper output)
     protected override object CreateInboundMessage(string text, string senderId)
         => new SlackThreadInbound(
             SessionId: new SessionId("ignored"),
-            ChannelId: new SlackChannelId("C-test"),
-            ThreadTs: new SlackThreadTs("1000.1"),
             EventId: new SlackEventId($"evt-{Guid.NewGuid():N}"),
             TurnId: new Netclaw.Actors.Protocol.TurnId(Guid.NewGuid().ToString("N")),
             SenderId: new SenderId(senderId),
@@ -210,7 +208,6 @@ public sealed class SlackSessionBindingContractTests(ITestOutputHelper output)
         return new SlackGatewayDependencies(
             Pipeline: pipeline,
             IngressGate: IngressGate,
-            ActorSystem: Sys,
             TimeProvider: Clock,
             Options: new SlackChannelOptions
             {

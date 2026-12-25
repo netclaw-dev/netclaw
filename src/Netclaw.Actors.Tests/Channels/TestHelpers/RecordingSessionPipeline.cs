@@ -23,7 +23,6 @@ public sealed class RecordingSessionPipeline : ISessionPipeline
     private readonly bool _reactive;
     private readonly TaskCompletionSource<SessionPipelineOptions> _created = new(
         TaskCreationOptions.RunContinuationsAsynchronously);
-    private SessionPipelineOptions? _capturedOptions;
     private SharedKillSwitch? _killSwitch;
     private Channel<SessionOutput>? _laterOutputs;
     private TaskCompletionSource? _creationGate;
@@ -55,7 +54,6 @@ public sealed class RecordingSessionPipeline : ISessionPipeline
         _reactive = reactive;
     }
 
-    public SessionPipelineOptions? CapturedOptions => Volatile.Read(ref _capturedOptions);
     public Task<SessionPipelineOptions> Created => _created.Task;
 
     public void InstallCreationGate() =>
@@ -127,7 +125,6 @@ public sealed class RecordingSessionPipeline : ISessionPipeline
         CancellationToken cancellationToken = default)
     {
         var generation = Interlocked.Increment(ref _createCount);
-        Volatile.Write(ref _capturedOptions, options);
         _created.TrySetResult(options);
         if (_creationGate is { } creationGate)
             await creationGate.Task.WaitAsync(cancellationToken);

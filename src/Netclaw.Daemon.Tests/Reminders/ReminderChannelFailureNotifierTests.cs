@@ -75,8 +75,6 @@ public class ReminderChannelFailureNotifierTests
         public IReadOnlyCollection<ChannelDescriptor> ListChannels() => throw new NotImplementedException();
         public ChannelDescriptor GetChannel(ChannelDescriptorKey key) => throw new NotImplementedException();
         public ValueTask<ChannelRuntimeSnapshot> GetSnapshotAsync(ChannelDescriptorKey key, CancellationToken cancellationToken = default) => throw new NotImplementedException();
-        public IChannelAddressResolver GetResolver(ChannelDescriptorKey key, ChannelAddressKind addressKind) => throw new NotImplementedException();
-        public IChannelOutputRenderer GetOutputRenderer(ChannelDescriptorKey key) => throw new NotImplementedException();
         public ValueTask<ChannelAddressResolutionResult> ResolveAddressAsync(ChannelAddressResolutionRequest request, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public ValueTask<ChannelAddressResolutionResult> ListDestinationsAsync(ChannelDescriptorKey key, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public ValueTask<ChannelOutputRenderResult> RenderOutputAsync(ChannelOutputRenderRequest request, CancellationToken cancellationToken = default) => throw new NotImplementedException();

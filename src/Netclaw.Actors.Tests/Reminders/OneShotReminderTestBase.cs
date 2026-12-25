@@ -304,7 +304,7 @@ public abstract class OneShotReminderTestBase : TestKit, IAsyncDisposable
     protected async Task ScheduleAsync(ReminderDefinition definition)
     {
         var saved = await SaveAsync(definition);
-        Assert.True(saved.Success, saved.ErrorMessage);
+        Assert.IsType<ReminderSavedResponse.Saved>(saved);
     }
 
     // ── Queries ──
@@ -338,6 +338,13 @@ public abstract class OneShotReminderTestBase : TestKit, IAsyncDisposable
     {
         var all = await Client.ListRemindersAsync();
         return all.Reminders.Any(r => r.Message is ReminderPayload p && p.Id == id);
+    }
+
+    /// <summary>The due time of each pending schedule entry of the reminder.</summary>
+    protected async Task<IReadOnlyList<DateTimeOffset>> ScheduledFireTimesAsync(ReminderId id)
+    {
+        var all = await Client.ListRemindersAsync();
+        return [.. all.Reminders.Where(r => r.Message is ReminderPayload p && p.Id == id).Select(r => r.When)];
     }
 
     /// <summary>The durable completion status of the occurrence, or null when none is stored.</summary>
