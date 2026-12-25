@@ -123,9 +123,9 @@ public sealed class OneShotUpgradeTests : OneShotReminderTestBase
                  && e.Message.ToString()!.Contains("purged_tombstones=2", StringComparison.Ordinal));
 
         // A paused one-shot with a future fire time can still start again.
-        var enabled = await Manager.Ask<ReminderStateResponse>(
+        var enabled = await Manager.Ask<EnableReminderResponse>(
             new EnableReminderCommand(pausedFuture.Id), AskTimeout, TestContext.Current.CancellationToken);
-        Assert.True(enabled.Enabled, enabled.ErrorMessage);
+        Assert.IsType<EnableReminderResponse.Enabled>(enabled);
         Assert.True(await IsScheduledAsync(pausedFuture.Id));
     }
 
@@ -135,9 +135,9 @@ public sealed class OneShotUpgradeTests : OneShotReminderTestBase
         await DrainStartupAsync();
         var paused = NewOneShot("paused-oneshot", fireIn: TimeSpan.FromHours(6));
         await ScheduleAsync(paused);
-        var disabled = await Manager.Ask<ReminderStateResponse>(
+        var disabled = await Manager.Ask<DisableReminderResponse>(
             new DisableReminderCommand(paused.Id), AskTimeout, TestContext.Current.CancellationToken);
-        Assert.True(disabled.Found);
+        Assert.IsType<DisableReminderResponse.Disabled>(disabled);
 
         await SweepAsync();
         Assert.NotNull(Definitions.Get(paused.Id));

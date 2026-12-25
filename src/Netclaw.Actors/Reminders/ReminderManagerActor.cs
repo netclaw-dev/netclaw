@@ -489,10 +489,10 @@ public sealed partial class ReminderManagerActor : ReceiveActor, IWithTimers
             return;
         }
 
-        var response = await DisableReminderInternalAsync(cmd.Id);
+        var disabled = await DisableReminderInternalAsync(cmd.Id) is DisableReminderResponse.Disabled;
 
-        _log.Info("Cancel reminder '{0}': {1}", cmd.Id.Value, response.Found ? "disabled" : "not found");
-        replyTo.Tell(new ReminderCancelledResponse(cmd.Id, response.Found));
+        _log.Info("Cancel reminder '{0}': {1}", cmd.Id.Value, disabled ? "disabled" : "not found");
+        replyTo.Tell(new ReminderCancelledResponse(cmd.Id, Found: disabled));
     }
 
     /// <summary>
@@ -554,14 +554,14 @@ public sealed partial class ReminderManagerActor : ReceiveActor, IWithTimers
         replyTo.Tell(response);
     }
 
-    private async Task<ReminderStateResponse> DisableReminderInternalAsync(ReminderId id)
+    private async Task<DisableReminderResponse> DisableReminderInternalAsync(ReminderId id)
     {
         var definition = _definitionStore.Get(id);
         if (definition is null)
-            return NotFoundOrEndedState(id);
+            return new DisableReminderResponse.NotFound(id, DescribeMissingDefinition(id));
 
         if (!definition.Enabled)
-            return new ReminderStateResponse(id, Found: true, Enabled: false);
+            return new DisableReminderResponse.Disabled(id);
 
         definition = definition with
         {
@@ -575,7 +575,7 @@ public sealed partial class ReminderManagerActor : ReceiveActor, IWithTimers
         _skipCounts.Remove(id);
 
         _log.Info("Disabled reminder '{0}'", id.Value);
-        return new ReminderStateResponse(id, Found: true, Enabled: false);
+        return new DisableReminderResponse.Disabled(id);
     }
 
     /// <summary>
@@ -607,26 +607,22 @@ public sealed partial class ReminderManagerActor : ReceiveActor, IWithTimers
     }
 
     /// <summary>
-    /// The reply of enable and disable for an id without a definition. An ended one-shot has no definition to
-    /// change, and the reply says so. These commands are operator-only, so no audience gate applies.
+    /// The reason that enable and disable give for an id without a definition. An ended one-shot has no
+    /// definition to change, and the reason says so. These commands are operator-only, so no audience gate applies.
     /// </summary>
-    private ReminderStateResponse NotFoundOrEndedState(ReminderId id)
+    private string DescribeMissingDefinition(ReminderId id)
     {
         var tombstone = ReadTombstone(id);
-        return new ReminderStateResponse(
-            id,
-            Found: false,
-            Enabled: false,
-            ErrorMessage: tombstone is null
-                ? "Reminder not found."
-                : ToEndedInfo(tombstone, includeInstructions: false).DescribeEnd(id));
+        return tombstone is null
+            ? "Reminder not found."
+            : ToEndedInfo(tombstone, includeInstructions: false).DescribeEnd(id);
     }
 
-    private async Task<ReminderStateResponse> EnableReminderInternalAsync(ReminderId id)
+    private async Task<EnableReminderResponse> EnableReminderInternalAsync(ReminderId id)
     {
         var definition = _definitionStore.Get(id);
         if (definition is null)
-            return NotFoundOrEndedState(id);
+            return new EnableReminderResponse.NotFound(id, DescribeMissingDefinition(id));
 
         var candidate = definition with
         {
@@ -639,21 +635,16 @@ public sealed partial class ReminderManagerActor : ReceiveActor, IWithTimers
         var scheduleResult = await ScheduleDefinitionAsync(candidate, rescheduleFromNow: true);
         if (!scheduleResult.IsSuccess)
         {
-            return new ReminderStateResponse(
+            return new EnableReminderResponse.NotScheduled(
                 id,
-                Found: true,
-                Enabled: definition.Enabled,
-                ErrorMessage: scheduleResult.ErrorMessage);
+                StillEnabled: definition.Enabled,
+                Reason: scheduleResult.ErrorMessage ?? "Failed to schedule the reminder.");
         }
 
         _definitionStore.Save(candidate);
         _log.Info("Enabled reminder '{0}'", id.Value);
 
-        return new ReminderStateResponse(
-            id,
-            Found: true,
-            Enabled: true,
-            NextFire: scheduleResult.NextFire);
+        return new EnableReminderResponse.Enabled(id, scheduleResult.NextFire);
     }
 
     private async Task HandleListAsync(ListRemindersCommand cmd)
