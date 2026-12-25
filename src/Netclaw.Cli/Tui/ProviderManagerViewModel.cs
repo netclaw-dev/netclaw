@@ -94,7 +94,6 @@ public sealed class ProviderManagerViewModel : ReactiveViewModel
     private readonly NetclawPaths _paths;
     private readonly ProviderDescriptorRegistry _registry;
     private readonly IProviderProbe _probe;
-    private readonly DeviceFlowServiceFactory? _oauthFactory;
     private CancellationTokenSource? _probeCts;
     private CancellationTokenSource? _revalidateCts;
 
@@ -141,7 +140,6 @@ public sealed class ProviderManagerViewModel : ReactiveViewModel
     public string? NewApiKey { get; set; }
     public string? NewEndpoint { get; set; }
     public IReadOnlyDictionary<string, object?>? NewVendorOptions { get; set; }
-    public GitHubCopilotAuthHostMode NewGitHubCopilotHostMode { get; set; } = GitHubCopilotAuthHostMode.GitHubCom;
     public string? NewGitHubCopilotHost { get; set; }
     public string? NewGitHubCopilotApiBase { get; set; }
     private bool _newProviderPersisted;
@@ -195,7 +193,6 @@ public sealed class ProviderManagerViewModel : ReactiveViewModel
         _paths = paths;
         _registry = registry;
         _probe = probe;
-        _oauthFactory = oauthFactory;
         IsEmbeddedInConfig = embeddedHost is not null;
         // Termina rebuilds a keyed view on the caller's thread, and the flow reports from the
         // thread pool. Post keeps the paste box rebuild in order with key events.
@@ -417,30 +414,6 @@ public sealed class ProviderManagerViewModel : ReactiveViewModel
     }
 
     /// <summary>
-    /// Submit the endpoint for a credential-optional provider. Providers that
-    /// accept an optional Bearer key route to <see cref="ProviderManagerState.AddOptionalApiKey"/>
-    /// before probing; the rest probe immediately.
-    /// </summary>
-    /// <remarks>
-    /// Separate from <see cref="SubmitCredentials"/> because that method is also
-    /// the submit path for required API keys, where a blank answer is an error.
-    /// </remarks>
-    public void SubmitEndpoint()
-    {
-        if (NewProviderType is null) return;
-
-        var descriptor = _registry.Get(NewProviderType);
-        if (descriptor.Auth.OffersOptionalApiKey())
-        {
-            CurrentState.Value = ProviderManagerState.AddOptionalApiKey;
-            NotifyStateChanged();
-            return;
-        }
-
-        SubmitCredentials();
-    }
-
-    /// <summary>
     /// Validate and apply a user-supplied provider name. Returns true on
     /// success (sets <see cref="NewProviderName"/> to the trimmed input).
     /// Returns false and populates <paramref name="error"/> on rejection.
@@ -563,7 +536,6 @@ public sealed class ProviderManagerViewModel : ReactiveViewModel
 
     public void SelectGitHubCopilotAuthHost(GitHubCopilotAuthHostMode mode)
     {
-        NewGitHubCopilotHostMode = mode;
         ErrorMessage.Value = "";
 
         if (mode == GitHubCopilotAuthHostMode.GitHubCom)
@@ -1521,7 +1493,6 @@ public sealed class ProviderManagerViewModel : ReactiveViewModel
         NewApiKey = null;
         NewEndpoint = null;
         NewVendorOptions = null;
-        NewGitHubCopilotHostMode = GitHubCopilotAuthHostMode.GitHubCom;
         NewGitHubCopilotHost = null;
         NewGitHubCopilotApiBase = null;
         ProbeResult.Value = null;

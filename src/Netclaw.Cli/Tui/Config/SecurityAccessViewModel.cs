@@ -32,7 +32,7 @@ public enum SecurityAccessEditorMode
 public sealed record SecurityPostureOption(DeploymentPosture Value, string Label, string Description);
 public sealed record SecurityAudienceOption(TrustAudience Value, string Label, string Description);
 public sealed record SecurityCascadeOption(string Label, string Description);
-public sealed record AudienceProfileRow(AudienceProfileRowKind Kind, string Label, string Description);
+public sealed record AudienceProfileRow(AudienceProfileRowKind Kind, string Label);
 
 public enum AudienceProfileRowKind
 {
@@ -84,15 +84,15 @@ public sealed class SecurityAccessViewModel : ReactiveViewModel
 
     private static readonly AudienceProfileRow[] AudienceRows =
     [
-        new(AudienceProfileRowKind.FileTools, "File tools", "Read, attach, write, and edit files."),
-        new(AudienceProfileRowKind.WebAccess, "Web", "web_search and web_fetch."),
-        new(AudienceProfileRowKind.Skills, "Skills", "Skill management tools."),
-        new(AudienceProfileRowKind.Scheduling, "Scheduling", "Reminder tools."),
-        new(AudienceProfileRowKind.ChangeWorkingDirectory, "Change workspace", "Allow workspace switching."),
-        new(AudienceProfileRowKind.FileAccess, "File scope", "Filesystem scope for file tools."),
-        new(AudienceProfileRowKind.IncomingAttachments, "Attachments", "Accepted channel attachment types."),
-        new(AudienceProfileRowKind.McpPermissions, "MCP grants", "Managed separately."),
-        new(AudienceProfileRowKind.ResetToDefault, "Reset overrides", "Restore this audience to the current posture baseline.")
+        new(AudienceProfileRowKind.FileTools, "File tools"),
+        new(AudienceProfileRowKind.WebAccess, "Web"),
+        new(AudienceProfileRowKind.Skills, "Skills"),
+        new(AudienceProfileRowKind.Scheduling, "Scheduling"),
+        new(AudienceProfileRowKind.ChangeWorkingDirectory, "Change workspace"),
+        new(AudienceProfileRowKind.FileAccess, "File scope"),
+        new(AudienceProfileRowKind.IncomingAttachments, "Attachments"),
+        new(AudienceProfileRowKind.McpPermissions, "MCP grants"),
+        new(AudienceProfileRowKind.ResetToDefault, "Reset overrides")
     ];
 
     private static IReadOnlyList<string> FileTools => ToolAudienceProfileToolCatalog.FileTools;
@@ -116,7 +116,6 @@ public sealed class SecurityAccessViewModel : ReactiveViewModel
     }
 
     internal Action<string>? RouteRequested { get; set; }
-    internal bool ShutdownRequestedForTest { get; private set; }
 
     public ReactiveProperty<string> StatusMessage { get; } = new("");
     public ReactiveProperty<SecurityAccessEditorMode> Mode { get; } = new(SecurityAccessEditorMode.Menu);
@@ -507,7 +506,6 @@ public sealed class SecurityAccessViewModel : ReactiveViewModel
 
     public void RequestQuit()
     {
-        ShutdownRequestedForTest = true;
         Shutdown();
     }
 

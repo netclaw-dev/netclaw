@@ -31,7 +31,7 @@ public class SubAgentDefinitionRegistryTests
         var profile = CreateProfile();
 
         Assert.True(registry.Register(profile));
-        Assert.Equal(1, registry.Count);
+        Assert.Same(profile, registry.TryGetByName(profile.Name));
     }
 
     [Fact]
@@ -43,7 +43,7 @@ public class SubAgentDefinitionRegistryTests
 
         Assert.True(registry.Register(profile1));
         Assert.False(registry.Register(profile2));
-        Assert.Equal(1, registry.Count);
+        Assert.Same(profile1, registry.TryGetByName("agent-a"));
     }
 
     [Fact]
@@ -96,17 +96,6 @@ public class SubAgentDefinitionRegistryTests
     }
 
     [Fact]
-    public void GetAll_includes_both_visibilities()
-    {
-        var registry = new SubAgentDefinitionRegistry();
-        registry.Register(CreateProfile("user-agent", SubAgentVisibility.UserFacing));
-        registry.Register(CreateProfile("internal-agent", SubAgentVisibility.Internal));
-
-        var all = registry.GetAll();
-        Assert.Equal(2, all.Count);
-    }
-
-    [Fact]
     public void GetUserFacing_returns_sorted_by_name()
     {
         var registry = new SubAgentDefinitionRegistry();
@@ -127,9 +116,8 @@ public class SubAgentDefinitionRegistryTests
         registry.ReplaceFileProfiles([CreateProfile("file-agent-a"), CreateProfile("file-agent-b")]);
         registry.ReplaceFileProfiles([CreateProfile("file-agent-b")]);
 
-        var all = registry.GetAll();
-        Assert.Contains(all, p => p.Name == "internal-platform-agent");
-        Assert.DoesNotContain(all, p => p.Name == "file-agent-a");
-        Assert.Contains(all, p => p.Name == "file-agent-b");
+        Assert.NotNull(registry.TryGetByName("internal-platform-agent"));
+        Assert.Null(registry.TryGetByName("file-agent-a"));
+        Assert.NotNull(registry.TryGetByName("file-agent-b"));
     }
 }

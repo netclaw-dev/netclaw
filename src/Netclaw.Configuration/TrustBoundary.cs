@@ -64,12 +64,6 @@ public readonly record struct TrustBoundary
     /// </summary>
     public static TrustBoundary LegacyRestricted { get; } = new(LegacyRestrictedValue);
 
-    /// <summary>
-    /// Explicit conversion from the raw boundary string. Routes through the
-    /// validating constructor — there is deliberately no implicit conversion.
-    /// </summary>
-    public static explicit operator TrustBoundary(string value) => new(value);
-
     public override string ToString() => Value;
 }
 

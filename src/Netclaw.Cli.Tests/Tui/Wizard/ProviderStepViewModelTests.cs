@@ -532,8 +532,6 @@ public sealed class ProviderStepViewModelTests : IDisposable
     private sealed class FakeProviderProbe : IProviderProbe
     {
         public ProviderProbeResult NextResult { get; set; } = new(false, "not configured", []);
-        public string? LastProviderType { get; private set; }
-        public string? LastApiKey { get; private set; }
 
         // When set, the ProviderEntry probe blocks (observing the token) until completed — used to
         // stage overlapping probes for the CTS-lifecycle race test. Null returns immediately.
@@ -543,16 +541,12 @@ public sealed class ProviderStepViewModelTests : IDisposable
             string providerType, string? endpoint, string? apiKey,
             CancellationToken ct = default)
         {
-            LastProviderType = providerType;
-            LastApiKey = apiKey;
             return Task.FromResult(NextResult);
         }
 
         public async Task<ProviderProbeResult> ProbeAsync(
             ProviderEntry entry, CancellationToken ct = default)
         {
-            LastProviderType = entry.Type;
-            LastApiKey = entry.ApiKey?.Value ?? entry.OAuthAccessToken?.Value;
             if (Gate is not null)
                 await Gate.Task.WaitAsync(ct);
             return NextResult;

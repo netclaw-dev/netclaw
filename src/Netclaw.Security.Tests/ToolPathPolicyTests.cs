@@ -11,8 +11,6 @@ namespace Netclaw.Security.Tests;
 
 public sealed class ToolPathPolicyTests
 {
-    public static bool IsPosix => !OperatingSystem.IsWindows();
-
     [Theory]
     [InlineData("relative/path", ShellPathStyle.Posix)]
     [InlineData("/work/line\nbreak", ShellPathStyle.Posix)]

@@ -258,13 +258,15 @@ public sealed class WizardConfigBuilder
         // Daemon section — written when an update channel is set
         if (Daemon is not null)
         {
-            var daemonSection = new Dictionary<string, object>();
-
-            if (Daemon.UpdateChannel is not null)
-                daemonSection["UpdateChannel"] = Daemon.UpdateChannel.Value.ToWireValue();
-
-            if (daemonSection.Count > 0)
+            if (Daemon.UpdateChannel is { } updateChannel)
+            {
+                // Merge into the existing section. It can hold the exposure mode, the host, and the
+                // trusted proxies, which the wizard does not own. A replaced section would reset the
+                // daemon to local mode on a wizard run.
+                var daemonSection = ConfigFileHelper.GetSectionOrNull(config, "Daemon") ?? [];
+                daemonSection["UpdateChannel"] = updateChannel.ToWireValue();
                 config["Daemon"] = daemonSection;
+            }
         }
         else if (ConfigFileHelper.GetSectionOrNull(config, "Daemon") is { } existingDaemon
             && DaemonUpdateChannelIsStable(existingDaemon))

@@ -1355,7 +1355,7 @@ public sealed class McpCommandTests : IDisposable
         var paths = new NetclawPaths(Path.Combine(_dir.Path, Guid.NewGuid().ToString("N")));
         paths.EnsureDirectoriesExist();
 
-        return new DaemonApi(new FakeHttpClientFactory(handler), configuration, paths, DaemonApiTestDependencies.CreateProofProtector(), TimeProvider.System);
+        return new DaemonApi(new FakeHttpClientFactory(handler), paths, DaemonApiTestDependencies.CreateProofProtector(), TimeProvider.System);
     }
 
 }

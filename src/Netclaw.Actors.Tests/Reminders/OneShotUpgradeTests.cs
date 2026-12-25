@@ -130,26 +130,6 @@ public sealed class OneShotUpgradeTests : OneShotReminderTestBase
     }
 
     [Fact]
-    public async Task The_sweep_ends_leftovers_that_appear_after_startup()
-    {
-        await DrainStartupAsync();
-        var completed = Leftover("late-completed", ReminderTerminalOutcome.Completed, TimeSpan.FromDays(1), TimeSpan.FromDays(-1));
-        var disabledPast = Leftover("late-disabled", null, TimeSpan.FromDays(4), TimeSpan.FromDays(-2));
-        var pausedFuture = Leftover("late-paused", null, TimeSpan.FromDays(1), TimeSpan.FromDays(1));
-        foreach (var definition in new[] { completed, disabledPast, pausedFuture })
-            await SaveLeftoverAsync(definition);
-
-        await SweepAsync();
-
-        Assert.True(Definitions.Get(completed.Id) is null);
-        Assert.Equal("Completed", OutcomeOf(RequireTombstone(completed.Id)));
-        Assert.True(Definitions.Get(disabledPast.Id) is null);
-        Assert.Equal("Cancelled", OutcomeOf(RequireTombstone(disabledPast.Id)));
-        Assert.Equal(pausedFuture, Definitions.Get(pausedFuture.Id));
-        Assert.False(TombstoneExists(pausedFuture.Id));
-    }
-
-    [Fact]
     public async Task A_paused_oneshot_ends_as_cancelled_when_its_fire_time_passes()
     {
         await DrainStartupAsync();

@@ -58,26 +58,6 @@ public sealed record MemoryProposal(
     string? TargetSurface,
     string? Rationale);
 
-public sealed record RecallPlanningRequest(
-    string SessionId,
-    string Mode,
-    string UserText,
-    IReadOnlyList<string> RecentUserTurns,
-    IReadOnlyList<string> RecentAssistantTurns,
-    IReadOnlyList<string> RecentEntities,
-    int MaxQueryTerms,
-    int MaxResults);
-
-public sealed record RecallQueryPlan(
-    string Mode,
-    string Intent,
-    IReadOnlyList<string> Entities,
-    IReadOnlyList<string> Constraints,
-    IReadOnlyList<string> SearchTerms,
-    IReadOnlyList<string> MemoryClasses,
-    int MaxResults,
-    bool AllowExpiredEvidence);
-
 public sealed record MemoryAnchor(
     string CanonicalName,
     string AnchorType);

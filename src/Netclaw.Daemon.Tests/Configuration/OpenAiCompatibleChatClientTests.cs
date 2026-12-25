@@ -362,7 +362,7 @@ data: [DONE]
             new DataContent(imageBytes, "image/png")
         ]);
 
-        var result = OpenAiCompatibleChatClient.ToMessage(msg);
+        var result = OpenAiCompatibleChatClient.ToMessage(msg, OpenAiCompatibleWireProfile.Generic);
 
         Assert.Equal("user", result["role"]!.GetValue<string>());
         var content = result["content"]!.AsArray();
@@ -388,7 +388,7 @@ data: [DONE]
             new DataContent(imageBytes, "image/jpeg")
         ]);
 
-        var result = OpenAiCompatibleChatClient.ToMessage(msg);
+        var result = OpenAiCompatibleChatClient.ToMessage(msg, OpenAiCompatibleWireProfile.Generic);
 
         var content = result["content"]!.AsArray();
         Assert.Single(content);
@@ -403,7 +403,7 @@ data: [DONE]
             new DataContent(new byte[] { 1, 2, 3 }, "application/pdf")
         ]);
 
-        var ex = Assert.Throws<InvalidOperationException>(() => OpenAiCompatibleChatClient.ToMessage(msg));
+        var ex = Assert.Throws<InvalidOperationException>(() => OpenAiCompatibleChatClient.ToMessage(msg, OpenAiCompatibleWireProfile.Generic));
         Assert.Contains("only supports image DataContent", ex.Message, StringComparison.Ordinal);
         Assert.Contains("application/pdf", ex.Message, StringComparison.Ordinal);
     }
@@ -413,7 +413,7 @@ data: [DONE]
     {
         var msg = new ChatMessage(ChatRole.User, "hello world");
 
-        var result = OpenAiCompatibleChatClient.ToMessage(msg);
+        var result = OpenAiCompatibleChatClient.ToMessage(msg, OpenAiCompatibleWireProfile.Generic);
 
         Assert.Equal("user", result["role"]!.GetValue<string>());
         Assert.Equal("hello world", result["content"]!.GetValue<string>());

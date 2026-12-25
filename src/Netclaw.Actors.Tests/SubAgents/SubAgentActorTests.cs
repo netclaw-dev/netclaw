@@ -33,8 +33,6 @@ namespace Netclaw.Actors.Tests.SubAgents;
 
 public class SubAgentActorTests : SubAgentActorTestBase
 {
-    private const string ApprovalProbeToolName = "approval_probe";
-
     private static FunctionCallContent CreateToolCall(string callId, string name)
         => CreateToolCall(callId, name, new Dictionary<string, object?>());
 

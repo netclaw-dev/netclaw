@@ -33,8 +33,7 @@ public sealed class McpToolPermissionsViewModelTests : IDisposable
 
     private McpToolPermissionsViewModel CreateVm(McpToolPermissionsNavigationState? navigationState = null)
     {
-        var configuration = new ConfigurationBuilder().Build();
-        var daemonApi = new DaemonApi(new NoopHttpClientFactory(), configuration, _paths, DaemonApiTestDependencies.CreateProofProtector(), TimeProvider.System);
+        var daemonApi = new DaemonApi(new NoopHttpClientFactory(), _paths, DaemonApiTestDependencies.CreateProofProtector(), TimeProvider.System);
         return new McpToolPermissionsViewModel(_paths, daemonApi, navigationState);
     }
 
@@ -66,8 +65,7 @@ public sealed class McpToolPermissionsViewModelTests : IDisposable
         // A 200 whose body is a JSON array (not the expected object map) makes EnumerateObject()
         // throw. LoadServersAsync runs fire-and-forget from OnActivated, so an unhandled throw
         // would fault page activation; the VM must instead surface a status message and not throw.
-        var configuration = new ConfigurationBuilder().Build();
-        var daemonApi = new DaemonApi(new StubStatusesHttpClientFactory("[]"), configuration, _paths, DaemonApiTestDependencies.CreateProofProtector(), TimeProvider.System);
+        var daemonApi = new DaemonApi(new StubStatusesHttpClientFactory("[]"), _paths, DaemonApiTestDependencies.CreateProofProtector(), TimeProvider.System);
         var vm = new McpToolPermissionsViewModel(_paths, daemonApi, navigationState: null);
 
         await vm.LoadServersAsync();
@@ -81,11 +79,9 @@ public sealed class McpToolPermissionsViewModelTests : IDisposable
     {
         var requestStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var releaseResponse = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var configuration = new ConfigurationBuilder().Build();
         var httpClientFactory = new GatedToolsHttpClientFactory(requestStarted, releaseResponse.Task);
         var daemonApi = new DaemonApi(
             httpClientFactory,
-            configuration,
             _paths,
             DaemonApiTestDependencies.CreateProofProtector(),
             TimeProvider.System);
@@ -124,8 +120,7 @@ public sealed class McpToolPermissionsViewModelTests : IDisposable
     {
         // A failed tool request must not strand the user on the Loading screen: the state
         // must fall back to the server list so Esc / GoBack has somewhere to go.
-        var configuration = new ConfigurationBuilder().Build();
-        var daemonApi = new DaemonApi(new ThrowingToolsHttpClientFactory(), configuration, _paths, DaemonApiTestDependencies.CreateProofProtector(), TimeProvider.System);
+        var daemonApi = new DaemonApi(new ThrowingToolsHttpClientFactory(), _paths, DaemonApiTestDependencies.CreateProofProtector(), TimeProvider.System);
         using var vm = new McpToolPermissionsViewModel(_paths, daemonApi);
         var serverListReached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var subscription = vm.CurrentState.Subscribe(state =>

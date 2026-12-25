@@ -107,7 +107,7 @@ public sealed class EffectiveConfigReportTests : IDisposable
         ["doctor --fix"] = ("^Policy: ToolWarnings = ", async paths =>
         {
             var service = new DoctorFixService(paths, Path.Combine(paths.BasePath, "unused.service"), systemdEnabled: false);
-            await service.ApplyAsync(await service.BuildPlanAsync(Ct), Ct);
+            await service.ApplyAsync(await service.BuildPlanAsync(), Ct);
         }),
         ["telemetry editor"] = ("^$", paths =>
         {

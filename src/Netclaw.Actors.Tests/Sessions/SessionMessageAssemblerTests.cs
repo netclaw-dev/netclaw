@@ -670,7 +670,7 @@ public sealed class SessionMessageAssemblerTests
             new(Microsoft.Extensions.AI.ChatRole.System, "[memory-recall]\nstatus: healthy\n[memory-recall-item] something\n\n[current-time]\ncurrent_utc: 2026-05-25T00:00:00Z"),
         };
 
-        var normalized = OpenAiCompatibleChatClient.NormalizeMessages(messages);
+        var normalized = OpenAiCompatibleChatClient.NormalizeMessages(messages, OpenAiCompatibleWireProfile.Generic);
 
         // Exactly 3 messages out: merged-system, user, assistant.
         Assert.Equal(3, normalized.Count);
@@ -721,8 +721,8 @@ public sealed class SessionMessageAssemblerTests
             new(Microsoft.Extensions.AI.ChatRole.User, "<context>\n[memory-recall]\nrecall-B\n</context>\n\nsecond question"),
         };
 
-        var norm1 = OpenAiCompatibleChatClient.NormalizeMessages(turn1);
-        var norm2 = OpenAiCompatibleChatClient.NormalizeMessages(turn2);
+        var norm1 = OpenAiCompatibleChatClient.NormalizeMessages(turn1, OpenAiCompatibleWireProfile.Generic);
+        var norm2 = OpenAiCompatibleChatClient.NormalizeMessages(turn2, OpenAiCompatibleWireProfile.Generic);
 
         // Longest common prefix by serialized-JSON equality.
         var prefix = 0;

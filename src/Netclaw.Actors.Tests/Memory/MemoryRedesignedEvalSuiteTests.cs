@@ -364,7 +364,7 @@ public sealed class MemoryRedesignedEvalSuiteTests : IAsyncDisposable
         var now = _timeProvider.GetUtcNow().ToUnixTimeMilliseconds();
         var gate = new MemoryProposalGate();
 
-        var accepted = gate.Accept(
+        var accepted = gate.Evaluate(
         [
             MemoryProposalTestFactory.FromWire(
                 "upsert_document",
@@ -405,7 +405,7 @@ public sealed class MemoryRedesignedEvalSuiteTests : IAsyncDisposable
                 null,
                 "project fact")
         ],
-        now);
+        now).MemoryOperations;
 
         await _store.ApplyCurationBatchAsync("cp-eval-3", accepted, CancellationToken.None);
         var items = await _store.SearchByPlanAsync(["deploys", "east-2"], ["durable_fact"], 5, TrustBoundary.TrustedInstanceValue, TrustAudience.Public, false, TestContext.Current.CancellationToken);
@@ -483,7 +483,7 @@ public sealed class MemoryRedesignedEvalSuiteTests : IAsyncDisposable
             _timeProvider,
             sessionTuning: new SessionTuning());
 
-        var acceptedFact = proposalGate.Accept(
+        var acceptedFact = proposalGate.Evaluate(
         [
             MemoryProposalTestFactory.FromWire(
                 "upsert_document",
@@ -505,7 +505,7 @@ public sealed class MemoryRedesignedEvalSuiteTests : IAsyncDisposable
                 null,
                 "strong user assertion")
         ],
-        now);
+        now).MemoryOperations;
         await _store.ApplyCurationBatchAsync("cp-report-1", acceptedFact, CancellationToken.None);
 
         await _store.ApplyCurationBatchAsync(

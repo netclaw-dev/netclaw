@@ -63,10 +63,10 @@ internal sealed class ConfigSelectionRow : LayoutNode
     /// <paramref name="label"/> stays legible. When selected the whole row uses the
     /// teal bar so the focus look stays consistent with menu rows.
     /// </summary>
-    internal static ConfigSelectionRow CreateLabeled(string label, string value, bool selected, Color valueForeground, Color? labelForeground = null)
+    internal static ConfigSelectionRow CreateLabeled(string label, string value, bool selected, Color valueForeground)
     {
         label ??= string.Empty;
-        return new(label + (value ?? string.Empty), selected, labelForeground ?? Color.White, bold: false, valueStart: label.Length, valueForeground: valueForeground);
+        return new(label + (value ?? string.Empty), selected, Color.White, bold: false, valueStart: label.Length, valueForeground: valueForeground);
     }
 
     public override Size Measure(Size available)

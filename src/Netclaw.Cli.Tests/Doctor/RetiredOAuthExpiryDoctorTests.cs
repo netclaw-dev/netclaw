@@ -84,7 +84,7 @@ public sealed class RetiredOAuthExpiryDoctorTests : IDisposable
         var secretsBefore = File.ReadAllText(_paths.SecretsPath);
         var service = ConfigOnlyService();
 
-        var plan = await service.BuildPlanAsync(TestContext.Current.CancellationToken);
+        var plan = await service.BuildPlanAsync();
 
         var fix = Assert.Single(plan.Fixes);
         Assert.Equal(_paths.NetclawConfigPath, fix.FilePath);
@@ -106,7 +106,7 @@ public sealed class RetiredOAuthExpiryDoctorTests : IDisposable
 
         var after = await new RetiredOAuthExpiryDoctorCheck(_paths).RunAsync(TestContext.Current.CancellationToken);
         Assert.DoesNotContain("Providers.", after.Message);
-        Assert.Empty((await service.BuildPlanAsync(TestContext.Current.CancellationToken)).Fixes);
+        Assert.Empty((await service.BuildPlanAsync()).Fixes);
     }
 
     [Fact]
@@ -126,7 +126,7 @@ public sealed class RetiredOAuthExpiryDoctorTests : IDisposable
             """);
         var service = ConfigOnlyService();
 
-        await service.ApplyAsync(await service.BuildPlanAsync(TestContext.Current.CancellationToken), TestContext.Current.CancellationToken);
+        await service.ApplyAsync(await service.BuildPlanAsync(), TestContext.Current.CancellationToken);
 
         using var secrets = JsonDocument.Parse(File.ReadAllText(_paths.SecretsPath));
         var providers = secrets.RootElement.GetProperty("Providers");
@@ -149,7 +149,7 @@ public sealed class RetiredOAuthExpiryDoctorTests : IDisposable
         var secretsBefore = File.ReadAllText(_paths.SecretsPath);
         var service = ConfigOnlyService();
 
-        await service.ApplyAsync(await service.BuildPlanAsync(TestContext.Current.CancellationToken), TestContext.Current.CancellationToken);
+        await service.ApplyAsync(await service.BuildPlanAsync(), TestContext.Current.CancellationToken);
 
         Assert.Equal(secretsBefore, File.ReadAllText(_paths.SecretsPath));
         Assert.DoesNotContain("OAuthTokenExpiry", File.ReadAllText(_paths.NetclawConfigPath), StringComparison.Ordinal);
@@ -166,7 +166,7 @@ public sealed class RetiredOAuthExpiryDoctorTests : IDisposable
         WriteSecrets("""{ "Providers": { "codex": { "OAuthAccessToken": "access-1" } } }""");
         var secretsBefore = File.ReadAllBytes(_paths.SecretsPath);
 
-        var plan = await ConfigOnlyService().BuildPlanAsync(TestContext.Current.CancellationToken);
+        var plan = await ConfigOnlyService().BuildPlanAsync();
         await ConfigOnlyService().ApplyAsync(plan, TestContext.Current.CancellationToken);
 
         Assert.Empty(plan.Fixes);
@@ -187,7 +187,7 @@ public sealed class RetiredOAuthExpiryDoctorTests : IDisposable
         WriteSecrets("""{ "Providers": { "codex": { "OAuthAccessToken": "access-1", "OAuthRefreshToken": "refresh-1" } } }""");
         var service = ConfigOnlyService();
 
-        await service.ApplyAsync(await service.BuildPlanAsync(TestContext.Current.CancellationToken), TestContext.Current.CancellationToken);
+        await service.ApplyAsync(await service.BuildPlanAsync(), TestContext.Current.CancellationToken);
 
         // The test binds the expiry only. It reads the token through LoadTokens, which decrypts with
         // the protector of this home, so it does not set the process-wide converter protector.
@@ -209,7 +209,7 @@ public sealed class RetiredOAuthExpiryDoctorTests : IDisposable
         File.WriteAllText(_paths.NetclawConfigPath + ".retired-oauth-expiry.bak", "an earlier backup");
         var service = ConfigOnlyService();
 
-        var plan = await service.BuildPlanAsync(TestContext.Current.CancellationToken);
+        var plan = await service.BuildPlanAsync();
         var backups = await service.ApplyAsync(plan, TestContext.Current.CancellationToken);
 
         Assert.Equal([_paths.NetclawConfigPath + ".retired-oauth-expiry.2.bak"], backups);
@@ -226,7 +226,7 @@ public sealed class RetiredOAuthExpiryDoctorTests : IDisposable
             """;
         File.WriteAllText(_paths.NetclawConfigPath, commented);
 
-        var plan = await ConfigOnlyService().BuildPlanAsync(TestContext.Current.CancellationToken);
+        var plan = await ConfigOnlyService().BuildPlanAsync();
 
         Assert.Empty(plan.Fixes);
         Assert.Equal(commented, File.ReadAllText(_paths.NetclawConfigPath));

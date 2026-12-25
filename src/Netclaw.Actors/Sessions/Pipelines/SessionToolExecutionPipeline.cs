@@ -904,10 +904,10 @@ internal sealed class SessionToolExecutionPipeline
     /// </summary>
     internal static IReadOnlyList<AcceptedSubAgentFinding> ReviewChildFindings(
         SubAgentRunId runId, SubAgents.AgentName agentName, TimeSpan duration,
-        IEnumerable<SubAgentFinding> findings, SessionId sessionId)
+        IEnumerable<SubAgentFinding> findings)
         => findings.Select(finding =>
         {
-            var decision = ReviewSubAgentFinding(finding, sessionId);
+            var decision = ReviewSubAgentFinding(finding);
             return new AcceptedSubAgentFinding
             {
                 RunId = runId, AgentName = agentName, Duration = duration,
@@ -921,8 +921,7 @@ internal sealed class SessionToolExecutionPipeline
         }).ToArray();
 
     internal static SubAgentFindingReviewResult ReviewSubAgentFinding(
-        SubAgentFinding finding,
-        SessionId sessionId)
+        SubAgentFinding finding)
     {
         if (string.IsNullOrWhiteSpace(finding.Title))
             return new(SubAgentFindingReviewDecision.Deferred, "missing title");

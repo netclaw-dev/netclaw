@@ -2800,42 +2800,6 @@ internal sealed class FakeChatClient : IChatClient
         var systemText = messageList.FirstOrDefault(m => m.Role == Microsoft.Extensions.AI.ChatRole.System)?.Text ?? string.Empty;
         var userText = messageList.LastOrDefault(m => m.Role == Microsoft.Extensions.AI.ChatRole.User)?.Text ?? string.Empty;
 
-        if (systemText.Contains("You are a recall planning sidecar", StringComparison.Ordinal))
-        {
-            var request = JsonSerializer.Deserialize<RecallPlanningRequest>(userText, new JsonSerializerOptions
-            {
-                PropertyNameCaseInsensitive = true
-            });
-
-            var terms = new List<string>();
-            if (!string.IsNullOrWhiteSpace(request?.UserText))
-                terms.AddRange(request.UserText.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
-            if (request?.RecentEntities is not null)
-                terms.AddRange(request.RecentEntities);
-
-            var filtered = terms
-                .Select(x => x.Trim(',', '.', '?', '!').ToLowerInvariant())
-                .Where(x => x.Length >= 3)
-                .Where(x => x is not ("what" or "should" or "there" or "some" or "give" or "with" or "from"))
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .Take(request?.MaxQueryTerms ?? 8)
-                .ToArray();
-
-            var plan = new RecallQueryPlan(
-                request?.Mode ?? "automatic",
-                "test",
-                request?.RecentEntities ?? [],
-                [],
-                filtered,
-                request?.Mode == "intentional" ? ["durable_fact", "evidence"] : ["durable_fact"],
-                Math.Min(request?.MaxResults ?? 3, 3),
-                false);
-
-            return new ChatResponse(new ChatMessage(
-                Microsoft.Extensions.AI.ChatRole.Assistant,
-                JsonSerializer.Serialize(plan)));
-        }
-
         if (systemText.Contains("You are a session summarizer", StringComparison.Ordinal))
         {
             if (TakeStuckObservationCall())

@@ -1728,12 +1728,6 @@ internal sealed class ApprovalGateToolExecutor : IToolExecutor
 
     private readonly Dictionary<string, int> _executionsByTool = new(StringComparer.Ordinal);
 
-    public Task AuthorizeAsync(
-        FunctionCallContent toolCall,
-        Netclaw.Tools.ToolExecutionContext? context = null,
-        CancellationToken ct = default)
-        => Task.CompletedTask;
-
     public async Task<string> ExecuteAsync(
         FunctionCallContent toolCall,
         Netclaw.Tools.ToolExecutionContext? context = null,

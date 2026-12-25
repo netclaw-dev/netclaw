@@ -41,7 +41,6 @@ public sealed record MattermostGatewayMessage(
 /// <param name="RequesterSenderId">Mattermost user the prompt was originally
 ///   issued for, captured at prompt-mint time. Used by the session actor's
 ///   <c>approval_wrong_requester</c> check.</param>
-/// <param name="ReceivedAt">Timestamp the daemon observed the click.</param>
 /// <param name="PromptPostId">Post ID of the message that contained the
 ///   clicked button. Mattermost's action callback payload always carries
 ///   <c>post_id</c>, so this survives passivation of the per-session
@@ -56,7 +55,6 @@ public sealed record MattermostGatewayInteraction(
     string SelectedKey,
     MattermostUserId SenderId,
     MattermostUserId? RequesterSenderId,
-    DateTimeOffset ReceivedAt,
     MattermostPostId? PromptPostId = null);
 
 public sealed record MattermostGatewaySnapshot(

@@ -20,10 +20,6 @@ internal sealed record LlmResponseReceived : INoSerializationVerificationNeeded
 {
     public required ChatResponse Response { get; init; }
 
-    public bool StreamedText { get; init; }
-
-    public bool StreamedThinking { get; init; }
-
     /// <summary>
     /// Correlation ID matching <see cref="LlmSessionActor._activeCallId"/>.
     /// Stale responses from cancelled calls are ignored.

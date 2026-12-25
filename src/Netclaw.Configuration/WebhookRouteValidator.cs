@@ -101,14 +101,6 @@ public static class WebhookRouteValidator
             throw new InvalidOperationException(errors[0]);
     }
 
-    /// <summary>
-    /// Validates a route name and returns a user-facing error if invalid.
-    /// </summary>
-    public static string? ValidateRouteName(string routeName)
-        => WebhookRouteName.TryCreate(routeName, out _, out var error)
-            ? null
-            : error;
-
     public static bool TryParseVerifierKind(string value, out WebhookVerifierKind kind)
     {
         switch (value.Trim().ToLowerInvariant())

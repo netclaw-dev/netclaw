@@ -85,8 +85,6 @@ public sealed class MattermostSessionBindingContractTests(ITestOutputHelper outp
         => new MattermostThreadInbound(
             SessionId: new SessionId("ignored"),
             ChannelId: new MattermostChannelId("ch-test"),
-            PostId: new MattermostPostId($"post-{Guid.NewGuid():N}"),
-            RootPostId: new MattermostRootPostId("root-test"),
             EventId: new MattermostEventId($"evt-{Guid.NewGuid():N}"),
             SenderId: new MattermostUserId(senderId),
             Audience: TrustAudience.Team,
@@ -215,8 +213,6 @@ public sealed class MattermostSessionBindingContractTests(ITestOutputHelper outp
         return new MattermostThreadInbound(
             SessionId: new SessionId("ignored"),
             ChannelId: new MattermostChannelId("ch-test"),
-            PostId: new MattermostPostId(postId),
-            RootPostId: new MattermostRootPostId("root-test"),
             EventId: new MattermostEventId(postId),
             SenderId: new MattermostUserId(senderId),
             Audience: TrustAudience.Team,

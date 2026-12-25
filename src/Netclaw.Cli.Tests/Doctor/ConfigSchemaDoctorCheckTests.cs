@@ -700,7 +700,7 @@ public sealed class ConfigSchemaDoctorCheckTests : IDisposable
         Assert.Equal(DoctorSeverity.Error, result.Severity);
 
         var fixService = new DoctorFixService(paths);
-        var plan = await fixService.BuildPlanAsync(TestContext.Current.CancellationToken);
+        var plan = await fixService.BuildPlanAsync();
         Assert.Contains(plan.Fixes, fix => fix.FilePath == paths.NetclawConfigPath);
         await fixService.ApplyAsync(plan, TestContext.Current.CancellationToken);
 

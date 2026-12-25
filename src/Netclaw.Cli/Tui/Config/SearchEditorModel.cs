@@ -139,13 +139,13 @@ internal sealed class SearchEditorPersistenceMapper
         => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 }
 
-internal sealed record SearchEditorValidationIssue(string? FieldId, string Message, ConfigValidationSeverity Severity);
+internal sealed record SearchEditorValidationIssue(string? FieldId, string Message);
 
 internal sealed record SearchEditorValidationResult(IReadOnlyList<SearchEditorValidationIssue> Issues)
 {
     public static readonly SearchEditorValidationResult Empty = new([]);
 
-    public bool HasErrors => Issues.Any(static issue => issue.Severity == ConfigValidationSeverity.Error);
+    public bool HasErrors => Issues.Count > 0;
 
     public IReadOnlyList<SearchEditorValidationIssue> IssuesFor(string fieldId)
         => [.. Issues.Where(issue => string.Equals(issue.FieldId, fieldId, StringComparison.Ordinal))];
@@ -168,10 +168,10 @@ internal sealed class SearchEditorValidationAdapter
             issues.Add(failure switch
             {
                 var message when message.Contains("API key", StringComparison.OrdinalIgnoreCase)
-                    => new SearchEditorValidationIssue("Search.BraveApiKey", message, ConfigValidationSeverity.Error),
+                    => new SearchEditorValidationIssue("Search.BraveApiKey", message),
                 var message when message.Contains("endpoint", StringComparison.OrdinalIgnoreCase)
-                    => new SearchEditorValidationIssue("Search.SearXngEndpoint", message, ConfigValidationSeverity.Error),
-                _ => new SearchEditorValidationIssue(null, failure, ConfigValidationSeverity.Error),
+                    => new SearchEditorValidationIssue("Search.SearXngEndpoint", message),
+                _ => new SearchEditorValidationIssue(null, failure),
             });
         }
 

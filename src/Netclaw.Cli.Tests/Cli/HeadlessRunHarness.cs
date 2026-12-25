@@ -199,9 +199,6 @@ internal sealed class HeadlessDrive(LockedCapture stdout, Task stopped, NetclawP
         return await Task.WhenAny(seen, stopped) == seen;
     }
 
-    /// <summary>The stdout text so far.</summary>
-    public string Stdout => stdout.Snapshot();
-
     /// <summary>
     /// Completes once the channel closed its session log writer. The channel disposes the writer after it
     /// stops the host, and no event signals that. An exclusive open succeeds only when no writer holds the

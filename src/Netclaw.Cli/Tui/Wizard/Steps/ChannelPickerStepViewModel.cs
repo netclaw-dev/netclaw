@@ -56,9 +56,6 @@ public sealed class ChannelPickerStepViewModel : IWizardStepViewModel
 
     public bool IsApplicable(WizardContext context) => true;
 
-    public int CurrentSubStep => 0;
-    public int SubStepCount => 1;
-
     // ── Public API for the view ──
 
     internal bool IsInPickerMode => _mode == Mode.Picker;

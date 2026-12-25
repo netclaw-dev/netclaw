@@ -39,9 +39,6 @@ public sealed record TurnContext
 
     public ChannelDeliveryTargetInfo? RequestedDeliveryTarget { get; init; }
 
-    public ChannelDeliveryTargetInfo? EffectiveDeliveryTarget
-        => RequestedDeliveryTarget ?? DefaultDeliveryTarget;
-
     public bool HasAdoptedContext { get; init; }
 
     public bool HasThirdPartyAdoptedContext { get; init; }

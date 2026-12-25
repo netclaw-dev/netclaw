@@ -19,7 +19,5 @@ public readonly record struct ToolName(string Value)
     public bool IsMcp => !string.IsNullOrEmpty(Value)
                          && Value.IndexOf('/', StringComparison.Ordinal) > 0;
 
-    public static explicit operator ToolName(string value) => new(value);
-
     public override string ToString() => Value;
 }

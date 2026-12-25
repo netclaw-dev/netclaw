@@ -14,8 +14,6 @@ namespace Netclaw.Daemon.Webhooks;
 /// </summary>
 public readonly record struct WebhookEventType(string Value)
 {
-    public static explicit operator WebhookEventType(string value) => new(value);
-
     public override string ToString() => Value;
 }
 
@@ -28,7 +26,5 @@ public readonly record struct WebhookEventType(string Value)
 /// </summary>
 public readonly record struct WebhookDeliveryId(string Value)
 {
-    public static explicit operator WebhookDeliveryId(string value) => new(value);
-
     public override string ToString() => Value;
 }

@@ -38,16 +38,13 @@ public sealed class ExposureModeStepViewModelTests : WizardStepTestBase
     // ── Sub-step navigation ───────────────────────────────────────────────────
 
     [Fact]
-    public void TryAdvance_LocalMode_AdvancesToWebhookSubStep()
+    public void TryAdvance_LocalMode_ReturnsFalse()
     {
         using var step = new ExposureModeStepViewModel();
         step.OnEnter(Context, NavigationDirection.Forward);
         step.SelectedMode = ExposureMode.Local;
 
-        var result = step.TryAdvance();
-
-        Assert.True(result);
-        Assert.Equal(1, step.CurrentSubStep); // webhook toggle
+        Assert.False(step.TryAdvance()); // step complete
     }
 
     [Theory]
@@ -67,59 +64,14 @@ public sealed class ExposureModeStepViewModelTests : WizardStepTestBase
     }
 
     [Fact]
-    public void TryAdvance_NonLocal_FromConfirmation_AdvancesToWebhookSubStep()
-    {
-        using var step = new ExposureModeStepViewModel();
-        step.OnEnter(Context, NavigationDirection.Forward);
-        step.SelectedMode = ExposureMode.TailscaleFunnel;
-        step.TryAdvance(); // → confirmation (sub-step 1)
-
-        var result = step.TryAdvance();
-
-        Assert.True(result);
-        Assert.Equal(2, step.CurrentSubStep); // webhook toggle
-    }
-
-    [Fact]
-    public void TryAdvance_FromWebhookSubStep_ReturnsFalse()
+    public void TryAdvance_NonLocal_FromConfirmation_ReturnsFalse()
     {
         using var step = new ExposureModeStepViewModel();
         step.OnEnter(Context, NavigationDirection.Forward);
         step.SelectedMode = ExposureMode.TailscaleFunnel;
         step.TryAdvance(); // → confirmation
-        step.TryAdvance(); // → webhook toggle
 
-        var result = step.TryAdvance();
-
-        Assert.False(result); // step complete
-    }
-
-    [Fact]
-    public void TryAdvance_Local_FromWebhookSubStep_ReturnsFalse()
-    {
-        using var step = new ExposureModeStepViewModel();
-        step.OnEnter(Context, NavigationDirection.Forward);
-        step.SelectedMode = ExposureMode.Local;
-        step.TryAdvance(); // → webhook toggle
-
-        var result = step.TryAdvance();
-
-        Assert.False(result); // step complete
-    }
-
-    [Fact]
-    public void TryGoBack_FromWebhookSubStep_ReturnsTrue()
-    {
-        using var step = new ExposureModeStepViewModel();
-        step.OnEnter(Context, NavigationDirection.Forward);
-        step.SelectedMode = ExposureMode.TailscaleServe;
-        step.TryAdvance(); // → confirmation
-        step.TryAdvance(); // → webhook toggle
-
-        var result = step.TryGoBack();
-
-        Assert.True(result);
-        Assert.Equal(1, step.CurrentSubStep); // back to confirmation
+        Assert.False(step.TryAdvance()); // step complete
     }
 
     [Fact]
@@ -161,24 +113,23 @@ public sealed class ExposureModeStepViewModelTests : WizardStepTestBase
     }
 
     [Theory]
-    [InlineData(ExposureMode.Local, 2, 1)]
-    [InlineData(ExposureMode.ReverseProxy, 5, 4)]
-    [InlineData(ExposureMode.TailscaleServe, 3, 2)]
-    [InlineData(ExposureMode.TailscaleFunnel, 3, 2)]
-    [InlineData(ExposureMode.CloudflareTunnel, 3, 2)]
-    public void SubStepCount_And_WebhookSubStep_MatchMode(ExposureMode mode, int expectedSubStepCount, int expectedWebhookSubStep)
+    [InlineData(ExposureMode.Local, 1)]
+    [InlineData(ExposureMode.ReverseProxy, 4)]
+    [InlineData(ExposureMode.TailscaleServe, 2)]
+    [InlineData(ExposureMode.TailscaleFunnel, 2)]
+    [InlineData(ExposureMode.CloudflareTunnel, 2)]
+    public void SubStepCount_MatchesMode(ExposureMode mode, int expectedSubStepCount)
     {
         using var step = new ExposureModeStepViewModel();
         step.SelectedMode = mode;
 
         Assert.Equal(expectedSubStepCount, step.SubStepCount);
-        Assert.Equal(expectedWebhookSubStep, step.WebhookSubStep);
     }
 
     // ── Reverse proxy — sub-step navigation ──────────────────────────────────
 
     [Fact]
-    public void TryAdvance_ReverseProxy_WalksMode_Host_TrustedProxies_Notice_Webhook()
+    public void TryAdvance_ReverseProxy_WalksMode_Host_TrustedProxies_Notice()
     {
         using var step = new ExposureModeStepViewModel();
         step.OnEnter(Context, NavigationDirection.Forward);
@@ -201,14 +152,11 @@ public sealed class ExposureModeStepViewModelTests : WizardStepTestBase
         Assert.True(step.TryAdvance());
         Assert.Equal(step.NoticeSubStep, step.CurrentSubStep);
 
-        Assert.True(step.TryAdvance());
-        Assert.Equal(step.WebhookSubStep, step.CurrentSubStep);
-
         Assert.False(step.TryAdvance()); // step complete
     }
 
     [Fact]
-    public void TryGoBack_ReverseProxy_FromWebhook_WalksBackThroughEachSubStep()
+    public void TryGoBack_ReverseProxy_FromNotice_WalksBackThroughEachSubStep()
     {
         using var step = new ExposureModeStepViewModel();
         step.OnEnter(Context, NavigationDirection.Forward);
@@ -219,10 +167,6 @@ public sealed class ExposureModeStepViewModelTests : WizardStepTestBase
         step.TryAdvance(); // host
         step.TryAdvance(); // trusted proxies
         step.TryAdvance(); // notice
-        step.TryAdvance(); // webhook
-        Assert.Equal(step.WebhookSubStep, step.CurrentSubStep);
-
-        Assert.True(step.TryGoBack());
         Assert.Equal(step.NoticeSubStep, step.CurrentSubStep);
 
         Assert.True(step.TryGoBack());
@@ -240,10 +184,10 @@ public sealed class ExposureModeStepViewModelTests : WizardStepTestBase
     [Fact]
     public void OnEnter_Back_AfterModeDowngrade_ClampsToNewSubStepCount()
     {
-        // Operator selects reverse-proxy, walks to webhook (sub-step 4),
+        // Operator selects reverse-proxy, walks to the notice (sub-step 3),
         // leaves this wizard step, comes back via Back, switches mode to Local.
-        // The high-water mark from reverse-proxy (4) must NOT restore us past
-        // Local's max sub-step index (SubStepCount - 1 == 1).
+        // The high-water mark from reverse-proxy (3) must NOT restore us past
+        // Local's max sub-step index (SubStepCount - 1 == 0).
         using var step = new ExposureModeStepViewModel();
         step.OnEnter(Context, NavigationDirection.Forward);
         step.SelectedMode = ExposureMode.ReverseProxy;
@@ -251,8 +195,7 @@ public sealed class ExposureModeStepViewModelTests : WizardStepTestBase
         step.TryAdvance();
         step.TryAdvance();
         step.TryAdvance();
-        step.TryAdvance();
-        Assert.Equal(4, step.CurrentSubStep);
+        Assert.Equal(3, step.CurrentSubStep);
 
         step.OnLeave();
         step.SelectedMode = ExposureMode.Local;
