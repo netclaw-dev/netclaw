@@ -89,8 +89,7 @@ public sealed class ExposureModeConfigViewModel : ReactiveViewModel
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
             // A disk-full / permission-denied / atomic-rename failure here must surface to the operator,
-            // not escalate as an unhandled exception that tears down the Termina event loop. The session
-            // throws InvalidOperationException when the new file would not load. Leave
+            // not escalate as an unhandled exception that tears down the Termina event loop. Leave
             // IsSaved false so the UI never claims a save that did not fully complete.
             _context.StatusMessage.Value = $"Failed to save exposure mode: {ex.Message}";
             NotifyContentChanged();

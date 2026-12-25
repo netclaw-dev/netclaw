@@ -204,19 +204,30 @@ public sealed class NotificationWebhookSecretsDoctorTests : IDisposable
     }
 
     [Fact]
-    public async Task Fix_refuses_when_secrets_json_holds_the_webhooks_as_an_array_names_secrets_json_and_changes_neither_file()
+    public async Task Fix_stays_out_when_secrets_json_holds_the_webhooks_as_an_array_names_secrets_json_and_changes_neither_file()
+        => await FixStaysOut("""{ "Notifications": { "Webhooks": [ { "Url": "https://hand.example.test/hook" } ] } }""", "as a list");
+
+    // The daemon reads both forms. The migration reads the nested form only, and it would write a second URL.
+    [Theory]
+    [InlineData("""{ "Notifications:Webhooks": { "0": { "Url": "https://hand.example.test/hook" } } }""")]
+    [InlineData("""{ "Notifications": { "Webhooks": { "0:Url": "https://hand.example.test/hook" } } }""")]
+    public async Task Fix_stays_out_when_secrets_json_holds_a_webhook_under_a_key_with_a_colon(string secrets)
+        => await FixStaysOut(secrets, "nested form");
+
+    private async Task FixStaysOut(string secrets, string reason)
     {
         File.WriteAllText(_paths.NetclawConfigPath, OldListShape);
-        File.WriteAllText(_paths.SecretsPath, """{ "Notifications": { "Webhooks": [ { "Url": "https://hand.example.test/hook" } ] } }""");
+        File.WriteAllText(_paths.SecretsPath, secrets);
         var netclawBefore = File.ReadAllBytes(_paths.NetclawConfigPath);
         var secretsBefore = File.ReadAllBytes(_paths.SecretsPath);
         var service = ConfigOnlyService();
 
-        // The refusal may come from the plan or from the apply step. Either way no file changes.
-        var error = await Assert.ThrowsAnyAsync<Exception>(async () =>
-            await service.ApplyAsync(await service.BuildPlanAsync(), TestContext.Current.CancellationToken));
+        var plan = await service.BuildPlanAsync();
+        await service.ApplyAsync(plan, TestContext.Current.CancellationToken);
 
-        Assert.Contains("secrets.json", error.Message, StringComparison.Ordinal);
+        var message = Assert.Single(plan.NotApplied);
+        Assert.Contains("secrets.json", message, StringComparison.Ordinal);
+        Assert.Contains(reason, message, StringComparison.Ordinal);
         Assert.Equal(netclawBefore, File.ReadAllBytes(_paths.NetclawConfigPath));
         Assert.Equal(secretsBefore, File.ReadAllBytes(_paths.SecretsPath));
         Assert.Empty(Directory.GetFiles(_paths.ConfigDirectory, "*.bak"));

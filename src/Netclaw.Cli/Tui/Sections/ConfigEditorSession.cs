@@ -49,7 +49,7 @@ internal sealed class ConfigEditorSession
     {
         _paths.EnsureDirectoriesExist();
         Config["configVersion"] = EmbeddedSchemaLoader.CurrentSchemaVersion;
-        EnsureLoads();
+        ConfigJson.RequireLoads(JsonSerializer.Serialize(Config, JsonDefaults.ConfigFile), Path.GetFileName(_paths.NetclawConfigPath));
 
         string? secretsBefore = null;
         string? secretsAfter = null;
@@ -110,36 +110,23 @@ internal sealed class ConfigEditorSession
 
     private static string? ReadText(string path) => File.Exists(path) ? File.ReadAllText(path) : null;
 
-    // Validate after the version assignment, which can introduce a duplicate key.
-    private void EnsureLoads()
-    {
-        try
-        {
-            using var stream = new MemoryStream(JsonSerializer.SerializeToUtf8Bytes(Config, JsonDefaults.ConfigFile));
-            new ConfigurationBuilder().AddJsonStream(stream).Build();
-        }
-        catch (Exception ex) when (ex is FormatException or InvalidDataException or JsonException)
-        {
-            throw new InvalidOperationException($"The new netclaw.json would not load: {ex.Message}");
-        }
-    }
-
     internal static bool ApplyFieldActions(Dictionary<string, object> config, SectionContribution contribution)
     {
+        var root = JsonSerializer.SerializeToElement(config, JsonDefaults.ConfigFile);
+        foreach (var action in contribution.FieldActionsOrEmpty)
+            ConfigFileHelper.RequireNoColonKey(root, "netclaw.json", action.Path.Split('.'));
+
         var changed = false;
         foreach (var action in contribution.FieldActionsOrEmpty)
         {
-            // The daemon reads keys without case: write into the spelling the file already has,
-            // or the file gets a second "Identity" beside "identity" and the daemon will not start.
-            var path = ConfigFileHelper.ResolveExistingKeyPath(config, action.Path);
             switch (action.Action)
             {
                 case SectionFieldActionKind.Set:
-                    ConfigFileHelper.SetPathValue(config, path, action.Value);
+                    ConfigFileHelper.SetPathValue(config, action.Path, action.Value);
                     changed = true;
                     break;
                 case SectionFieldActionKind.Delete:
-                    changed |= ConfigFileHelper.RemovePath(config, path);
+                    changed |= ConfigFileHelper.RemovePath(config, action.Path);
                     break;
             }
         }

@@ -98,11 +98,21 @@ public static partial class ApprovalOverrideKeys
             }
         }
 
-        foreach (var key in policy.McpServerDefaults.Keys.Order(StringComparer.Ordinal))
+        foreach (var notice in DescribeServerSpellingNotices($"{policyPath}.McpServerDefaults", policy.McpServerDefaults.Keys, serverNames))
+            yield return notice;
+    }
+
+    /// <summary>
+    /// One line for each MCP server name in <paramref name="keys"/> whose spelling differs from the name of the server.
+    /// </summary>
+    public static IEnumerable<string> DescribeServerSpellingNotices(
+        string path, IEnumerable<string> keys, IReadOnlyCollection<string> serverNames)
+    {
+        foreach (var key in keys.Order(StringComparer.Ordinal))
         {
             var server = serverNames.FirstOrDefault(name => string.Equals(name, key, StringComparison.OrdinalIgnoreCase));
             if (server is not null && !string.Equals(server, key, StringComparison.Ordinal))
-                yield return $"{policyPath}.McpServerDefaults key '{key}' now applies to MCP server '{server}'{MatchNote}";
+                yield return $"{path} key '{key}' now applies to MCP server '{server}'{MatchNote}";
         }
     }
 

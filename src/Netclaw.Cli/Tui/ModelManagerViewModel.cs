@@ -223,16 +223,26 @@ public sealed class ModelManagerViewModel : ReactiveViewModel
 
         // The picker has no inputs for capability overrides.
         // It preserves existing overrides and leaves new definitions empty (#1756).
-        ModelEntryWriter.WriteRole(
-            modelsSection,
-            roleKey,
-            SelectedProvider,
-            SelectedModelId,
-            provenance,
-            ValueOverride<int>.Unset,
-            ValueOverride<ModelModality>.Unset,
-            ValueOverride<ModelModality>.Unset);
-        ConfigFileHelper.WriteConfigFile(_paths.NetclawConfigPath, config);
+        try
+        {
+            ModelEntryWriter.WriteRole(
+                modelsSection,
+                roleKey,
+                SelectedProvider,
+                SelectedModelId,
+                provenance,
+                ValueOverride<int>.Unset,
+                ValueOverride<ModelModality>.Unset,
+                ValueOverride<ModelModality>.Unset);
+            ConfigFileHelper.WriteConfigFile(_paths.NetclawConfigPath, config);
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException or IOException or UnauthorizedAccessException)
+        {
+            // Uncaught, it ends the screen without the reason. ClearRole has the same guard.
+            StatusMessage.Value = $"Cannot set {SelectedRole}: {ex.Message}";
+            RequestRedraw();
+            return;
+        }
 
         Refresh();
         StatusMessage.Value = $"Set {SelectedRole} to {SelectedProvider}/{SelectedModelId}. {ConfigFileHelper.DaemonAppliesChange}";
