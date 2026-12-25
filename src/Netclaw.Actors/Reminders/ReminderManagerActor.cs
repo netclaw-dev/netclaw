@@ -3,6 +3,7 @@
 //      Copyright (C) 2026 - 2026 Petabridge, LLC <https://petabridge.com>
 // </copyright>
 // -----------------------------------------------------------------------
+using System.Diagnostics.CodeAnalysis;
 using System.Text.RegularExpressions;
 using Akka.Actor;
 using Akka.Event;
@@ -334,9 +335,7 @@ public sealed partial class ReminderManagerActor : ReceiveActor, IWithTimers
 
             if (!scheduleResult.IsSuccess)
             {
-                // Each ScheduleAttempt.Fail call gives a message, so the throw shows a defect in the manager.
-                replyTo.Tell(ValidationFailure(id, normalized.Title, scheduleResult.ErrorMessage
-                    ?? throw new InvalidOperationException("A failed schedule attempt has no error message.")));
+                replyTo.Tell(ValidationFailure(id, normalized.Title, scheduleResult.ErrorMessage));
                 return;
             }
 
@@ -2492,7 +2491,10 @@ public sealed partial class ReminderManagerActor : ReceiveActor, IWithTimers
         };
     }
 
-    private sealed record ScheduleAttempt(bool IsSuccess, DateTimeOffset? NextFire, string? ErrorMessage) : INoSerializationVerificationNeeded
+    private sealed record ScheduleAttempt(
+        [property: MemberNotNullWhen(false, nameof(ScheduleAttempt.ErrorMessage))] bool IsSuccess,
+        DateTimeOffset? NextFire,
+        string? ErrorMessage) : INoSerializationVerificationNeeded
     {
         public static ScheduleAttempt Ok(DateTimeOffset? nextFire) => new(true, nextFire, null);
         public static ScheduleAttempt Fail(string message) => new(false, null, message);

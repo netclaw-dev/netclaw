@@ -481,7 +481,6 @@ public static partial class ReminderProtocol
         public sealed record Rejected(ReminderId Id, string Title, ReminderSaveError Error, string Reason) : ReminderSavedResponse(Id, Title);
     }
 
-
     /// <param name="Id">The reminder id.</param>
     /// <param name="Found">False for an unknown id and for an id outside the caller's audience.</param>
     /// <param name="AlreadyEnded">Set when the id is an ended one-shot in the caller's audience. Nothing changed.</param>
