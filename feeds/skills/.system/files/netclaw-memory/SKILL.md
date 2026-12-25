@@ -3,7 +3,7 @@ name: netclaw-memory
 description: "REQUIRED when the user asks what you remember, recall, or know from past conversations, previous sessions, cross-session memory, memory classes, or memory types. Also before using memory tools: find_memories, get_memories, store_memory, update_memory."
 metadata:
   author: netclaw
-  version: "1.14.4"
+  version: "1.14.5"
 ---
 
 # Netclaw Memory
@@ -177,6 +177,10 @@ Use when:
 - You need targeted retrieval beyond the injected bundle
 
 Pattern: `find_memories("query")` -> scan results -> `get_memories("id1,id2")`
+
+If `find_memories` returns no matches and the user only asks what you remember,
+say you found no match. Ask for context. If the user asks you to check another
+source, follow that request within the usual access rules.
 
 Normal `find_memories` behavior:
 - searches `durable_fact` plus current `evidence`
