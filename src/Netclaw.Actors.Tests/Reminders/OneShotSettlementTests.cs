@@ -42,7 +42,7 @@ public sealed class OneShotSettlementTests : OneShotReminderTestBase
             }
         };
         var saved = await SaveAsync(replacement);
-        Assert.True(saved.Success, saved.ErrorMessage);
+        Assert.IsType<ReminderSavedResponse.Saved>(saved);
         return replacement;
     }
 

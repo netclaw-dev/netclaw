@@ -156,6 +156,24 @@ public abstract class ChildNoticeTestBase : LlmSessionTestBase
         return subscriber;
     }
 
+    // Recovery can finish the notice before the subscriber joins. The session does not replay TurnCompleted.
+    protected async Task<Akka.TestKit.TestProbe> JoinForRecoveredNoticeAsync(SessionId id, SubAgentRunId runId)
+    {
+        var release = NewGate();
+        var entered = ParentGate.Arm(request => CarriesNoticeFor(request, runId), release);
+        try
+        {
+            var subscriber = await JoinAsync(id);
+            await entered.WaitAsync(Deadline, Cancellation);
+            return subscriber;
+        }
+        finally
+        {
+            release.TrySetResult();
+            ParentGate.Disarm();
+        }
+    }
+
     protected Task<IActorRef> ResolveSessionAsync(SessionId id) =>
         Sys.ActorSelection($"/user/session-manager/{Uri.EscapeDataString(id.Value)}").ResolveOne(Deadline, Cancellation);
 

@@ -166,9 +166,9 @@
       {"output": "exact-verb-chain/link-word", "project": "Netclaw.Security", "tests": "Netclaw.Actors.MutationTests", "config": "stryker-config.json", "total": 12, "detected": ["Killed", "Timeout"], "targets": [
         {"file": "ToolPathPolicy.cs", "from": "// An unproved directory names no entry.", "to": "yield return link;", "why": "A plain word that names a link to a protected path is denied, command word or argument."} ] } ] },
   { "id": "reminder-execution", "group": "reminder",
-    "why": "Only the current attempt settles an execution, and a stale fire or a duplicate fire never runs.",
+    "why": "Only the current attempt settles an execution, a stale fire or a duplicate fire never runs, and the failure count stops a reminder at the threshold.",
     "runs": [
-      {"output": "reminder-execution", "project": "Netclaw.Actors", "tests": "Netclaw.Actors.MutationTests", "config": "stryker-config.json", "total": 34, "skip": ["Ignored", "CompileError"], "match": "lines", "targets": [
+      {"output": "reminder-execution", "project": "Netclaw.Actors", "tests": "Netclaw.Actors.MutationTests", "config": "stryker-config.json", "total": 38, "skip": ["Ignored", "CompileError"], "match": "lines", "targets": [
         {"file": "Reminders/ReminderManagerActor.cs", "text": "execution.ExecutionId != outcome.ExecutionId", "mutants": 1},
         {"file": "Reminders/ReminderManagerActor.cs", "text": "definition.Schedule.Type == ReminderScheduleType.OneShot\n        && tombstone.FireAtMs == definition.Schedule.FireAtMs;", "mutants": 3},
         {"file": "Reminders/ReminderManagerActor.cs", "text": "definition.Schedule.FireAtMs == envelope.DueTimeUtc.ToUnixTimeMilliseconds();", "mutants": 1},
@@ -184,7 +184,9 @@
         {"file": "Sessions/Handlers/SessionInputFlow.cs", "text": "return input.TurnContext.SourceKind == ReminderExecutionActor.ReminderSourceKind\n               && ReminderFireKey.TryParse(input.SourceMessageId, out key);", "mutants": 2},
         {"file": "Reminders/ReminderFireKey.cs", "text": "if (text is null)\n            return false;", "mutants": 2},
         {"file": "Reminders/ReminderFireKey.cs", "text": "if (separator <= 0 || text.IndexOf(':', StringComparison.Ordinal) != separator)\n            return false;", "mutants": 6},
-        {"file": "Reminders/ReminderFireKey.cs", "text": "if (!long.TryParse(text.AsSpan(separator + 1), NumberStyles.None, CultureInfo.InvariantCulture, out var fireTimeMs))\n            return false;", "mutants": 3} ] } ] },
+        {"file": "Reminders/ReminderFireKey.cs", "text": "if (!long.TryParse(text.AsSpan(separator + 1), NumberStyles.None, CultureInfo.InvariantCulture, out var fireTimeMs))\n            return false;", "mutants": 3},
+        {"file": "Reminders/ReminderSettlement.cs", "text": "var thresholdReached = count >= ReminderManagerActor.FailurePauseThreshold;", "mutants": 2},
+        {"file": "Reminders/ReminderSettlement.cs", "text": "var disables = thresholdReached && definition.Schedule.Type != ReminderScheduleType.OneShot;", "mutants": 2} ] } ] },
   { "id": "literal-twin", "group": "reminder",
     "why": "F1: the strictest literal twin result decides a call. One denied twin denies the call.",
     "runs": [

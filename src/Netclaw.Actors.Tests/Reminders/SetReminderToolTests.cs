@@ -55,11 +55,10 @@ public class SetReminderToolTests : TestKit
             TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
         assertCommand(command);
 
-        probe.Reply(new ReminderSavedResponse(
+        probe.Reply(new ReminderSavedResponse.Saved(
             command.Definition.Id,
             command.Definition.Title,
-            Success: true,
-            NextFire: nextFire));
+            nextFire));
 
         return await execution;
     }
@@ -539,13 +538,11 @@ public class SetReminderToolTests : TestKit
         var cmd = await probe.ExpectMsgAsync<SaveReminderCommand>(TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
         Assert.Equal(sourceAudience, cmd.Authorization?.SourceAudience);
 
-        probe.Reply(new ReminderSavedResponse(
+        probe.Reply(new ReminderSavedResponse.Rejected(
             cmd.Definition.Id,
             cmd.Definition.Title,
-            Success: false,
-            NextFire: null,
-            Error: ReminderSaveError.Validation,
-            ErrorMessage: managerError));
+            ReminderSaveError.Validation,
+            managerError));
 
         var result = await execution;
         Assert.StartsWith("Error:", result);
@@ -904,8 +901,8 @@ public class SetReminderToolTests : TestKit
         }, TestToolExecutionContext.CreateUnbound(), TestContext.Current.CancellationToken);
         var cmd = await probe.ExpectMsgAsync<SaveReminderCommand>(
             TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
-        probe.Reply(new ReminderSavedResponse(
-            cmd.Definition.Id, cmd.Definition.Title, Success: true, NextFire: _timeProvider.GetUtcNow().AddMinutes(30)));
+        probe.Reply(new ReminderSavedResponse.Saved(
+            cmd.Definition.Id, cmd.Definition.Title, _timeProvider.GetUtcNow().AddMinutes(30)));
         var result = await execution;
 
         const string Promise = "The reminder deletes itself after it runs or after you cancel it.";

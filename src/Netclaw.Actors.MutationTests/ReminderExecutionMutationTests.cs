@@ -236,13 +236,14 @@ public sealed class ReminderExecutionMutationTests : IAsyncLifetime
 
     private async Task<Guid> DispatchAsync()
     {
-        _manager.Tell(new ReminderEnvelope<ReminderPayload>(
+        // The health reply comes after the manager handles the fire. A fire that starts no run fails
+        // the test at once, so no mutant can make the test wait for a dispatch that never comes.
+        var reply = await _barrier.Ask<BarrierReply>(new ReminderEnvelope<ReminderPayload>(
             new ReminderEntity(ReminderManagerActor.ShardRegionName, ReminderManagerActor.EntityId),
             new ReminderKey(_id.Value), _now.AddSeconds(++_occurrence), ReminderDeadline.Infinite,
-            new ReminderPayload { Id = _id }));
-        var executionId = await _dispatches.Reader.ReadAsync().AsTask().WaitAsync(ReadyTimeout);
-        Assert.Equal(1, (await HealthAsync()).ActiveExecutions);
-        return executionId;
+            new ReminderPayload { Id = _id }), ReadyTimeout);
+        Assert.Equal(1, reply.Health.ActiveExecutions);
+        return await _dispatches.Reader.ReadAsync().AsTask().WaitAsync(ReadyTimeout);
     }
 
     private async Task CompleteAsync(Guid executionId, bool success)
