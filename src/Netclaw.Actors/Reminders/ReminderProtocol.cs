@@ -491,12 +491,32 @@ public static partial class ReminderProtocol
         bool Deleted = false) : IReminderResponse, INoSerializationVerificationNeeded;
     public sealed record ReminderDeletedResponse(ReminderId Id, bool Found) : IReminderResponse, INoSerializationVerificationNeeded;
 
-    public sealed record ReminderStateResponse(
-        ReminderId Id,
-        bool Found,
-        bool Enabled,
-        DateTimeOffset? NextFire = null,
-        string? ErrorMessage = null) : IReminderResponse, INoSerializationVerificationNeeded;
+    /// <summary>The reply to <see cref="DisableReminderCommand"/>.</summary>
+    public closed record DisableReminderResponse(ReminderId Id) : IReminderResponse, INoSerializationVerificationNeeded
+    {
+        /// <summary>The reminder is disabled. This is also the reply for a reminder that was already disabled.</summary>
+        public sealed record Disabled(ReminderId Id) : DisableReminderResponse(Id);
+
+        /// <summary>No definition has this id. <paramref name="Reason"/> says that the id is unknown, or
+        /// that it is an ended one-shot.</summary>
+        public sealed record NotFound(ReminderId Id, string Reason) : DisableReminderResponse(Id);
+    }
+
+    /// <summary>The reply to <see cref="EnableReminderCommand"/>.</summary>
+    public closed record EnableReminderResponse(ReminderId Id) : IReminderResponse, INoSerializationVerificationNeeded
+    {
+        /// <summary>The manager scheduled the reminder and stored it as enabled.</summary>
+        public sealed record Enabled(ReminderId Id, DateTimeOffset? NextFire) : EnableReminderResponse(Id);
+
+        /// <summary>No definition has this id. <paramref name="Reason"/> says that the id is unknown, or
+        /// that it is an ended one-shot.</summary>
+        public sealed record NotFound(ReminderId Id, string Reason) : EnableReminderResponse(Id);
+
+        /// <summary>The manager did not schedule the reminder, and the reminder did not change.
+        /// <paramref name="StillEnabled"/> is the enabled flag from before the command. A true value is not
+        /// a success: the reminder has its old schedule state.</summary>
+        public sealed record NotScheduled(ReminderId Id, bool StillEnabled, string Reason) : EnableReminderResponse(Id);
+    }
 
     public sealed record ReminderListResponse(IReadOnlyList<ReminderInfo> Reminders) : IReminderResponse, INoSerializationVerificationNeeded;
     public sealed record GetReminderResponse(ReminderInfo? Reminder, ReminderEndedInfo? Ended = null) : IReminderResponse, INoSerializationVerificationNeeded;

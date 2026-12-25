@@ -257,14 +257,18 @@ public static class ReminderEndpointRouteBuilderExtensions
             CancellationToken ct) =>
         {
             var manager = await actor.GetAsync(ct);
-            var response = await manager.Ask<ReminderStateResponse>(
+            var response = await manager.Ask<DisableReminderResponse>(
                 new DisableReminderCommand(new ReminderId(id)),
                 TimeSpan.FromSeconds(10),
                 ct);
 
-            return !response.Found
-                ? TypedResults.NotFound(new ReminderErrorResponse(response.ErrorMessage ?? $"Reminder '{id}' not found."))
-                : TypedResults.Ok(new ReminderDisableResponse(id, response.Enabled, $"Reminder '{id}' disabled."));
+            return response switch
+            {
+                DisableReminderResponse.NotFound notFound =>
+                    TypedResults.NotFound(new ReminderErrorResponse(notFound.Reason)),
+                DisableReminderResponse.Disabled =>
+                    TypedResults.Ok(new ReminderDisableResponse(id, Enabled: false, $"Reminder '{id}' disabled.")),
+            };
         })
         .WithName("DisableReminder")
         .WithSummary("Disable a reminder without deleting it.");
@@ -275,19 +279,22 @@ public static class ReminderEndpointRouteBuilderExtensions
             CancellationToken ct) =>
         {
             var manager = await actor.GetAsync(ct);
-            var response = await manager.Ask<ReminderStateResponse>(
+            var response = await manager.Ask<EnableReminderResponse>(
                 new EnableReminderCommand(new ReminderId(id)),
                 TimeSpan.FromSeconds(10),
                 ct);
 
-            if (!response.Found)
-                return TypedResults.NotFound(new ReminderErrorResponse(response.ErrorMessage ?? $"Reminder '{id}' not found."));
-            // An error text means that the manager did not schedule the reminder. The reminder can
-            // still be enabled from an earlier command, so the enabled flag does not show success.
-            if (!string.IsNullOrWhiteSpace(response.ErrorMessage))
-                return TypedResults.BadRequest(new ReminderEnableErrorResponse(response.ErrorMessage, id, response.Enabled));
-
-            return TypedResults.Ok(new ReminderEnableResponse(id, response.Enabled, response.NextFire, $"Reminder '{id}' enabled."));
+            return response switch
+            {
+                EnableReminderResponse.NotFound notFound =>
+                    TypedResults.NotFound(new ReminderErrorResponse(notFound.Reason)),
+                // The reminder can still be enabled from an earlier command. The enabled flag in the
+                // body reports that state, and the 400 status reports that this command did not succeed.
+                EnableReminderResponse.NotScheduled failed =>
+                    TypedResults.BadRequest(new ReminderEnableErrorResponse(failed.Reason, id, failed.StillEnabled)),
+                EnableReminderResponse.Enabled enabled =>
+                    TypedResults.Ok(new ReminderEnableResponse(id, Enabled: true, enabled.NextFire, $"Reminder '{id}' enabled.")),
+            };
         })
         .WithName("EnableReminder")
         .WithSummary("Re-enable a previously disabled reminder.");

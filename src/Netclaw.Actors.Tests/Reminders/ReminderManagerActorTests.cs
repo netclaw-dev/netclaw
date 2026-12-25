@@ -205,14 +205,13 @@ public class ReminderManagerActorTests : TestKit, IAsyncDisposable
         };
         _definitionStore.Save(definition);
 
-        var response = await manager.Ask<ReminderStateResponse>(
+        var response = await manager.Ask<EnableReminderResponse>(
             new EnableReminderCommand(definition.Id),
             TimeSpan.FromSeconds(5),
             TestContext.Current.CancellationToken);
 
-        Assert.True(response.Found);
-        Assert.False(response.Enabled);
-        Assert.NotNull(response.ErrorMessage);
+        var notScheduled = Assert.IsType<EnableReminderResponse.NotScheduled>(response);
+        Assert.False(notScheduled.StillEnabled);
         var stored = _definitionStore.Get(definition.Id);
         Assert.NotNull(stored);
         Assert.False(stored!.Enabled);
