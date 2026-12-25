@@ -63,21 +63,26 @@ public sealed class SlackConversationActor : ReceiveActor
                 threadExists,
                 containsMention);
 
-            if (decision.Kind is SlackRoutingDecisionKind.Ignore)
+            if (decision is SlackRoutingDecision.Ignore ignore)
             {
-                // decision.IgnoreReason is non-null here by SlackRoutingDecision
-                // factory invariant (Ignore-kind is only constructed via Ignore(reason)).
-                var ignoreReason = decision.IgnoreReason!.Value;
                 _log.Info(
                     "event_filtered event={0} reason=routing_policy_ignore ignoreReason={1}",
                     message.EventId,
-                    ignoreReason);
+                    ignore.Reason);
                 ChannelTelemetry.For(ChannelType.Slack).RecordEventFiltered(
-                    SlackRoutingDecision.TelemetryLabelFor(ignoreReason));
+                    SlackRoutingDecision.TelemetryLabelFor(ignore.Reason));
                 return;
             }
 
-            if (decision.Kind is SlackRoutingDecisionKind.ContinueOnly && !threadExists)
+            // The switch has an arm for each case and no default arm. A new decision case fails
+            // the build here, so it cannot reach a thread binding by default.
+            var mayReachBinding = decision switch
+            {
+                SlackRoutingDecision.Ignore => false,
+                SlackRoutingDecision.ContinueOnly => threadExists,
+                SlackRoutingDecision.StartOrContinue => true
+            };
+            if (!mayReachBinding)
             {
                 _log.Info("event_dropped event={0} reason=thread_not_initialized", message.EventId);
                 ChannelTelemetry.For(ChannelType.Slack).RecordEventDropped("thread_not_initialized");
@@ -178,6 +183,18 @@ public sealed class SlackConversationActor : ReceiveActor
 
         Receive<SlackApprovalResponse>(message =>
         {
+            // A click does not pass through the inbound message ACL. The requester check
+            // further down lets any sender answer a prompt that automation raised, so
+            // this check is the only one that applies AllowedUserIds to a click.
+            if (!SlackAclPolicy.IsAllowedUser(new SlackUserId(message.SenderId.Value), _dependencies.Options))
+            {
+                _log.Info(
+                    "interaction_denied sender={0} reason=user_not_allowed",
+                    message.SenderId.Value);
+                ChannelTelemetry.For(ChannelType.Slack).RecordEventDropped("interaction_user_not_allowed");
+                return;
+            }
+
             // Lazy-spawn the thread binding when missing. The button click carries everything
             // needed to address the session deterministically (channel + thread => SessionId),
             // so a passivated/cold child must not silently drop the response — the per-thread
