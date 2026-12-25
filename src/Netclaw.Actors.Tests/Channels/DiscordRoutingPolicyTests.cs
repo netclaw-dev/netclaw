@@ -43,7 +43,6 @@ public class DiscordRoutingPolicyTests
             threadExists: false,
             containsBotMention: true);
 
-        Assert.Equal(DiscordRoutingDecisionKind.StartOrContinue, decision.Kind);
-        Assert.Null(decision.IgnoreReason);
+        Assert.IsType<DiscordRoutingDecision.StartOrContinue>(decision);
     }
 }

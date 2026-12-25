@@ -31,8 +31,7 @@ public class SlackRoutingPolicyTests
             threadExists: false,
             containsBotMention: true);
 
-        Assert.Equal(SlackRoutingDecisionKind.StartOrContinue, decision.Kind);
-        Assert.Null(decision.IgnoreReason);
+        Assert.IsType<SlackRoutingDecision.StartOrContinue>(decision);
     }
 
     [Fact]
@@ -53,8 +52,7 @@ public class SlackRoutingPolicyTests
             threadExists: true,
             containsBotMention: false);
 
-        Assert.Equal(SlackRoutingDecisionKind.ContinueOnly, decision.Kind);
-        Assert.Null(decision.IgnoreReason);
+        Assert.IsType<SlackRoutingDecision.ContinueOnly>(decision);
     }
 
     [Fact]
@@ -75,8 +73,7 @@ public class SlackRoutingPolicyTests
             threadExists: false,
             containsBotMention: true);
 
-        Assert.Equal(SlackRoutingDecisionKind.StartOrContinue, decision.Kind);
-        Assert.Null(decision.IgnoreReason);
+        Assert.IsType<SlackRoutingDecision.StartOrContinue>(decision);
     }
 
     [Fact]
@@ -97,8 +94,7 @@ public class SlackRoutingPolicyTests
             threadExists: false,
             containsBotMention: false);
 
-        Assert.Equal(SlackRoutingDecisionKind.StartOrContinue, decision.Kind);
-        Assert.Null(decision.IgnoreReason);
+        Assert.IsType<SlackRoutingDecision.StartOrContinue>(decision);
     }
 
     [Fact]
@@ -119,8 +115,7 @@ public class SlackRoutingPolicyTests
             threadExists: false,
             containsBotMention: false);
 
-        Assert.Equal(SlackRoutingDecisionKind.StartOrContinue, decision.Kind);
-        Assert.Null(decision.IgnoreReason);
+        Assert.IsType<SlackRoutingDecision.StartOrContinue>(decision);
     }
 
     [Fact]
@@ -141,8 +136,7 @@ public class SlackRoutingPolicyTests
             threadExists: true,
             containsBotMention: false);
 
-        Assert.Equal(SlackRoutingDecisionKind.ContinueOnly, decision.Kind);
-        Assert.Null(decision.IgnoreReason);
+        Assert.IsType<SlackRoutingDecision.ContinueOnly>(decision);
     }
 
     [Fact]
@@ -161,8 +155,7 @@ public class SlackRoutingPolicyTests
             containsBotMention: false);
 
         // hasContent=false wins before the subtype check, so this is NoContent
-        Assert.Equal(SlackRoutingDecisionKind.Ignore, decision.Kind);
-        Assert.Equal(SlackRoutingIgnoreReason.NoContent, decision.IgnoreReason);
+        Assert.Equal(new SlackRoutingDecision.Ignore(SlackRoutingIgnoreReason.NoContent), decision);
     }
 
     [Fact]
@@ -179,8 +172,7 @@ public class SlackRoutingPolicyTests
             threadExists: false,
             containsBotMention: false);
 
-        Assert.Equal(SlackRoutingDecisionKind.Ignore, decision.Kind);
-        Assert.Equal(SlackRoutingIgnoreReason.UnsupportedSubtype, decision.IgnoreReason);
+        Assert.Equal(new SlackRoutingDecision.Ignore(SlackRoutingIgnoreReason.UnsupportedSubtype), decision);
     }
 
     [Fact]
@@ -197,8 +189,7 @@ public class SlackRoutingPolicyTests
             threadExists: false,
             containsBotMention: false);
 
-        Assert.Equal(SlackRoutingDecisionKind.Ignore, decision.Kind);
-        Assert.Equal(SlackRoutingIgnoreReason.HiddenMessage, decision.IgnoreReason);
+        Assert.Equal(new SlackRoutingDecision.Ignore(SlackRoutingIgnoreReason.HiddenMessage), decision);
     }
 
     [Fact]
@@ -227,8 +218,7 @@ public class SlackRoutingPolicyTests
             threadExists: false,
             containsBotMention: false);
 
-        Assert.Equal(SlackRoutingDecisionKind.StartOrContinue, decision.Kind);
-        Assert.Null(decision.IgnoreReason);
+        Assert.IsType<SlackRoutingDecision.StartOrContinue>(decision);
     }
 
     [Fact]
@@ -255,8 +245,7 @@ public class SlackRoutingPolicyTests
             threadExists: false,
             containsBotMention: false);
 
-        Assert.Equal(SlackRoutingDecisionKind.StartOrContinue, decision.Kind);
-        Assert.Null(decision.IgnoreReason);
+        Assert.IsType<SlackRoutingDecision.StartOrContinue>(decision);
     }
 
     [Fact]
@@ -286,8 +275,7 @@ public class SlackRoutingPolicyTests
             threadExists: false,
             containsBotMention: false);
 
-        Assert.Equal(SlackRoutingDecisionKind.Ignore, decision.Kind);
-        Assert.Equal(SlackRoutingIgnoreReason.HiddenMessage, decision.IgnoreReason);
+        Assert.Equal(new SlackRoutingDecision.Ignore(SlackRoutingIgnoreReason.HiddenMessage), decision);
     }
 
     [Fact]
@@ -318,8 +306,7 @@ public class SlackRoutingPolicyTests
             threadExists: false,
             containsBotMention: false);
 
-        Assert.Equal(SlackRoutingDecisionKind.Ignore, decision.Kind);
-        Assert.Equal(SlackRoutingIgnoreReason.WrongKind, decision.IgnoreReason);
+        Assert.Equal(new SlackRoutingDecision.Ignore(SlackRoutingIgnoreReason.WrongKind), decision);
     }
 
     private static SlackInboundMessage CreateMessage(
