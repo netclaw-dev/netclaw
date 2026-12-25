@@ -74,15 +74,13 @@ internal sealed class DiscordConversationActor : ChannelConversationActor<Discor
             threadExists,
             message.ContainsBotMention);
 
-        return decision.Kind switch
+        return decision switch
         {
-            DiscordRoutingDecisionKind.Ignore => ChannelRoutingVerdict.Ignore(
-                // decision.IgnoreReason is non-null here by DiscordRoutingDecision
-                // factory invariant (Ignore-kind is only constructed via Ignore(reason)).
-                decision.IgnoreReason!.Value.ToString(),
-                DiscordRoutingDecision.TelemetryLabelFor(decision.IgnoreReason!.Value)),
-            DiscordRoutingDecisionKind.ContinueOnly => ChannelRoutingVerdict.ContinueOnly,
-            _ => ChannelRoutingVerdict.StartOrContinue,
+            DiscordRoutingDecision.Ignore ignore => new ChannelRoutingVerdict.Ignore(
+                ignore.Reason.ToString(),
+                DiscordRoutingDecision.TelemetryLabelFor(ignore.Reason)),
+            DiscordRoutingDecision.ContinueOnly => new ChannelRoutingVerdict.ContinueOnly(),
+            DiscordRoutingDecision.StartOrContinue => new ChannelRoutingVerdict.StartOrContinue()
         };
     }
 

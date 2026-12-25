@@ -63,21 +63,18 @@ public sealed class SlackConversationActor : ReceiveActor
                 threadExists,
                 containsMention);
 
-            if (decision.Kind is SlackRoutingDecisionKind.Ignore)
+            if (decision is SlackRoutingDecision.Ignore ignore)
             {
-                // decision.IgnoreReason is non-null here by SlackRoutingDecision
-                // factory invariant (Ignore-kind is only constructed via Ignore(reason)).
-                var ignoreReason = decision.IgnoreReason!.Value;
                 _log.Info(
                     "event_filtered event={0} reason=routing_policy_ignore ignoreReason={1}",
                     message.EventId,
-                    ignoreReason);
+                    ignore.Reason);
                 ChannelTelemetry.For(ChannelType.Slack).RecordEventFiltered(
-                    SlackRoutingDecision.TelemetryLabelFor(ignoreReason));
+                    SlackRoutingDecision.TelemetryLabelFor(ignore.Reason));
                 return;
             }
 
-            if (decision.Kind is SlackRoutingDecisionKind.ContinueOnly && !threadExists)
+            if (decision is SlackRoutingDecision.ContinueOnly && !threadExists)
             {
                 _log.Info("event_dropped event={0} reason=thread_not_initialized", message.EventId);
                 ChannelTelemetry.For(ChannelType.Slack).RecordEventDropped("thread_not_initialized");

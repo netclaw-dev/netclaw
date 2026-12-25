@@ -39,27 +39,20 @@ public sealed class DiscordRoutingPolicyContractTests : RoutingPolicyContractTes
         var decision = DiscordRoutingPolicy.Evaluate(
             message, mentionOnly, allowDm, mentionRequiredInDm, mentionRequiredInThread, threadExists, containsMention);
 
-        var kind = decision.Kind switch
+        return decision switch
         {
-            DiscordRoutingDecisionKind.StartOrContinue => RoutingVerdictKind.Route,
-            DiscordRoutingDecisionKind.ContinueOnly => RoutingVerdictKind.ContinueOnly,
-            DiscordRoutingDecisionKind.Ignore => RoutingVerdictKind.Ignore,
-            _ => throw new ArgumentOutOfRangeException(
-                nameof(decision), decision.Kind, "Unmapped Discord routing decision kind.")
+            DiscordRoutingDecision.StartOrContinue => RoutingVerdict.Route,
+            DiscordRoutingDecision.ContinueOnly => RoutingVerdict.ContinueOnly,
+            DiscordRoutingDecision.Ignore ignore => RoutingVerdict.Ignore(ignore.Reason switch
+            {
+                DiscordRoutingIgnoreReason.NoContent => RoutingIgnoreReason.NoContent,
+                DiscordRoutingIgnoreReason.DmNotAllowed => RoutingIgnoreReason.DmNotAllowed,
+                DiscordRoutingIgnoreReason.DmMentionRequired => RoutingIgnoreReason.DmMentionRequired,
+                DiscordRoutingIgnoreReason.ThreadMentionRequired => RoutingIgnoreReason.ThreadMentionRequired,
+                DiscordRoutingIgnoreReason.ChannelMentionRequired => RoutingIgnoreReason.ChannelMentionRequired,
+                _ => throw new ArgumentOutOfRangeException(
+                    nameof(decision), ignore.Reason, "Unmapped Discord routing ignore reason.")
+            })
         };
-
-        var reason = decision.IgnoreReason switch
-        {
-            null => (RoutingIgnoreReason?)null,
-            DiscordRoutingIgnoreReason.NoContent => RoutingIgnoreReason.NoContent,
-            DiscordRoutingIgnoreReason.DmNotAllowed => RoutingIgnoreReason.DmNotAllowed,
-            DiscordRoutingIgnoreReason.DmMentionRequired => RoutingIgnoreReason.DmMentionRequired,
-            DiscordRoutingIgnoreReason.ThreadMentionRequired => RoutingIgnoreReason.ThreadMentionRequired,
-            DiscordRoutingIgnoreReason.ChannelMentionRequired => RoutingIgnoreReason.ChannelMentionRequired,
-            _ => throw new ArgumentOutOfRangeException(
-                nameof(decision), decision.IgnoreReason, "Unmapped Discord routing ignore reason.")
-        };
-
-        return new RoutingVerdict(kind, reason);
     }
 }
