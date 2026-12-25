@@ -156,7 +156,15 @@ public abstract class ChannelConversationActor<TMessage> : ReceiveActor
             return;
         }
 
-        if (verdict is ChannelRoutingVerdict.ContinueOnly && !threadExists)
+        // The switch has an arm for each case and no default arm. A new verdict case fails the
+        // build here, so it cannot reach a session binding by default.
+        var mayReachBinding = verdict switch
+        {
+            ChannelRoutingVerdict.Ignore => false,
+            ChannelRoutingVerdict.ContinueOnly => threadExists,
+            ChannelRoutingVerdict.StartOrContinue => true
+        };
+        if (!mayReachBinding)
         {
             Log.Info("event_dropped event={0} reason=thread_not_initialized", eventId);
             Telemetry.RecordEventDropped("thread_not_initialized");

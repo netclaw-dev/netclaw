@@ -74,7 +74,15 @@ public sealed class SlackConversationActor : ReceiveActor
                 return;
             }
 
-            if (decision is SlackRoutingDecision.ContinueOnly && !threadExists)
+            // The switch has an arm for each case and no default arm. A new decision case fails
+            // the build here, so it cannot reach a thread binding by default.
+            var mayReachBinding = decision switch
+            {
+                SlackRoutingDecision.Ignore => false,
+                SlackRoutingDecision.ContinueOnly => threadExists,
+                SlackRoutingDecision.StartOrContinue => true
+            };
+            if (!mayReachBinding)
             {
                 _log.Info("event_dropped event={0} reason=thread_not_initialized", message.EventId);
                 ChannelTelemetry.For(ChannelType.Slack).RecordEventDropped("thread_not_initialized");
