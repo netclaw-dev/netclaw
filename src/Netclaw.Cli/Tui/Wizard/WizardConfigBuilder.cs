@@ -96,9 +96,7 @@ public sealed class WizardConfigBuilder
     /// </summary>
     internal Dictionary<string, object> BuildConfigDictionary()
     {
-        var config = _existingConfig.Count == 0
-            ? new Dictionary<string, object>()
-            : new Dictionary<string, object>(_existingConfig, StringComparer.Ordinal);
+        var config = new Dictionary<string, object>(_existingConfig, StringComparer.OrdinalIgnoreCase);
 
         config["configVersion"] = 1;
 
@@ -258,13 +256,15 @@ public sealed class WizardConfigBuilder
         // Daemon section — written when an update channel is set
         if (Daemon is not null)
         {
-            var daemonSection = new Dictionary<string, object>();
-
-            if (Daemon.UpdateChannel is not null)
-                daemonSection["UpdateChannel"] = Daemon.UpdateChannel.Value.ToWireValue();
-
-            if (daemonSection.Count > 0)
+            if (Daemon.UpdateChannel is { } updateChannel)
+            {
+                // Merge into the existing section. It can hold the exposure mode, the host, and the
+                // trusted proxies, which the wizard does not own. A replaced section would reset the
+                // daemon to local mode on a wizard run.
+                var daemonSection = ConfigFileHelper.GetSectionOrNull(config, "Daemon") ?? [];
+                daemonSection["UpdateChannel"] = updateChannel.ToWireValue();
                 config["Daemon"] = daemonSection;
+            }
         }
         else if (ConfigFileHelper.GetSectionOrNull(config, "Daemon") is { } existingDaemon
             && DaemonUpdateChannelIsStable(existingDaemon))
@@ -369,10 +369,7 @@ public sealed class WizardSecretsBuilder
             _paths.SecretsPath,
             (latestRoot, fileExisted) =>
             {
-                var latest = JsonSerializer.Deserialize<Dictionary<string, object>>(
-                                 latestRoot.ToJsonString(JsonDefaults.ConfigFile),
-                                 JsonDefaults.ConfigRead)
-                             ?? [];
+                var latest = ConfigFileHelper.ParseObject(latestRoot.ToJsonString());
 
                 var contributionChanged = false;
                 foreach (var contribution in _sectionContributions)
@@ -381,8 +378,7 @@ public sealed class WizardSecretsBuilder
                 if (!hasDirectSecrets && !contributionChanged)
                     return (null, false);
 
-                var mergedRoot = JsonSerializer.SerializeToNode(latest, JsonDefaults.ConfigFile)?.AsObject()
-                                 ?? [];
+                var mergedRoot = ConfigJson.Parse(JsonSerializer.Serialize(latest, JsonDefaults.ConfigFile));
 
                 foreach (var (key, value) in _secrets)
                 {

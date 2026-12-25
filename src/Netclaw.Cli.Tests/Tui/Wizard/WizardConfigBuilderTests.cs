@@ -5,6 +5,7 @@
 // -----------------------------------------------------------------------
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Microsoft.Extensions.Configuration;
 using Netclaw.Actors.Channels;
 using Netclaw.Cli.Tests.Tui.Config;
 using Netclaw.Cli.Tui;
@@ -281,7 +282,8 @@ public sealed class WizardConfigBuilderTests : WizardStepTestBase
         // all — every encrypt/decrypt below uses this explicit, paths-bound protector.
         var protector = SecretsProtection.CreateProtector(Context.Paths);
 
-        SecretsFileWriter.Write(Context.Paths.SecretsPath,
+        // The daemon does not load this file, so the writer would refuse it.
+        File.WriteAllText(Context.Paths.SecretsPath,
             """
             {
               "Discord": {
@@ -293,8 +295,7 @@ public sealed class WizardConfigBuilderTests : WizardStepTestBase
                 "BraveApiKey": "keep-search"
               }
             }
-            """,
-            protector);
+            """);
 
         var builder = new WizardSecretsBuilder(Context.Paths);
         builder.AddSection("Discord", new Dictionary<string, object>
@@ -439,6 +440,63 @@ public sealed class WizardConfigBuilderTests : WizardStepTestBase
             File.ReadAllText(Context.Paths.NetclawConfigPath));
         var daemon = written.GetProperty("Daemon");
         Assert.Equal("beta", daemon.GetProperty("UpdateChannel").GetString());
+    }
+
+    // A wizard run on an install with a non-stable channel must not reset the exposure settings.
+    // A lost ExposureMode moves the daemon back to local mode, and remote clients lose access.
+    [Fact]
+    public void WriteConfigFile_KeepsExposureSettings_WhenItPreservesANonStableChannel()
+    {
+        File.WriteAllText(Context.Paths.NetclawConfigPath, """
+            {
+              "configVersion": 1,
+              "Daemon": {
+                "UpdateChannel": "beta",
+                "ExposureMode": "reverse-proxy",
+                "Host": "10.0.0.5",
+                "TrustedProxies": ["10.0.0.1"]
+              }
+            }
+            """);
+
+        var builder = new WizardConfigBuilder(Context.Paths)
+        {
+            Security = new SecurityConfigSection()
+        };
+
+        builder.WriteConfigFile();
+
+        var daemon = JsonSerializer.Deserialize<JsonElement>(
+            File.ReadAllText(Context.Paths.NetclawConfigPath)).GetProperty("Daemon");
+        Assert.Equal("beta", daemon.GetProperty("UpdateChannel").GetString());
+        Assert.Equal("reverse-proxy", daemon.GetProperty("ExposureMode").GetString());
+        Assert.Equal("10.0.0.5", daemon.GetProperty("Host").GetString());
+        Assert.Equal("10.0.0.1", Assert.Single(daemon.GetProperty("TrustedProxies").EnumerateArray()).GetString());
+    }
+
+    // The daemon ignores the letter case of a key, so a section named "daemon" holds the same settings.
+    [Fact]
+    public void WriteConfigFile_KeepsExposureSettings_WhenTheSectionIsInLowerCase()
+    {
+        File.WriteAllText(Context.Paths.NetclawConfigPath, """
+            {
+              "configVersion": 1,
+              "daemon": {
+                "updateChannel": "beta",
+                "exposureMode": "reverse-proxy",
+                "host": "10.0.0.5",
+                "trustedProxies": ["10.0.0.1"]
+              }
+            }
+            """);
+
+        new WizardConfigBuilder(Context.Paths) { Security = new SecurityConfigSection() }.WriteConfigFile();
+
+        var daemon = new ConfigurationBuilder().AddJsonFile(Context.Paths.NetclawConfigPath).Build().GetSection("Daemon");
+        Assert.Equal("beta", daemon["UpdateChannel"]);
+        Assert.Equal("reverse-proxy", daemon["ExposureMode"]);
+        Assert.Equal("10.0.0.5", daemon["Host"]);
+        Assert.Equal("10.0.0.1", daemon["TrustedProxies:0"]);
     }
 
     [Fact]

@@ -5,9 +5,12 @@
 // -----------------------------------------------------------------------
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using Netclaw.Actors.Channels;
 using Netclaw.Cli.Doctor;
 using Netclaw.Cli.Mcp;
 using Netclaw.Cli.Provider;
+using Netclaw.Cli.Tests.Tui;
+using Netclaw.Cli.Tui;
 using Netclaw.Cli.Tui.Config;
 using Netclaw.Configuration;
 using Netclaw.Tests.Utilities;
@@ -21,6 +24,7 @@ namespace Netclaw.Cli.Tests.Config;
 /// </summary>
 public sealed class EffectiveConfigReportTests : IDisposable
 {
+    private const string ColonNames = "names with a colon";
     private const string NoOverrides = "no overrides";
 
     private static readonly CancellationToken Ct = TestContext.Current.CancellationToken;
@@ -74,6 +78,18 @@ public sealed class EffectiveConfigReportTests : IDisposable
               "McpServers": { "docs": { "Transport": "http", "Url": "https://docs.example.test/mcp" }, "old": { "Transport": "stdio", "Command": "npx", "Enabled": false } },
               "Tools": { "AudienceProfiles": { "Team": { "McpServersMode": "Allowlist", "AllowedMcpServers": [ "docs" ], "McpServerToolGrants": { "docs": [ "search" ] } } } } }
             """,
+        ["MCP grants, server name in another letter case"] = """
+            { "configVersion": 1, "Security": { "DeploymentPosture": "Team" },
+              "McpServers": { "docs": { "Transport": "http", "Url": "https://docs.example.test/mcp" }, "GitHub": { "Transport": "http", "Url": "https://git.example.test/mcp" } },
+              "Tools": { "AudienceProfiles": { "Team": { "McpServersMode": "Allowlist", "AllowedMcpServers": [ "docs", "github" ],
+                "McpServerToolGrants": { "DOCS": [ "search" ], "github": [ "read_issue" ] } } } } }
+            """,
+        [ColonNames] = """
+            { "configVersion": 1, "Security:DeploymentPosture": "Team",
+              "Slack": { "Enabled": true, "AllowedChannelIds:0": "C01", "AllowedUserIds:0": "U01", "ChannelAudiences:C01": "Public" },
+              "McpServers:docs": { "Transport": "http", "Url": "https://docs.example.test/mcp", "Enabled": true },
+              "Tools": { "AudienceProfiles:Team:AllowedTools:0": "web_search", "AudienceProfiles:Public:ReadFiles:Mode": "None" } }
+            """,
         ["tool lists and approval"] = """
             { "configVersion": 1, "Tools": { "AudienceProfiles": {
               "Public": { "ToolsMode": "Allowlist", "AllowedTools": [ "web_search" ] },
@@ -104,10 +120,18 @@ public sealed class EffectiveConfigReportTests : IDisposable
             + @"|^Policy: Tools\.AudienceProfiles\.\w+\.ApprovalPolicy( = null|\.DefaultMode = ""Auto""|\.McpServerDefaults\.added = ""\w+"")$"
             + @"|^Policy: Tools\.AudienceProfiles\.(Public|Team)\.McpServerToolGrants( = null|\.added = \[\])$", async paths => Assert.Equal(0, await McpCommand.RunAsync(
             ["mcp", "add", "--transport", "http", "added", "https://added.example.test/mcp"], paths, output: TextWriter.Null))),
+        ["mcp disable, then enable"] = ("^$", async paths =>
+        {
+            if (!Access(paths).Any(static line => line.StartsWith("Tools: MCP server [docs]", StringComparison.Ordinal)))
+                return;
+
+            Assert.Equal(0, await McpCommand.RunAsync(["mcp", "disable", "docs"], paths, output: TextWriter.Null));
+            Assert.Equal(0, await McpCommand.RunAsync(["mcp", "enable", "docs"], paths, output: TextWriter.Null));
+        }),
         ["doctor --fix"] = ("^Policy: ToolWarnings = ", async paths =>
         {
             var service = new DoctorFixService(paths, Path.Combine(paths.BasePath, "unused.service"), systemdEnabled: false);
-            await service.ApplyAsync(await service.BuildPlanAsync(Ct), Ct);
+            await service.ApplyAsync(await service.BuildPlanAsync(), Ct);
         }),
         ["telemetry editor"] = ("^$", paths =>
         {
@@ -129,8 +153,21 @@ public sealed class EffectiveConfigReportTests : IDisposable
             vm.ToggleSelectedFeature();
             return Task.CompletedTask;
         }),
+        ["channel editor, no change"] = ("^$", static paths => EditSlack(paths, static vm => vm.SaveAsync(Ct))),
+        ["channel editor, add a channel"] = (
+            @"^Slack: (\[C0ADDED0001\] |AllowedChannelIds = |(ChannelAudiences|MentionRequiredInThreadByChannel)\.C0ADDED0001 = |mention necessary = in a channel True, in a direct message False, in a thread of )", static paths => EditSlack(paths, static vm =>
+        {
+            vm.BeginAddChannel();
+            vm.AddChannelInput = "C0ADDED0001";
+            return vm.AddChannelFromInputAsync();
+        })),
+        ["channel editor, mention rule"] = (@"^Slack: (mention necessary = |MentionRequiredInThreadByChannel\.(C01|C09) = )", static paths => EditSlack(paths, static vm =>
+        {
+            vm.ToggleSelectedChannelMentionRequired();
+            return Task.CompletedTask;
+        })),
         // A second test compares the new Team access with the posture baseline.
-        ["audience editor, reset Team"] = (@"^Tools: Team |^Policy: (Tools\.AudienceProfiles\.Team\.|ToolWarnings = )", paths =>
+        ["audience editor, reset Team"] = (@"^Tools: Team |^Policy: (Tools\.AudienceProfiles\.Team\.|ToolWarnings = |ToolNotices = )", paths =>
         {
             ResetTeam(paths);
             return Task.CompletedTask;
@@ -178,7 +215,13 @@ public sealed class EffectiveConfigReportTests : IDisposable
             var paths = Write(name);
             var before = Everything(paths);
 
-            await run(paths);
+            // A command does not use the colon form. It can refuse the edit, and then the file is the same.
+            var refusal = await Record.ExceptionAsync(() => run(paths));
+            if (refusal is not null)
+            {
+                Assert.True(name == ColonNames, $"{name}: {refusal}");
+                Assert.Equal(Samples[name], File.ReadAllText(paths.NetclawConfigPath));
+            }
 
             unexpected.AddRange(Changes(before, Everything(paths)).Where(line => !Regex.IsMatch(line[2..], canChange)).Select(line => $"{name}: {line}"));
         }
@@ -196,7 +239,7 @@ public sealed class EffectiveConfigReportTests : IDisposable
             ResetTeam(paths);
 
             var neverSet = Write(name);
-            var root = JsonNode.Parse(File.ReadAllText(neverSet.NetclawConfigPath))!;
+            var root = ConfigJson.Parse(File.ReadAllText(neverSet.NetclawConfigPath));
             root["Tools"]?["AudienceProfiles"]?.AsObject().Remove("Team");
             File.WriteAllText(neverSet.NetclawConfigPath, root.ToJsonString());
 
@@ -215,6 +258,21 @@ public sealed class EffectiveConfigReportTests : IDisposable
 
     private static IReadOnlyList<string> Everything(NetclawPaths paths) => [.. Access(paths), .. EffectiveConfigReport.Settings(paths)];
 
+    // The editor refuses a file with an unknown audience. It replaces a default channel name with the ID
+    // that Slack gives, and ChannelsConfigViewModelTests covers that change.
+    private static async Task EditSlack(NetclawPaths paths, Func<ChannelsConfigViewModel, Task> edit)
+    {
+        var access = Access(paths);
+        if (!access.Contains("Slack: enabled = True")
+            || access.Any(static line => line.StartsWith("Slack: default channel by name", StringComparison.Ordinal) || line.Contains("invalid_channel_audience", StringComparison.Ordinal)))
+            return;
+
+        using var vm = new ChannelsConfigViewModel(paths, new FakeSlackProbe(), new FakeDiscordProbe(), new FakeMattermostProbe());
+        vm.OpenAdapterManagement(ChannelType.Slack);
+        await edit(vm);
+        Assert.True(vm.Status.Value.Tone != ConfigStatusTone.Error, $"The editor refused the edit: {vm.Status.Value.Text}\n{File.ReadAllText(paths.NetclawConfigPath)}");
+    }
+
     private static IReadOnlyList<string> Access(NetclawPaths paths) => EffectiveConfigReport.Access(paths);
 
     private static IReadOnlyList<string> Changes(IReadOnlyList<string> before, IReadOnlyList<string> after)
@@ -225,6 +283,8 @@ public sealed class EffectiveConfigReportTests : IDisposable
         var paths = new NetclawPaths(Path.Combine(_dir.Path, Guid.NewGuid().ToString("N")));
         paths.EnsureDirectoriesExist();
         File.WriteAllText(paths.NetclawConfigPath, Samples[sample]);
+        // The channel editor writes no channel without credentials.
+        File.WriteAllText(paths.SecretsPath, """{ "configVersion": 1, "Slack": { "BotToken": "xoxb-made-up", "AppToken": "xapp-made-up" } }""");
         return paths;
     }
 

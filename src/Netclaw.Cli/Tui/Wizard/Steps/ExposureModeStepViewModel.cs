@@ -15,11 +15,11 @@ using Netclaw.Configuration;
 namespace Netclaw.Cli.Tui.Wizard.Steps;
 
 /// <summary>
-/// Wizard step for selecting the daemon network exposure mode and inbound webhook enablement.
+/// Wizard step for selecting the daemon network exposure mode.
 /// Sub-step plan by mode:
-///   Local:        mode → webhook (2 sub-steps)
-///   ReverseProxy: mode → bind address → trusted proxies → notice → webhook (5 sub-steps)
-///   Tailscale*/Cloudflare: mode → notice → webhook (3 sub-steps)
+///   Local:        mode (1 sub-step)
+///   ReverseProxy: mode → bind address → trusted proxies → notice (4 sub-steps)
+///   Tailscale*/Cloudflare: mode → notice (2 sub-steps)
 /// One <c>TextInputNode</c> per sub-step matches the established wizard pattern
 /// (see SlackStepView, IdentityStepView).
 /// </summary>
@@ -39,28 +39,7 @@ public sealed class ExposureModeStepViewModel : IWizardStepViewModel, ISectionEd
 
     private int _currentSubStep;
     private int _highWaterSubStep;
-    private readonly TimeProvider _timeProvider;
-
-    public ExposureModeStepViewModel()
-        : this(TimeProvider.System, includeWebhookToggle: true)
-    {
-    }
-
-    public ExposureModeStepViewModel(TimeProvider timeProvider)
-        : this(timeProvider, includeWebhookToggle: true)
-    {
-    }
-
-    internal ExposureModeStepViewModel(bool includeWebhookToggle)
-        : this(TimeProvider.System, includeWebhookToggle)
-    {
-    }
-
-    private ExposureModeStepViewModel(TimeProvider timeProvider, bool includeWebhookToggle)
-    {
-        _timeProvider = timeProvider;
-        IncludeWebhookToggle = includeWebhookToggle;
-    }
+    private readonly TimeProvider _timeProvider = TimeProvider.System;
 
     public string StepId => WizardStepIds.ExposureMode;
     public string DisplayTitle => "Network Exposure";
@@ -70,13 +49,8 @@ public sealed class ExposureModeStepViewModel : IWizardStepViewModel, ISectionEd
     public bool ShowInMenu => true;
     public IReadOnlyList<string> RelevantDoctorChecks => ["Config Schema", "exposure-mode"];
 
-    internal bool IncludeWebhookToggle { get; }
-
     /// <summary>The selected exposure mode. Defaults to <see cref="ExposureMode.Local"/>.</summary>
     public ExposureMode SelectedMode { get; set; } = ExposureMode.Local;
-
-    /// <summary>Whether inbound webhook ingestion is enabled.</summary>
-    public bool WebhooksEnabled { get; set; }
 
     /// <summary>
     /// Bind address collected on the reverse-proxy config sub-step. Loopback / format
@@ -97,14 +71,7 @@ public sealed class ExposureModeStepViewModel : IWizardStepViewModel, ISectionEd
     public int CurrentSubStep => _currentSubStep;
 
     /// <summary>Sub-step count varies by mode — see class summary.</summary>
-    public int SubStepCount
-    {
-        get
-        {
-            var count = IsReverseProxy ? 4 : (NeedsConfirmation ? 2 : 1);
-            return IncludeWebhookToggle ? count + 1 : count;
-        }
-    }
+    public int SubStepCount => IsReverseProxy ? 4 : (NeedsConfirmation ? 2 : 1);
 
     /// <summary>True when the selected mode requires a confirmation or notice screen.</summary>
     internal bool NeedsConfirmation => SelectedMode != ExposureMode.Local;
@@ -125,16 +92,10 @@ public sealed class ExposureModeStepViewModel : IWizardStepViewModel, ISectionEd
     /// <summary>The sub-step index for the confirmation/notice screen. Only valid when <see cref="NeedsConfirmation"/>.</summary>
     internal int NoticeSubStep => IsReverseProxy ? 3 : 1;
 
-    /// <summary>The sub-step index for the inbound webhook toggle (always last in the plan).</summary>
-    internal int WebhookSubStep => IncludeWebhookToggle ? SubStepCount - 1 : -1;
-
     public string GetHelpText()
     {
         if (_currentSubStep == 0)
             return "  Local is safest — daemon only reachable from this machine. Use tunnels for remote access.";
-
-        if (IncludeWebhookToggle && _currentSubStep == WebhookSubStep)
-            return "  Inbound webhooks let external services trigger autonomous runs via HTTP POST.";
 
         if (IsReverseProxy && _currentSubStep == ReverseProxyHostSubStep)
             return "  Bind to a non-loopback address. Loopback auto-auth cannot be inherited through a proxy.";
@@ -158,7 +119,7 @@ public sealed class ExposureModeStepViewModel : IWizardStepViewModel, ISectionEd
         // a config the daemon would refuse. Return true (not false): per IWizardStepViewModel,
         // true means "handled internally — stay in this step." Returning false here would
         // tell the orchestrator the step is complete and to advance to the next wizard step,
-        // which would skip the notice + webhook sub-steps entirely.
+        // which would skip the notice sub-step entirely.
         if (IsReverseProxy
             && _currentSubStep == ReverseProxyTrustedProxiesSubStep
             && TrustedProxies.Count == 0)
@@ -232,7 +193,7 @@ public sealed class ExposureModeStepViewModel : IWizardStepViewModel, ISectionEd
         => FormatModeLabel(ReadExistingMode(context));
 
     public IWizardStepViewModel CreateEditor(IServiceProvider services)
-        => new ExposureModeStepViewModel(includeWebhookToggle: false);
+        => new ExposureModeStepViewModel();
 
     internal string? GetStructuralValidationError()
     {
@@ -307,7 +268,7 @@ public sealed class ExposureModeStepViewModel : IWizardStepViewModel, ISectionEd
     private static void WriteLocalDeviceTokenValue(NetclawPaths paths, string rawToken)
     {
         var secrets = File.Exists(paths.SecretsPath)
-            ? ConfigFileHelper.LoadJsonDict(paths.SecretsPath)
+            ? ConfigFileHelper.LoadSecrets(paths)
             : new Dictionary<string, object>();
         secrets["configVersion"] = EmbeddedSchemaLoader.CurrentSchemaVersion;
         secrets["DeviceToken"] = rawToken;

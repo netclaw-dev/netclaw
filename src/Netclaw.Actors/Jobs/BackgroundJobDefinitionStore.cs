@@ -190,19 +190,6 @@ public sealed class BackgroundJobDefinitionStore
         }
     }
 
-    public bool Delete(BackgroundJobId id)
-    {
-        lock (_sync)
-        {
-            var path = GetPath(id);
-            if (!File.Exists(path))
-                return false;
-
-            File.Delete(path);
-            return true;
-        }
-    }
-
     /// <summary>
     /// Deletes the job definition file AND its output-log directory. Used by
     /// terminal-job cleanup once a job's retention window has elapsed. Returns

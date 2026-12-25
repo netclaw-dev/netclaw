@@ -359,6 +359,32 @@ public sealed class ReminderEndpointAuthorizationTests : IAsyncDisposable
         Assert.DoesNotContain(_testActor.ReceivedMessages, m => m is DeleteReminderCommand);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Enable_returns_400_with_the_reason_when_the_manager_did_not_schedule_the_reminder(bool alreadyEnabled)
+    {
+        // The manager keeps the earlier enabled flag when the schedule call fails. A reminder that was
+        // already enabled then has Enabled = true beside the error text.
+        _testActor.EnableResponse = new ReminderStateResponse(
+            new ReminderId("no-next-fire"),
+            Found: true,
+            Enabled: alreadyEnabled,
+            ErrorMessage: "The schedule has no next occurrence.");
+        await using var app = await CreateAppAsync(spoofLoopback: true);
+
+        var response = await app.GetTestClient().PostAsync(
+            "/api/reminders/no-next-fire/enable",
+            content: null,
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var json = await response.Content.ReadFromJsonAsync<JsonElement>(
+            TestContext.Current.CancellationToken);
+        Assert.Equal("The schedule has no next occurrence.", json.GetProperty("error").GetString());
+        Assert.Equal(alreadyEnabled, json.GetProperty("enabled").GetBoolean());
+    }
+
     // ── Re-expressed original tests against the real endpoints ──
 
     [Fact]
@@ -564,6 +590,7 @@ public sealed class ReminderEndpointAuthorizationTests : IAsyncDisposable
         private readonly List<object> _received = [];
         public IReadOnlyList<object> ReceivedMessages => _received;
         public ReminderStatusResponse? StatusResponse { get; set; }
+        public ReminderStateResponse? EnableResponse { get; set; }
 
         public void Record(object message) => _received.Add(message);
     }
@@ -635,7 +662,7 @@ public sealed class ReminderEndpointAuthorizationTests : IAsyncDisposable
             Receive<EnableReminderCommand>(cmd =>
             {
                 sink.Record(cmd);
-                Sender.Tell(new ReminderStateResponse(cmd.Id, Found: false, Enabled: false));
+                Sender.Tell(sink.EnableResponse ?? new ReminderStateResponse(cmd.Id, Found: false, Enabled: false));
             });
 
             Receive<GetReminderStatusQuery>(query =>

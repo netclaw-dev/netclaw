@@ -25,7 +25,6 @@ public sealed class IdentityStepViewModel : IWizardStepViewModel, ISectionEditor
 {
     private int _currentSubStep;
     private int _highWaterSubStep;
-    private WizardContext? _context;
 
     public string StepId => WizardStepIds.Identity;
     public string DisplayTitle => "Identity";
@@ -88,7 +87,6 @@ public sealed class IdentityStepViewModel : IWizardStepViewModel, ISectionEditor
 
     public void OnEnter(WizardContext context, NavigationDirection direction)
     {
-        _context = context;
         PrefillFromExistingConfig(context);
         if (direction == NavigationDirection.Forward)
             _currentSubStep = 0;

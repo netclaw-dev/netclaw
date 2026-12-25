@@ -1556,7 +1556,7 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
         => value.Length == 26 && value.All(static c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c));
 
     private static ChannelsEditorValidationIssue Error(string fieldId, string message)
-        => new(fieldId, message, ConfigValidationSeverity.Error);
+        => new(fieldId, message);
 
     private string? GetEffectiveSecret(string path, string? draftValue, bool hasPersistedSecret)
     {
@@ -2271,7 +2271,7 @@ internal sealed class ChannelsConfigPersistenceMapper
                 && !isLookup
                 && (changed.Count > 0 || typeSecrets.Exists(static secret => secret.Action == SectionSecretActionKind.Set))
                 && step.IsAdapterEnabled(type)
-                && ConfigFileHelper.TryGetPathValue(config, ConfigFileHelper.ResolveExistingKeyPath(config, "Slack.SocketMode"), out var socketMode)
+                && ConfigFileHelper.TryGetPathValue(config, "Slack.SocketMode", out var socketMode)
                 && socketMode is not true)
             {
                 changed.Add(new SectionFieldAction("Slack.SocketMode", SectionFieldActionKind.Delete));
@@ -2830,9 +2830,6 @@ internal sealed class ChannelsConfigPersistenceMapper
 
     private static string? Normalize(string? value)
         => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
-
-    private static string Pluralize(int count, string singular, string plural)
-        => count == 1 ? $"1 {singular}" : $"{count} {plural}";
 }
 
 internal abstract class ChannelProviderDraft

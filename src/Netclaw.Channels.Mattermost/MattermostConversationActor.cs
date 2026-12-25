@@ -98,8 +98,6 @@ internal sealed class MattermostConversationActor : ChannelConversationActor<Mat
         new MattermostThreadInbound(
             SessionId: sessionId,
             ChannelId: _channelId,
-            PostId: message.PostId,
-            RootPostId: SessionRootIdOf(message),
             EventId: message.EventId,
             SenderId: message.SenderId,
             Audience: aclDecision.Audience,

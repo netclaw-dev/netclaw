@@ -34,7 +34,6 @@ public sealed class ConfigValueAttribute : Attribute
 /// Reflected metadata for a runtime config property annotated with <see cref="ConfigValueAttribute"/>.
 /// </summary>
 public sealed record ConfigValueMetadata(
-    string PropertyName,
     string Key,
     ConfigPersistStore PersistTo,
     Type ValueType,
@@ -60,7 +59,6 @@ public static class ConfigValueMetadataProvider
 
         var valueType = Nullable.GetUnderlyingType(property.PropertyType) ?? property.PropertyType;
         return new ConfigValueMetadata(
-            PropertyName: property.Name,
             Key: attribute.Key,
             PersistTo: attribute.PersistTo,
             ValueType: valueType,

@@ -25,8 +25,6 @@ public sealed class SessionIngressGate
 
     private string? _closedReason;
 
-    public bool IsClosed => _closedReason is not null;
-
     public string? ClosedReason => Volatile.Read(ref _closedReason);
 
     public bool TryClose(string reason)

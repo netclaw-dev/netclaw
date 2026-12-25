@@ -227,9 +227,7 @@ public class McpStdioSmokeTests : IAsyncDisposable
         Assert.NotEmpty(allRegs);
         Assert.All(allRegs, r => Assert.StartsWith("smoke/", r.Tool.Name));
 
-        // GetClient should return a live client
-        var client = harness.Manager.GetClient(new McpServerName("smoke"));
-        Assert.NotNull(client);
+        Assert.NotNull(harness.Manager.GetSnapshot(new McpServerName("smoke"))?.Client);
     }
 
     private async Task<McpClient> CreateClientAsync(string name)

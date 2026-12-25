@@ -99,7 +99,6 @@ public sealed class HeadlessChannel : IChannel
     internal int ExitCode { get; private set; }
 
     public Actors.Channels.ChannelType ChannelType => Actors.Channels.ChannelType.Headless;
-    public string DisplayName => "Headless Prompt";
 
     public ValueTask<ChannelHealth> GetHealthAsync(CancellationToken cancellationToken = default)
     {

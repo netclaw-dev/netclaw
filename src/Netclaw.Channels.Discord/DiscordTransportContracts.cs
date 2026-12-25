@@ -51,7 +51,6 @@ public sealed record DiscordGatewayInteraction(
     string SelectedKey,
     DiscordUserId SenderId,
     DiscordUserId? RequesterSenderId,
-    DateTimeOffset ReceivedAt,
     DiscordMessageId? PromptMessageId = null,
     DiscordReplyChannelId? ReplyChannelId = null);
 
@@ -116,7 +115,6 @@ public sealed record DiscordPostResult(
     DiscordReplyChannelId? CreatedThreadId = null,
     DiscordMessageId? MessageId = null)
 {
-    public static readonly DiscordPostResult Default = new();
 }
 
 public sealed record DiscordFileUpload(

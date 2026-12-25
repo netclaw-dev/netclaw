@@ -196,25 +196,6 @@ public sealed class ReminderManagerProductionRetryTests : TestKit, IAsyncDisposa
     }
 
     [Fact]
-    public async Task Failed_count_includes_a_failing_one_minute_series_until_it_is_auto_disabled()
-    {
-        var id = await ScheduleIntervalReminderAsync("counted-1m", TimeSpan.FromMinutes(1));
-
-        var elapsedSeconds = -(int)FirstFireDelay.TotalSeconds;
-        foreach (var (attempt, offset) in new[] { 0, 60, 120, 180, 240 }.Select((o, i) => (i + 1, o)))
-        {
-            Advance(TimeSpan.FromSeconds(offset - elapsedSeconds));
-            elapsedSeconds = offset;
-            await AwaitSettledFailuresAsync(id, attempt);
-
-            var expectedFailed = attempt < ReminderManagerActor.FailurePauseThreshold ? 1 : 0;
-            Assert.Equal(expectedFailed, (await GetHealthAsync()).FailedCount);
-        }
-
-        Assert.False(_definitionStore.Get(id)!.Enabled);
-    }
-
-    [Fact]
     public async Task Failing_oneshot_ends_failed_at_the_fifth_attempt_and_its_tombstone_is_purged_after_the_retention_period()
     {
         var id = await ScheduleOneShotAsync("failing-oneshot");

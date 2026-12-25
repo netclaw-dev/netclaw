@@ -30,6 +30,16 @@ public sealed class OAuthTokenExpiryStorageTests
         Assert.Contains("netclaw doctor --fix", warning, StringComparison.Ordinal);
     }
 
+    // An operator can paste a token into the wrong key. The daemon logs this message.
+    [Fact]
+    public void An_expiry_that_is_not_a_date_is_not_in_the_message()
+    {
+        var error = Assert.Throws<InvalidDataException>(() => OAuthTokenExpiryStorage.Parse("sk-pasted-here", "Providers:codex:OAuthTokenExpiry"));
+
+        Assert.Contains("Providers:codex:OAuthTokenExpiry", error.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("sk-pasted-here", error.Message, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void RetiredKeyWarnings_is_empty_without_netclaw_json()
     {

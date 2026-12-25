@@ -4,6 +4,7 @@
 // </copyright>
 // -----------------------------------------------------------------------
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 
 namespace Netclaw.Cli.Json;
@@ -66,16 +67,6 @@ internal static class JsonDefaults
     };
 
     /// <summary>
-    /// Plain-dictionary reads of netclaw.json and secrets.json that never write the file back:
-    /// comments and trailing commas load, as they do for the daemon.
-    /// </summary>
-    internal static readonly JsonSerializerOptions ConfigDictRead = new()
-    {
-        ReadCommentHandling = JsonCommentHandling.Skip,
-        AllowTrailingCommas = true,
-    };
-
-    /// <summary>
     /// Parse options for netclaw.json and secrets.json read as a document: the daemon's JSON
     /// provider accepts comments and trailing commas, so the CLI's direct reads must too.
     /// </summary>
@@ -93,13 +84,5 @@ internal static class JsonDefaults
     {
         WriteIndented = true,
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-    };
-
-    /// <summary>
-    /// Deserialization of data containing enum values serialized as strings.
-    /// </summary>
-    internal static readonly JsonSerializerOptions EnumAware = new()
-    {
-        Converters = { EnumConverter },
     };
 }

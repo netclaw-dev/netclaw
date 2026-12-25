@@ -106,8 +106,6 @@ public sealed class SlackChannel : IChannel, IEventHandler<MessageEvent>, IEvent
 
     public Actors.Channels.ChannelType ChannelType => Actors.Channels.ChannelType.Slack;
 
-    public string DisplayName => "Slack";
-
     /// <summary>
     /// The gateway actor ref, exposed so that proactive tools can send
     /// <see cref="StartProactiveThread"/> messages to wire up the actor hierarchy.
@@ -242,7 +240,6 @@ public sealed class SlackChannel : IChannel, IEventHandler<MessageEvent>, IEvent
             SlackGatewayActor.CreateProps(new SlackGatewayDependencies(
                 Pipeline: _pipeline,
                 IngressGate: _ingressGate,
-                ActorSystem: _system,
                 TimeProvider: _timeProvider,
                 Options: _options,
                 BotUserId: _botUserId,

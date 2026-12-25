@@ -280,9 +280,6 @@ public sealed class EffectiveAudienceRunScopeTests : LlmSessionTestBase
 
         public AITool ToAITool() => AIFunctionFactory.Create(() => "ok", name: Name, description: Description);
 
-        public Task<string> ExecuteAsync(IDictionary<string, object?>? arguments, CancellationToken ct = default)
-            => throw new InvalidOperationException("The probe needs a run scope.");
-
         public Task<string> ExecuteAsync(IDictionary<string, object?>? arguments, ToolInvocationContext context, CancellationToken ct = default)
         {
             Audiences.Enqueue(context.Audience);

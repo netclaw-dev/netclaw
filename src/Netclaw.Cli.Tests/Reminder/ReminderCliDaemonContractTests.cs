@@ -9,7 +9,6 @@ using Akka.Hosting;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Netclaw.Actors.Channels;
 using Netclaw.Actors.Hosting;
@@ -108,7 +107,6 @@ public sealed class ReminderCliDaemonContractTests : IAsyncDisposable
         var file = WriteFile("definition.json", NamedEnumDefinition);
         var api = new DaemonApi(
             new StubHttpClientFactory(new Uri("http://daemon.test"), HttpStatusCode.BadRequest),
-            new ConfigurationBuilder().Build(),
             new NetclawPaths(_dir.Path),
             DaemonApiTestDependencies.CreateProofProtector(),
             TimeProvider.System);
@@ -305,7 +303,6 @@ public sealed class ReminderCliDaemonContractTests : IAsyncDisposable
 
         var api = new DaemonApi(
             new StubHttpClientFactory(app.GetTestClient),
-            new ConfigurationBuilder().Build(),
             new NetclawPaths(_dir.Path),
             DaemonApiTestDependencies.CreateProofProtector(),
             TimeProvider.System);

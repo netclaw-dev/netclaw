@@ -4,6 +4,7 @@
 // </copyright>
 // -----------------------------------------------------------------------
 using Microsoft.Extensions.DependencyInjection;
+using Netclaw.Actors.Channels;
 using Netclaw.Actors.Protocol;
 using Netclaw.Cli.Daemon;
 using Netclaw.Cli.Tests.Cli;
@@ -326,7 +327,7 @@ public sealed class ChatAdmissionTests : IDisposable
         {
             if (active)
             {
-                await client.CreateSessionAsync(DaemonClient.TuiChannelType, TestContext.Current.CancellationToken);
+                await client.CreateSessionAsync(ChannelType.Tui, TestContext.Current.CancellationToken);
                 send = client.SendAsync("before-close", TestContext.Current.CancellationToken);
                 await entered.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
             }

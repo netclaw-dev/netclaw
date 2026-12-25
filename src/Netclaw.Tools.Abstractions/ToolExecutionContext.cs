@@ -532,9 +532,6 @@ public sealed class ToolInvocationContext
     /// </summary>
     public ChannelDeliveryTargetInfo? RequestedDeliveryTarget => RunScope.RequestedDeliveryTarget;
 
-    public ChannelDeliveryTargetInfo? EffectiveDeliveryTarget
-        => RequestedDeliveryTarget ?? DefaultDeliveryTarget;
-
     /// <summary>
     /// Modalities accepted by the active model for this tool call.
     /// </summary>
@@ -642,12 +639,6 @@ public sealed class ToolInvocationContext
             return InheritedCwd;
         return null;
     }
-
-    internal void AddFileAttachment(string filePath, string fileName, MimeType mimeType)
-        => Outputs.AddFileAttachment(filePath, fileName, mimeType);
-
-    internal void AddModelInputFile(string filePath, string fileName, MimeType mimeType)
-        => Outputs.AddModelInputFile(filePath, fileName, mimeType);
 
     internal ToolInvocationReceipt? Receipt => Outputs.Receipt;
 

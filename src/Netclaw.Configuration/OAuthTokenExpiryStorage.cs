@@ -59,7 +59,8 @@ public static class OAuthTokenExpiryStorage
         if (TryParse(text, out var expiry))
             return expiry;
 
-        throw new InvalidDataException($"{location} is not a date: '{text}'.");
+        // The text is not shown: the value comes from secrets.json, and it can be a credential.
+        throw new InvalidDataException($"{location} is not a date.");
     }
 
     /// <summary>One retired <c>OAuthTokenExpiry</c> key in a parsed netclaw.json.</summary>
@@ -134,13 +135,10 @@ public static class OAuthTokenExpiryStorage
     /// </summary>
     public static IReadOnlyList<string> RetiredKeyWarnings(NetclawPaths paths)
     {
-        if (!File.Exists(paths.NetclawConfigPath)
-            || JsonNode.Parse(File.ReadAllText(paths.NetclawConfigPath), documentOptions: ConfigReadOptions) is not JsonObject config)
-        {
+        if (!File.Exists(paths.NetclawConfigPath))
             return [];
-        }
 
-        return FindRetired(config)
+        return FindRetired(ConfigJson.Parse(File.ReadAllText(paths.NetclawConfigPath), ConfigReadOptions))
             .Where(static key => key.Value is not null)
             .Select(static key =>
                 $"Providers:{key.Provider}:OAuthTokenExpiry in netclaw.json is retired. "

@@ -38,8 +38,14 @@ public sealed class ToolAudienceProfile
     /// When a server appears here, only listed tools are exposed to this audience.
     /// Servers not listed expose all their registered tools (subject to AllowedMcpServers gate).
     /// Null means no per-tool filtering.
+    /// A server name has no letter case here, as in <see cref="AllowedMcpServers"/>. With an exact match, a
+    /// list for "GitHub" does not limit the server "github", and each tool of that server is open.
     /// </summary>
-    public Dictionary<string, List<string>>? McpServerToolGrants { get; set; }
+    public Dictionary<string, List<string>>? McpServerToolGrants
+    {
+        get;
+        set => field = value is null ? null : new Dictionary<string, List<string>>(value, StringComparer.OrdinalIgnoreCase);
+    }
 
     public ToolFilesystemAccessProfile ReadFiles { get; set; } = new();
     public ToolFilesystemAccessProfile WriteFiles { get; set; } = new();

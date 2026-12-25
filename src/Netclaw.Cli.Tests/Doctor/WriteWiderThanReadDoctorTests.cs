@@ -131,7 +131,7 @@ public sealed class WriteWiderThanReadDoctorTests : IDisposable
         var before = await File.ReadAllTextAsync(_paths.NetclawConfigPath, TestContext.Current.CancellationToken);
 
         var plan = await new DoctorFixService(_paths, Path.Combine(_dir.Path, "unused.service"), systemdEnabled: false)
-            .BuildPlanAsync(TestContext.Current.CancellationToken);
+            .BuildPlanAsync();
 
         Assert.False(plan.HasChanges);
         Assert.Equal(before, await File.ReadAllTextAsync(_paths.NetclawConfigPath, TestContext.Current.CancellationToken));

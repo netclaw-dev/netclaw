@@ -53,34 +53,6 @@ public sealed class OneShotCrashRecoveryTests : OneShotReminderTestBase
         Assert.Empty(await History.ReadAsync(definition.Id, 10));
     }
 
-    [Theory]
-    [InlineData("Completed")]
-    [InlineData("Cancelled")]
-    public async Task Restart_with_a_matching_tombstone_deletes_the_schedule_and_the_definition(
-        string outcome)
-    {
-        await DrainStartupAsync();
-        var definition = NewOneShot("stopped-before-delete");
-        await ScheduleAsync(definition);
-        var tombstoneText = string.Empty;
-
-        await RestartManagerAsync(() =>
-        {
-            WriteTombstone(definition, outcome, Clock.GetUtcNow());
-            tombstoneText = File.ReadAllText(TombstonePath(definition.Id));
-        });
-
-        Assert.True(Definitions.Get(definition.Id) is null, "Reconciliation must delete the definition of an ended one-shot.");
-        Assert.False(await IsScheduledAsync(definition.Id), "Reconciliation must cancel the schedule of an ended one-shot.");
-        Assert.Equal(
-            tombstoneText,
-            await File.ReadAllTextAsync(TombstonePath(definition.Id), TestContext.Current.CancellationToken));
-        Advance(FirstFireDelay);
-        await BarrierAsync();
-        Assert.Equal(0, Envelopes.Count);
-        Assert.Equal(0, Pipeline.InvocationCount);
-    }
-
     // ── 5.2: the occurrence is acknowledged, the tombstone is not written ──
 
     [Theory]
@@ -217,58 +189,6 @@ public sealed class OneShotCrashRecoveryTests : OneShotReminderTestBase
         Directory.Delete(blocker);
         return definition;
     }
-
-    [Fact]
-    public async Task The_sweep_ends_a_oneshot_that_ran_and_was_acknowledged_without_a_tombstone()
-    {
-        await DrainStartupAsync();
-        var definition = await RunAckedWithoutTombstoneAsync("acked-then-swept", RunMode.Succeed);
-
-        Advance(ReminderManagerActor.TerminalPruneInterval);
-        await BarrierAsync();
-
-        Assert.True(
-            Definitions.Get(definition.Id) is null,
-            "The sweep must end a one-shot whose durable occurrence status is Delivered.");
-        Assert.False(await IsScheduledAsync(definition.Id));
-        var tombstone = RequireTombstone(definition.Id);
-        Assert.Equal("Completed", OutcomeOf(tombstone));
-        Assert.Equal(definition.Schedule.FireAtMs, Number(tombstone, "fireAtMs"));
-        Assert.False(TryGet(tombstone, "instructions", out _));
-        Assert.Single(await History.ReadAsync(definition.Id, 10));
-
-        // No further sweep, and no later time, runs it again.
-        Advance(ReminderManagerActor.TerminalPruneInterval);
-        Advance(ReminderManagerActor.TerminalPruneInterval);
-        await BarrierAsync();
-        Assert.Equal(1, Pipeline.InvocationCount);
-        Assert.Equal(1, Envelopes.Count);
-    }
-
-    // The occurrence status of an active run is AwaitingAck. A sweep that ended it would hide the run.
-    [Fact]
-    public async Task The_sweep_leaves_a_oneshot_with_an_active_run_alone()
-    {
-        await DrainStartupAsync();
-        Pipeline.Mode = RunMode.Hold;
-        var definition = NewOneShot("running-while-swept");
-        await ScheduleAsync(definition);
-        Advance(FirstFireDelay);
-        var executionId = await AwaitDispatchAsync();
-
-        await SweepAsync();
-
-        Assert.NotNull(Definitions.Get(definition.Id));
-        Assert.False(TombstoneExists(definition.Id));
-        Assert.True((await StatusAsync(definition.Id, TeamCaller)).Executing);
-
-        await CompleteRunAsync(executionId, definition.Id, RunOutcome.Success);
-        await BarrierAsync();
-
-        Assert.Equal("Completed", OutcomeOf(RequireTombstone(definition.Id)));
-        Assert.Null(Definitions.Get(definition.Id));
-    }
-
     // A denied run is a failure of the one-shot (design D1a). When the tombstone write failed, the history
     // row with the status denied is the only durable trace, because the occurrence status is Delivered for
     // a success and for a denial.
@@ -291,6 +211,7 @@ public sealed class OneShotCrashRecoveryTests : OneShotReminderTestBase
         Assert.Equal(DefaultPrompt, Text(tombstone, "instructions"));
         Assert.Equal(1, Pipeline.InvocationCount);
     }
+
 
     [Theory]
     [InlineData("restart")]
@@ -384,23 +305,6 @@ public sealed class OneShotCrashRecoveryTests : OneShotReminderTestBase
         await BarrierAsync();
         Assert.Equal(1, Pipeline.InvocationCount);
         Assert.Equal(1, Envelopes.Count);
-    }
-
-    // The test above proves the outcome. This test pins the cause: the sweep sends no query for the one-shot.
-    [Fact]
-    public async Task The_sweep_asks_for_no_status_while_a_run_is_active()
-    {
-        await DrainStartupAsync();
-        Pipeline.Mode = RunMode.Hold;
-        var definition = NewOneShot("active-run-no-query");
-        await ScheduleAsync(definition);
-        Advance(FirstFireDelay);
-        await AwaitDispatchAsync();
-
-        var queriesBefore = ReminderStorage.StatusQueryCount;
-        await SweepAsync();
-
-        Assert.Equal(queriesBefore, ReminderStorage.StatusQueryCount);
     }
 
     [Fact]

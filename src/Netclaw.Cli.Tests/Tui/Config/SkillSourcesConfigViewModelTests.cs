@@ -221,11 +221,11 @@ public sealed class SkillSourcesConfigViewModelTests : IDisposable
 
         // Drive the remote-add flow up to (but not through) the final commit, which encrypts the token.
         BeginAddRemoteServer(vm);
-        vm.AppendText("https://skills.example.test");
+        vm.ReplaceDraft("https://skills.example.test");
         vm.ActivateSelected();
         await vm.PendingProbe!;
         vm.ActivateSelected(); // RequiresAuth -> token field
-        vm.AppendText("secret-token");
+        vm.ReplaceDraft("secret-token");
         vm.ActivateSelected();
         await vm.PendingProbe!; // success auto-advances to name review (no second Enter)
         ReplaceDraft(vm, "custom-feed");
@@ -286,7 +286,7 @@ public sealed class SkillSourcesConfigViewModelTests : IDisposable
         using var vm = new SkillSourcesConfigViewModel(_paths, new FakeSkillFeedProbe(true));
 
         BeginAddRemoteServer(vm);
-        vm.AppendText("file:///tmp/skills");
+        vm.ReplaceDraft("file:///tmp/skills");
         vm.ActivateSelected();
 
         Assert.Equal(ConfigStatusTone.Error, vm.Status.Value.Tone);
@@ -304,12 +304,12 @@ public sealed class SkillSourcesConfigViewModelTests : IDisposable
         // the token field. A multiline token is then rejected by structural validation before any
         // re-probe or persistence.
         BeginAddRemoteServer(vm);
-        vm.AppendText("https://skills.example.test");
+        vm.ReplaceDraft("https://skills.example.test");
         vm.ActivateSelected();              // phase 1: no-auth probe -> 401
         await vm.PendingProbe!;
         vm.ActivateSelected();              // phase 2: RequiresAuth -> reveal token field
         Assert.Equal(SkillSourcesScreen.AddRemoteToken, vm.Screen.Value);
-        vm.AppendText("token\nnext");
+        vm.ReplaceDraft("token\nnext");
         vm.ActivateSelected();
 
         Assert.Equal(ConfigStatusTone.Error, vm.Status.Value.Tone);
@@ -329,7 +329,7 @@ public sealed class SkillSourcesConfigViewModelTests : IDisposable
         // to the name review. This preserves the original intent: an unreachable open server can still
         // be added via a deliberate second Enter.
         BeginAddRemoteServer(vm);
-        vm.AppendText("https://skills.example.test");
+        vm.ReplaceDraft("https://skills.example.test");
         vm.ActivateSelected();              // phase 1: kick off probe
         await vm.PendingProbe!;
 
@@ -355,7 +355,7 @@ public sealed class SkillSourcesConfigViewModelTests : IDisposable
         using var vm = new SkillSourcesConfigViewModel(_paths, new FakeSkillFeedProbe(true, skillCount: 53));
 
         BeginAddRemoteServer(vm);
-        vm.AppendText("https://skills.example.test");
+        vm.ReplaceDraft("https://skills.example.test");
         vm.ActivateSelected();   // single Enter kicks off the probe
         await vm.PendingProbe!;  // a reachable feed advances on its own — no second Enter
 
@@ -539,7 +539,7 @@ public sealed class SkillSourcesConfigViewModelTests : IDisposable
         using var vm = new SkillSourcesConfigViewModel(_paths, new FakeSkillFeedProbe(true));
         BeginAddLocalFolder(vm);
 
-        vm.AppendText("/tmp/should-be-ignored");
+        vm.ReplaceDraft("/tmp/should-be-ignored");
 
         Assert.False(vm.IsTextEntryActive);
         Assert.Equal(string.Empty, vm.Draft.Value);
@@ -753,12 +753,12 @@ public sealed class SkillSourcesConfigViewModelTests : IDisposable
     private static async Task AddRemoteServer(SkillSourcesConfigViewModel vm, string url, string token, string name)
     {
         BeginAddRemoteServer(vm);
-        vm.AppendText(url);
+        vm.ReplaceDraft(url);
         vm.ActivateSelected();              // phase 1: no-auth probe -> 401
         await vm.PendingProbe!;
         vm.ActivateSelected();              // phase 2: RequiresAuth -> reveal token field
         Assert.Equal(SkillSourcesScreen.AddRemoteToken, vm.Screen.Value);
-        vm.AppendText(token);
+        vm.ReplaceDraft(token);
         vm.ActivateSelected();              // re-probe with token -> success auto-advances to name review
         await vm.PendingProbe!;
         Assert.Equal(SkillSourcesScreen.AddRemoteName, vm.Screen.Value);
@@ -813,9 +813,7 @@ public sealed class SkillSourcesConfigViewModelTests : IDisposable
 
     private static void ReplaceDraft(SkillSourcesConfigViewModel vm, string value)
     {
-        while (vm.Draft.Value.Length > 0)
-            vm.Backspace();
-        vm.AppendText(value);
+        vm.ReplaceDraft(value);
     }
 
     private T Bind<T>(string sectionName) where T : new()

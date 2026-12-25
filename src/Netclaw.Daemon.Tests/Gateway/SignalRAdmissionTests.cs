@@ -59,7 +59,7 @@ public sealed class SignalRAdmissionTests(ITestOutputHelper output) : TestKit(ou
         services.AddSingleton(new ModelCapabilities { ModelId = "held-model", ContextWindowTokens = 128_000 });
         services.AddSingleton(new SessionServices(new SingleClientProvider(_model),
             new StaticSystemPromptProvider("Reply to the user."), [], _context,
-            TimeProvider.System, paths, new TestSessionStorageResolver(paths)));
+            TimeProvider.System, new TestSessionStorageResolver(paths)));
         services.AddSingleton<ISessionStorageResolver>(new TestSessionStorageResolver(paths));
         services.AddSingleton<ISessionPipeline>(provider => _failInitialization
             ? new BrokenPipeline() : _queueFault ?? (ISessionPipeline)ActivatorUtilities.CreateInstance<SessionPipeline>(provider));

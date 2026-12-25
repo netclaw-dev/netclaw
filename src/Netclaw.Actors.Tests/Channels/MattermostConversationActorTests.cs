@@ -299,8 +299,7 @@ public sealed class MattermostConversationActorTests(ITestOutputHelper output) :
             CallId: "call-1",
             SelectedKey: ApprovalOptionKeys.ApproveOnce,
             SenderId: new MattermostUserId("u-1"),
-            RequesterSenderId: new MattermostUserId("u-1"),
-            ReceivedAt: TimeProvider.System.GetUtcNow()));
+            RequesterSenderId: new MattermostUserId("u-1")));
 
         var approval = await sink.ExpectMsgAsync<MattermostApprovalResponse>(
             cancellationToken: TestContext.Current.CancellationToken);
@@ -319,8 +318,7 @@ public sealed class MattermostConversationActorTests(ITestOutputHelper output) :
             CallId: "call-1",
             SelectedKey: ApprovalOptionKeys.ApproveOnce,
             SenderId: new MattermostUserId("u-1"),
-            RequesterSenderId: null,
-            ReceivedAt: TimeProvider.System.GetUtcNow()));
+            RequesterSenderId: null));
 
         var approval = await sink.ExpectMsgAsync<MattermostApprovalResponse>(
             cancellationToken: TestContext.Current.CancellationToken);
@@ -355,8 +353,7 @@ public sealed class MattermostConversationActorTests(ITestOutputHelper output) :
             CallId: "call-1",
             SelectedKey: ApprovalOptionKeys.ApproveOnce,
             SenderId: new MattermostUserId("u-denied"),
-            RequesterSenderId: null,
-            ReceivedAt: TimeProvider.System.GetUtcNow()));
+            RequesterSenderId: null));
 
         await sink.ExpectNoMsgAsync(TimeSpan.FromMilliseconds(250),
             TestContext.Current.CancellationToken);

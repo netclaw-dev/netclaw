@@ -993,7 +993,6 @@ static (IReadOnlyList<string> Warnings, IReadOnlyList<string> Notices, MergedSki
         sp.GetRequiredService<IReadOnlyList<IContextLayerProvider>>(),
         sp.GetRequiredService<IWorkingContextSnapshotProvider>(),
         sp.GetRequiredService<TimeProvider>(),
-        sp.GetRequiredService<NetclawPaths>(),
         sp.GetRequiredService<ISessionStorageResolver>()));
 
     services.AddSingleton(sp => new SessionToolServices(

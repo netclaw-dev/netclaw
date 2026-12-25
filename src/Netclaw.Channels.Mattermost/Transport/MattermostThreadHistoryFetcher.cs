@@ -52,7 +52,6 @@ public sealed class MattermostThreadHistoryFetcher : IThreadHistoryFetcher
     private readonly IContentScanner _contentScanner;
     private readonly MattermostChannelOptions _options;
     private readonly string _serverUrl;
-    private readonly string? _botUserId;
     private readonly ToolAudienceProfiles _audienceProfiles;
     private readonly ModelCapabilities _modelCapabilities;
     private readonly ISessionStorageResolver _storageResolver;
@@ -74,7 +73,6 @@ public sealed class MattermostThreadHistoryFetcher : IThreadHistoryFetcher
             contentScanner,
             options,
             serverUrl,
-            botUserIdFactory(), // safe: ConnectAsync resolves BotUserId before this constructor runs
             audienceProfiles,
             modelCapabilities,
             logger,
@@ -88,7 +86,6 @@ public sealed class MattermostThreadHistoryFetcher : IThreadHistoryFetcher
         IContentScanner contentScanner,
         MattermostChannelOptions options,
         string serverUrl,
-        string? botUserId,
         ToolAudienceProfiles audienceProfiles,
         ModelCapabilities modelCapabilities,
         ILogger<MattermostThreadHistoryFetcher> logger,
@@ -99,7 +96,6 @@ public sealed class MattermostThreadHistoryFetcher : IThreadHistoryFetcher
         _contentScanner = contentScanner;
         _options = options;
         _serverUrl = serverUrl.TrimEnd('/');
-        _botUserId = botUserId;
         _audienceProfiles = audienceProfiles;
         _modelCapabilities = modelCapabilities;
         _logger = logger;

@@ -164,13 +164,11 @@ public abstract class OneShotReminderTestBase : TestKit, IAsyncDisposable
 
     /// <summary>
     /// Stops the manager and starts a new one over the same folders and the same Akka.Reminders
-    /// storage, as a daemon restart does. Files that a test writes in <paramref name="beforeStart"/>
-    /// are what the new manager finds at startup.
+    /// storage, as a daemon restart does.
     /// </summary>
-    protected async Task RestartManagerAsync(Action? beforeStart = null)
+    protected async Task RestartManagerAsync()
     {
         await StopManagerAsync();
-        beforeStart?.Invoke();
         await StartManagerAsync();
     }
 
@@ -634,7 +632,6 @@ public abstract class OneShotReminderTestBase : TestKit, IAsyncDisposable
     {
         private readonly InMemoryReminderStorage _inner = new();
         private int _failuresLeft;
-        private int _statusQueries;
         private TaskCompletionSource? _nackEntered;
         private TaskCompletionSource? _releaseNack;
 
@@ -647,16 +644,12 @@ public abstract class OneShotReminderTestBase : TestKit, IAsyncDisposable
 
         public void ReleaseNack() => _releaseNack!.TrySetResult();
 
-        /// <summary>The number of occurrence status queries that reached the storage.</summary>
-        public int StatusQueryCount => Volatile.Read(ref _statusQueries);
-
         /// <summary>The next <paramref name="count"/> status queries fail. Zero makes them work again.</summary>
         public void FailNextStatusQueries(int count) => Volatile.Write(ref _failuresLeft, count);
 
         public Task<ReminderOccurrenceStatus?> GetReminderOccurrenceStatusAsync(
             ReminderEntity entity, ReminderKey key, DateTimeOffset dueTimeUtc, CancellationToken ct = default)
         {
-            Interlocked.Increment(ref _statusQueries);
             if (Volatile.Read(ref _failuresLeft) > 0)
             {
                 if (Interlocked.Decrement(ref _failuresLeft) >= 0)
