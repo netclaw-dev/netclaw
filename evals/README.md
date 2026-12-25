@@ -238,6 +238,29 @@ This means `memory_checkpoint_enqueue` is the case to watch for automatic memory
 formation regressions, while `memory_identity_preference_routing` and
 `memory_explicit_store` cover user-facing routing behavior.
 
+### Oversized memory probe
+
+Run this optional probe after you set the provider and model. Use a fresh
+eval container for each revision. Use the same seed and context window for
+both revisions.
+
+```bash
+NETCLAW_EVAL_CASE=memory_oversized_recall NETCLAW_EVAL_SEED=2837 \
+NETCLAW_EVAL_RUNS=5 NETCLAW_EVAL_TIMEOUT=420 NETCLAW_EVAL_CONTEXT_WINDOW=65536 ./evals/run-evals.sh
+```
+
+Each trial replaces the usual fixtures with one synthetic travel preference.
+Use the personal CLI session. The fixture has a personal audience.
+The body has 152,063 ASCII characters. Its first sentence contains the answer.
+The standard suite skips this case because older builds can send the entire
+body to the model.
+
+The first recall for this session must report `injectedCount=0`,
+`injectedChars=0`, and `droppedByBudget=1`. The model must call
+`find_memories` or `get_memories` and return the exact code. A score filter,
+a tool result alone, or a guess cannot pass. The test checks retrieval and
+answer quality. It does not measure latency or limit tool calls.
+
 ### Built-in Tools Before CLI Cases
 
 These cases cover one production failure. The owner asked about a recurring job.
