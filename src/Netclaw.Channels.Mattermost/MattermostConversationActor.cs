@@ -75,15 +75,13 @@ internal sealed class MattermostConversationActor : ChannelConversationActor<Mat
             threadExists,
             message.ContainsBotMention);
 
-        return decision.Kind switch
+        return decision switch
         {
-            MattermostRoutingDecisionKind.Ignore => ChannelRoutingVerdict.Ignore(
-                // decision.IgnoreReason is non-null here by MattermostRoutingDecision
-                // factory invariant (Ignore-kind is only constructed via Ignore(reason)).
-                decision.IgnoreReason!.Value.ToString(),
-                MattermostRoutingDecision.TelemetryLabelFor(decision.IgnoreReason!.Value)),
-            MattermostRoutingDecisionKind.ContinueOnly => ChannelRoutingVerdict.ContinueOnly,
-            _ => ChannelRoutingVerdict.StartOrContinue,
+            MattermostRoutingDecision.Ignore ignore => new ChannelRoutingVerdict.Ignore(
+                ignore.Reason.ToString(),
+                MattermostRoutingDecision.TelemetryLabelFor(ignore.Reason)),
+            MattermostRoutingDecision.ContinueOnly => new ChannelRoutingVerdict.ContinueOnly(),
+            MattermostRoutingDecision.StartOrContinue => new ChannelRoutingVerdict.StartOrContinue()
         };
     }
 

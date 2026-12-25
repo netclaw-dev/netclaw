@@ -39,30 +39,23 @@ public sealed class SlackRoutingPolicyContractTests : RoutingPolicyContractTests
         var decision = SlackRoutingPolicy.Evaluate(
             message, mentionOnly, allowDm, mentionRequiredInDm, mentionRequiredInThread, threadExists, containsMention);
 
-        var kind = decision.Kind switch
-        {
-            SlackRoutingDecisionKind.StartOrContinue => RoutingVerdictKind.Route,
-            SlackRoutingDecisionKind.ContinueOnly => RoutingVerdictKind.ContinueOnly,
-            SlackRoutingDecisionKind.Ignore => RoutingVerdictKind.Ignore,
-            _ => throw new ArgumentOutOfRangeException(
-                nameof(decision), decision.Kind, "Unmapped Slack routing decision kind.")
-        };
-
         // WrongKind / HiddenMessage / UnsupportedSubtype cannot arise from the
         // plain Message-kind, subtype-less, non-hidden messages this contract
         // constructs; those reasons are covered by SlackRoutingPolicyTests.
-        var reason = decision.IgnoreReason switch
+        return decision switch
         {
-            null => (RoutingIgnoreReason?)null,
-            SlackRoutingIgnoreReason.NoContent => RoutingIgnoreReason.NoContent,
-            SlackRoutingIgnoreReason.DmNotAllowed => RoutingIgnoreReason.DmNotAllowed,
-            SlackRoutingIgnoreReason.DmMentionRequired => RoutingIgnoreReason.DmMentionRequired,
-            SlackRoutingIgnoreReason.ThreadMentionRequired => RoutingIgnoreReason.ThreadMentionRequired,
-            SlackRoutingIgnoreReason.ChannelMentionRequired => RoutingIgnoreReason.ChannelMentionRequired,
-            _ => throw new ArgumentOutOfRangeException(
-                nameof(decision), decision.IgnoreReason, "Slack-specific ignore reason has no contract mapping.")
+            SlackRoutingDecision.StartOrContinue => RoutingVerdict.Route,
+            SlackRoutingDecision.ContinueOnly => RoutingVerdict.ContinueOnly,
+            SlackRoutingDecision.Ignore ignore => RoutingVerdict.Ignore(ignore.Reason switch
+            {
+                SlackRoutingIgnoreReason.NoContent => RoutingIgnoreReason.NoContent,
+                SlackRoutingIgnoreReason.DmNotAllowed => RoutingIgnoreReason.DmNotAllowed,
+                SlackRoutingIgnoreReason.DmMentionRequired => RoutingIgnoreReason.DmMentionRequired,
+                SlackRoutingIgnoreReason.ThreadMentionRequired => RoutingIgnoreReason.ThreadMentionRequired,
+                SlackRoutingIgnoreReason.ChannelMentionRequired => RoutingIgnoreReason.ChannelMentionRequired,
+                _ => throw new ArgumentOutOfRangeException(
+                    nameof(decision), ignore.Reason, "Slack-specific ignore reason has no contract mapping.")
+            })
         };
-
-        return new RoutingVerdict(kind, reason);
     }
 }

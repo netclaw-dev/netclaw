@@ -18,22 +18,22 @@ internal static class MattermostRoutingPolicy
     {
         var hasAttachments = message.Attachments is { Count: > 0 };
         if (string.IsNullOrWhiteSpace(message.Text) && !hasAttachments)
-            return MattermostRoutingDecision.Ignore(MattermostRoutingIgnoreReason.NoContent);
+            return new MattermostRoutingDecision.Ignore(MattermostRoutingIgnoreReason.NoContent);
 
         if (message.IsDirectMessage)
         {
             if (!allowDirectMessages)
-                return MattermostRoutingDecision.Ignore(MattermostRoutingIgnoreReason.DmNotAllowed);
+                return new MattermostRoutingDecision.Ignore(MattermostRoutingIgnoreReason.DmNotAllowed);
             if (mentionRequiredInDm && !containsBotMention)
-                return MattermostRoutingDecision.Ignore(MattermostRoutingIgnoreReason.DmMentionRequired);
-            return MattermostRoutingDecision.StartOrContinue;
+                return new MattermostRoutingDecision.Ignore(MattermostRoutingIgnoreReason.DmMentionRequired);
+            return new MattermostRoutingDecision.StartOrContinue();
         }
 
         if (threadExists)
         {
             if (mentionRequiredInThread && !containsBotMention)
-                return MattermostRoutingDecision.Ignore(MattermostRoutingIgnoreReason.ThreadMentionRequired);
-            return MattermostRoutingDecision.ContinueOnly;
+                return new MattermostRoutingDecision.Ignore(MattermostRoutingIgnoreReason.ThreadMentionRequired);
+            return new MattermostRoutingDecision.ContinueOnly();
         }
 
         // Thread reply where the actor was lost (e.g. daemon restart):
@@ -42,24 +42,17 @@ internal static class MattermostRoutingPolicy
         if (!message.RootPostId.IsEmpty)
         {
             if (mentionRequiredInThread && !containsBotMention)
-                return MattermostRoutingDecision.Ignore(MattermostRoutingIgnoreReason.ThreadMentionRequired);
-            return MattermostRoutingDecision.StartOrContinue;
+                return new MattermostRoutingDecision.Ignore(MattermostRoutingIgnoreReason.ThreadMentionRequired);
+            return new MattermostRoutingDecision.StartOrContinue();
         }
 
         if (!mentionOnly)
-            return MattermostRoutingDecision.StartOrContinue;
+            return new MattermostRoutingDecision.StartOrContinue();
 
         return containsBotMention
-            ? MattermostRoutingDecision.StartOrContinue
-            : MattermostRoutingDecision.Ignore(MattermostRoutingIgnoreReason.ChannelMentionRequired);
+            ? new MattermostRoutingDecision.StartOrContinue()
+            : new MattermostRoutingDecision.Ignore(MattermostRoutingIgnoreReason.ChannelMentionRequired);
     }
-}
-
-internal enum MattermostRoutingDecisionKind
-{
-    Ignore,
-    ContinueOnly,
-    StartOrContinue
 }
 
 internal enum MattermostRoutingIgnoreReason
@@ -71,18 +64,16 @@ internal enum MattermostRoutingIgnoreReason
     ChannelMentionRequired
 }
 
-internal sealed record MattermostRoutingDecision(
-    MattermostRoutingDecisionKind Kind,
-    MattermostRoutingIgnoreReason? IgnoreReason)
+internal closed record MattermostRoutingDecision
 {
-    public static readonly MattermostRoutingDecision StartOrContinue =
-        new(MattermostRoutingDecisionKind.StartOrContinue, null);
+    /// <summary>The policy drops the message. Only this case carries a reason.</summary>
+    public sealed record Ignore(MattermostRoutingIgnoreReason Reason) : MattermostRoutingDecision;
 
-    public static readonly MattermostRoutingDecision ContinueOnly =
-        new(MattermostRoutingDecisionKind.ContinueOnly, null);
+    /// <summary>The message continues an existing thread and does not start one.</summary>
+    public sealed record ContinueOnly : MattermostRoutingDecision;
 
-    public static MattermostRoutingDecision Ignore(MattermostRoutingIgnoreReason reason) =>
-        new(MattermostRoutingDecisionKind.Ignore, reason);
+    /// <summary>The message starts a session binding or continues one.</summary>
+    public sealed record StartOrContinue : MattermostRoutingDecision;
 
     public static string TelemetryLabelFor(MattermostRoutingIgnoreReason reason) =>
         reason switch

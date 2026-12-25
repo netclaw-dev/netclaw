@@ -14,41 +14,27 @@ using static Netclaw.Actors.Sessions.SessionProtocol;
 
 namespace Netclaw.Channels;
 
-/// <summary>How a channel routing policy disposed of an inbound message.</summary>
-public enum ChannelRoutingVerdictKind
+/// <summary>
+/// Channel-neutral projection of a routing policy decision. Each channel
+/// policy keeps its own decision type. The conversation actors map that type
+/// into this shape, so the shared pipeline can log and meter ignores uniformly.
+/// </summary>
+public closed record ChannelRoutingVerdict
 {
-    /// <summary>Drop the message.</summary>
-    Ignore,
+    /// <summary>
+    /// Drop the message. <paramref name="Reason"/> is the member name of the
+    /// channel enum, and the <c>routing_policy_ignore</c> log line shows it.
+    /// <paramref name="TelemetryLabel"/> is the output of the channel
+    /// <c>TelemetryLabelFor</c> method. The two values are distinct axes, and
+    /// both must come from the channel policy.
+    /// </summary>
+    public sealed record Ignore(string Reason, string TelemetryLabel) : ChannelRoutingVerdict;
 
     /// <summary>Deliver only to an already-running session binding.</summary>
-    ContinueOnly,
+    public sealed record ContinueOnly : ChannelRoutingVerdict;
 
     /// <summary>Start a new session binding or continue an existing one.</summary>
-    StartOrContinue
-}
-
-/// <summary>
-/// Channel-neutral projection of a routing policy decision. The per-channel
-/// policies keep their own decision enums; conversation actors map them into
-/// this shape so the shared pipeline can log and meter ignores uniformly.
-/// <see cref="IgnoreReason"/> is the channel enum's member name (rendered into
-/// the <c>routing_policy_ignore</c> log line) and <see cref="IgnoreTelemetryLabel"/>
-/// is the channel's <c>TelemetryLabelFor</c> output — they are distinct axes
-/// and must both come from the channel policy.
-/// </summary>
-public sealed record ChannelRoutingVerdict(
-    ChannelRoutingVerdictKind Kind,
-    string? IgnoreReason,
-    string? IgnoreTelemetryLabel)
-{
-    public static readonly ChannelRoutingVerdict StartOrContinue =
-        new(ChannelRoutingVerdictKind.StartOrContinue, null, null);
-
-    public static readonly ChannelRoutingVerdict ContinueOnly =
-        new(ChannelRoutingVerdictKind.ContinueOnly, null, null);
-
-    public static ChannelRoutingVerdict Ignore(string reason, string telemetryLabel) =>
-        new(ChannelRoutingVerdictKind.Ignore, reason, telemetryLabel);
+    public sealed record StartOrContinue : ChannelRoutingVerdict;
 }
 
 /// <summary>
@@ -172,17 +158,25 @@ public abstract class ChannelConversationActor<TMessage> : ReceiveActor
 
         var verdict = EvaluateRouting(message, threadExists);
 
-        if (verdict.Kind is ChannelRoutingVerdictKind.Ignore)
+        if (verdict is ChannelRoutingVerdict.Ignore ignored)
         {
             Log.Info(
                 "event_filtered event={0} reason=routing_policy_ignore ignoreReason={1}",
                 eventId,
-                verdict.IgnoreReason);
-            Telemetry.RecordEventFiltered(verdict.IgnoreTelemetryLabel!);
+                ignored.Reason);
+            Telemetry.RecordEventFiltered(ignored.TelemetryLabel);
             return;
         }
 
-        if (verdict.Kind is ChannelRoutingVerdictKind.ContinueOnly && !threadExists)
+        // The switch has an arm for each case and no default arm. A new verdict case fails the
+        // build here, so it cannot reach a session binding by default.
+        var mayReachBinding = verdict switch
+        {
+            ChannelRoutingVerdict.Ignore => false,
+            ChannelRoutingVerdict.ContinueOnly => threadExists,
+            ChannelRoutingVerdict.StartOrContinue => true
+        };
+        if (!mayReachBinding)
         {
             Log.Info("event_dropped event={0} reason=thread_not_initialized", eventId);
             Telemetry.RecordEventDropped("thread_not_initialized");

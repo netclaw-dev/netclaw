@@ -917,6 +917,12 @@ Leaks today:
   (`PendingApprovalLookup`) and the session workflow. The text answer guard has
   the same two layers.
 
+The Slack, Discord, and Mattermost conversation actors check the user of a button click against `AllowedUserIds`.
+They drop a click from a user outside the list before a session binding starts. The requester check lets any sender
+answer a prompt that automation raised, so this check is the only limit on who can click it.
+A valid example: Alice is in `AllowedUserIds` and approves a reminder prompt in a shared channel. An invalid example:
+Bob is not in the list and clicks the same prompt. The actor drops his click, and the prompt stays open for Alice.
+
 `ChannelSessionBindingActor<TPromptId>` owns the Slack, Discord, and Mattermost prompt projections, replay, and shared approval flow.
 The provider actor supplies transport operations and typed message handlers.
 The common actor keeps one actor-local prompt list and the existing durable prompt events.
@@ -2032,7 +2038,9 @@ service calls, a compound or pipeline form of the same command, and a
    keys. Keep labels within `ApprovalOptionKeys.MaxLabelLength` (76). Show a
    command of `ApprovalOptionKeys.MaxCommandTextChars` (900) characters in full.
 2. Route the answer as a `ToolInteractionResponse` with the selected key.
-3. Check the requester through `ApprovalButtonValueCodec`. Do not invent a
+3. Check the clicking user against `AllowedUserIds` in the conversation actor, before
+   the session binding starts. A click does not pass through the inbound message ACL.
+   Then check the requester through `ApprovalButtonValueCodec`. Do not invent a
    second rule.
 4. Honor `ToolInteractionRequest.Lifetime`: clear an `UntilTurnEnd` prompt at the turn end, and keep an
    `UntilClosed` prompt until an answer or a close. Handle `ToolInteractionClosed`: find the prompt by call ID,
@@ -2044,8 +2052,9 @@ service calls, a compound or pipeline form of the same command, and a
    in that list fails closed for uncovered calls.
 
 Tests: a prompt builder test (see the Slack, Discord, and Mattermost builder
-tests), a requester-only test, a response parser test, and a rehydration test
-for a prompt answered after restart. See also
+tests), a requester-only test, a test that drops a click from a user outside
+`AllowedUserIds`, a response parser test, and a rehydration test for a prompt
+answered after restart. See also
 [`docs/runbooks/adding-a-channel.md`](../runbooks/adding-a-channel.md).
 
 ## 8. Future scenarios and their support
