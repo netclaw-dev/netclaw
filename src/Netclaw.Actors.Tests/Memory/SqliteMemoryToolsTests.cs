@@ -210,6 +210,7 @@ public sealed class SqliteMemoryToolsTests : IAsyncDisposable
             CancellationToken.None);
 
         Assert.StartsWith("No memories found.", normal);
+        Assert.DoesNotContain("Old venue note", normal);
         Assert.Contains("ask for context", normal);
         Assert.Contains("Use another source if the user requested it", normal);
         Assert.DoesNotContain("ask for context", debug);
@@ -394,6 +395,7 @@ public sealed class SqliteMemoryToolsTests : IAsyncDisposable
 
         Assert.Contains("tombstoned", result);
         Assert.StartsWith("No memories found.", search);
+        Assert.DoesNotContain("Delete me", search);
     }
 
     [Fact]

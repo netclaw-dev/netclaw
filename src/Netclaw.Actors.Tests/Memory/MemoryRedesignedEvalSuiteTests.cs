@@ -466,6 +466,7 @@ public sealed class MemoryRedesignedEvalSuiteTests : IAsyncDisposable
             CancellationToken.None);
 
         Assert.StartsWith("No memories found.", normal);
+        Assert.DoesNotContain("Old venue note", normal);
         Assert.Contains("Old venue note", debug);
         Assert.Contains("stale=true", debug);
     }
