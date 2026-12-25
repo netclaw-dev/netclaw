@@ -179,7 +179,7 @@ public sealed class WebhookRouteCatalog
             ?? throw new InvalidOperationException($"Webhook route '{routeName}' could not be parsed.");
 
         ValidateRoute(routeName, route);
-        return new RegisteredWebhookRoute(routeName, filePath, new DateTimeOffset(lastWriteUtc, TimeSpan.Zero), route);
+        return new RegisteredWebhookRoute(routeName, new DateTimeOffset(lastWriteUtc, TimeSpan.Zero), route);
     }
 
     private static void ValidateRoute(string routeName, WebhookRouteConfig route)

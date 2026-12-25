@@ -22,7 +22,6 @@ namespace Netclaw.Actors.Sessions;
 /// <param name="ContextLayers">Supplies model context layers.</param>
 /// <param name="WorkingContextSnapshots">Captures current working-context state.</param>
 /// <param name="TimeProvider">Supplies testable time.</param>
-/// <param name="Paths">Supplies process-wide configuration paths.</param>
 /// <param name="StorageResolver">Resolves the immutable storage layout for this session.</param>
 public sealed record SessionServices(
     IChatClientProvider ClientProvider,
@@ -30,7 +29,6 @@ public sealed record SessionServices(
     IReadOnlyList<IContextLayerProvider> ContextLayers,
     IWorkingContextSnapshotProvider WorkingContextSnapshots,
     TimeProvider TimeProvider,
-    NetclawPaths Paths,
     ISessionStorageResolver StorageResolver);
 
 /// <summary>

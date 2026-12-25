@@ -138,7 +138,7 @@ public static class SessionMessageAssembler
                 notice));
         }
 
-        var staticBlock = BuildStaticContextBlock(input, sessionDir, out skillCharacters);
+        var staticBlock = BuildStaticContextBlock(input, out skillCharacters);
         if (!string.IsNullOrEmpty(staticBlock))
         {
             var staticMessage = new AiChatMessage(Microsoft.Extensions.AI.ChatRole.System, staticBlock);
@@ -165,7 +165,7 @@ public static class SessionMessageAssembler
         return messages;
     }
 
-    private static string BuildStaticContextBlock(ContextAssemblyInput input, string sessionDir, out int skillCharacters)
+    private static string BuildStaticContextBlock(ContextAssemblyInput input, out int skillCharacters)
     {
         skillCharacters = 0;
         var parts = new List<string>();

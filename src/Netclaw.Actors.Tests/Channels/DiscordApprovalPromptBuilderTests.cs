@@ -137,7 +137,7 @@ public sealed class DiscordApprovalPromptBuilderTests
         };
 
         var encoded = DiscordApprovalPromptBuilder.BuildButtonValue(request, request.Options[0]);
-        Assert.True(DiscordApprovalPromptBuilder.TryParseButtonValue(encoded, out var callId, out var selectedKey, out var requesterSenderId));
+        Assert.True(ApprovalButtonValueCodec.TryDecode(encoded, out var callId, out var selectedKey, out var requesterSenderId));
         Assert.Equal("call-rt", callId);
         Assert.Equal(ApprovalOptionKeys.ApproveOnce, selectedKey);
         Assert.Equal("user-123", requesterSenderId);
@@ -146,14 +146,14 @@ public sealed class DiscordApprovalPromptBuilderTests
     [Fact]
     public void TryParseButtonValue_returns_false_for_empty_string()
     {
-        Assert.False(DiscordApprovalPromptBuilder.TryParseButtonValue("", out _, out _, out _));
-        Assert.False(DiscordApprovalPromptBuilder.TryParseButtonValue(null, out _, out _, out _));
+        Assert.False(ApprovalButtonValueCodec.TryDecode("", out _, out _, out _));
+        Assert.False(ApprovalButtonValueCodec.TryDecode(null, out _, out _, out _));
     }
 
     [Fact]
     public void TryParseButtonValue_returns_false_for_single_segment()
     {
-        Assert.False(DiscordApprovalPromptBuilder.TryParseButtonValue("call-only", out _, out _, out _));
+        Assert.False(ApprovalButtonValueCodec.TryDecode("call-only", out _, out _, out _));
     }
 
     [Fact]
@@ -174,7 +174,7 @@ public sealed class DiscordApprovalPromptBuilderTests
         };
 
         var encoded = DiscordApprovalPromptBuilder.BuildButtonValue(request, request.Options[0]);
-        Assert.True(DiscordApprovalPromptBuilder.TryParseButtonValue(encoded, out var callId, out var selectedKey, out var requesterSenderId));
+        Assert.True(ApprovalButtonValueCodec.TryDecode(encoded, out var callId, out var selectedKey, out var requesterSenderId));
         Assert.Equal("call-nr", callId);
         Assert.Equal(ApprovalOptionKeys.Deny, selectedKey);
         Assert.Null(requesterSenderId);

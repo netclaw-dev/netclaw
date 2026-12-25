@@ -188,7 +188,6 @@ static async Task RunAsync(string[] args)
             builder.Services.AddSingleton(TimeProvider.System);
             builder.Services.AddSingleton<DaemonManager>();
             builder.Services.AddTransient<HealthCheckStepViewModel>();
-            builder.Services.AddSingleton<IBrowserAutomationBootstrapper, BrowserAutomationBootstrapper>();
             builder.Services
                 .AddSectionEditor<ProviderStepViewModel>()
                 .AddSectionEditor<IdentityStepViewModel>()

@@ -13,14 +13,12 @@ internal static class DeviceRegistryInspector
 {
     public static DeviceRegistrySnapshot Read(NetclawPaths paths)
     {
-        var devicesFileExists = File.Exists(paths.DevicesPath);
         var devices = ReadDevices(paths);
         var (hasLocalDeviceToken, localTokenMatchesDevice) = ReadLocalDeviceTokenState(paths, devices);
         var hasCompletedBootstrap = new BootstrapStateStore(paths).HasCompletedNonLocalBootstrap();
 
         return new DeviceRegistrySnapshot(
             devices.Count,
-            devicesFileExists,
             hasLocalDeviceToken,
             localTokenMatchesDevice,
             hasCompletedBootstrap);
@@ -72,7 +70,6 @@ internal static class DeviceRegistryInspector
 
 internal sealed record DeviceRegistrySnapshot(
     int DeviceCount,
-    bool DevicesFileExists,
     bool HasLocalDeviceToken,
     bool LocalTokenMatchesDevice,
     bool HasCompletedBootstrap);

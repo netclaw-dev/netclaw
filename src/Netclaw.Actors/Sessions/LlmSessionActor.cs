@@ -816,7 +816,7 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
             return;
         }
 
-        HandleTextResponse(lastMessage, response.Usage, msg.StreamedText, msg.StreamedThinking);
+        HandleTextResponse(lastMessage, response.Usage);
     }
 
     /// <summary>
@@ -1672,7 +1672,7 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
         if (hasText)
         {
             // The normal text path records the text as the reply, sends it, and completes the turn.
-            HandleTextResponse(withoutCalls, usage, streamedText: false, streamedThinking: false);
+            HandleTextResponse(withoutCalls, usage);
             return;
         }
 
@@ -1846,9 +1846,7 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
 
     private void HandleTextResponse(
         AiChatMessage lastMessage,
-        UsageDetails? usage,
-        bool streamedText,
-        bool streamedThinking)
+        UsageDetails? usage)
     {
         // Reset tool counters for potential buffer drain (new logical turn)
         _turnState.ResetToolCounters();
@@ -1884,7 +1882,7 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
             _state = _state.Apply(evt, userAlreadyInHistory: true);
             _input.TurnCommitted(evt);
 
-            EmitResponseOutputs(lastMessage, usage, includeText: true, includeThinking: true);
+            EmitResponseOutputs(lastMessage, usage);
 
             // Record the turn before the snapshot, so a snapshot that this turn triggers keeps the delivery state.
             RecordEligibleTurn(evt);
@@ -3647,7 +3645,7 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
                 CancellationToken.None,
                 systemPromptOverlay: skillBody);
 
-            self.Tell(new RoutedSkillExecutionCompleted(skill.Name, profile.Name, startKey, result), ActorRefs.NoSender);
+            self.Tell(new RoutedSkillExecutionCompleted(startKey, result), ActorRefs.NoSender);
         }
         catch (Exception ex)
         {
@@ -3757,8 +3755,7 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
         // alias for MCP, but legacy strings may still arrive). Cache key
         // consistency makes per-tool lease accounting unambiguous.
         var canonicalName = tool.Name;
-        _discoveredToolCache.Remember(canonicalName, tool,
-            _config.Tuning.DiscoveredToolRetentionTurns,
+        _discoveredToolCache.Remember(canonicalName, _config.Tuning.DiscoveredToolRetentionTurns,
             _config.Tuning.DiscoveredToolMaxCount);
         if (_discoveredToolCache.AddIfMissing(tool.ToAITool()))
             _log.Info(
@@ -3891,15 +3888,13 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
 
     private void EmitResponseOutputs(
         AiChatMessage message,
-        UsageDetails? usage,
-        bool includeText = true,
-        bool includeThinking = true)
+        UsageDetails? usage)
     {
         foreach (var content in message.Contents)
         {
             switch (content)
             {
-                case TextReasoningContent thinking when includeThinking:
+                case TextReasoningContent thinking:
                     EmitOutput(new ThinkingOutput(thinking.Text ?? string.Empty)
                     {
                         SessionId = _sessionId
@@ -3924,20 +3919,17 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
         // duplicate posts when ToChatResponse() produces non-contiguous
         // TextContent items (e.g. [text, tool_call, text]). Emitted after
         // thinking to preserve the original content ordering (thinking before text).
-        if (includeText)
-        {
-            var fullText = string.Join("\n\n", message.Contents
-                .OfType<TextContent>()
-                .Select(t => t.Text)
-                .Where(t => !string.IsNullOrWhiteSpace(t)));
+        var fullText = string.Join("\n\n", message.Contents
+            .OfType<TextContent>()
+            .Select(t => t.Text)
+            .Where(t => !string.IsNullOrWhiteSpace(t)));
 
-            if (fullText.Length > 0)
+        if (fullText.Length > 0)
+        {
+            EmitOutput(new TextOutput(fullText)
             {
-                EmitOutput(new TextOutput(fullText)
-                {
-                    SessionId = _sessionId
-                }, OutputFilter.Text);
-            }
+                SessionId = _sessionId
+            }, OutputFilter.Text);
         }
 
         if (usage is not null)
@@ -4669,8 +4661,6 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
     }
 
     private sealed record RoutedSkillExecutionCompleted(
-        string SkillName,
-        string SubagentName,
         ChildRunStartKey.Slash StartKey,
         ChildRunAcceptance Result) : INoSerializationVerificationNeeded;
 

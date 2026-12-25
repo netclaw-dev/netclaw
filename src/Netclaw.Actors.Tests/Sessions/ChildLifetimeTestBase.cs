@@ -207,9 +207,6 @@ public abstract class ChildLifetimeTestBase : ApprovalWaitTestBase
 
         public AITool ToAITool() => AIFunctionFactory.Create(() => "confirmed", Name, Description);
 
-        public Task<string> ExecuteAsync(IDictionary<string, object?>? arguments, CancellationToken ct = default)
-            => throw new InvalidOperationException("This test requires invocation authority.");
-
         public Task<string> ExecuteAsync(
             IDictionary<string, object?>? arguments, ToolInvocationContext context, CancellationToken ct = default)
         {

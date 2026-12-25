@@ -1099,7 +1099,7 @@ public sealed class SubAgentActor : ReceiveActor, IWithTimers
             _runStopwatch.Elapsed.TotalSeconds);
 
         var findings = success && _definition.EmitStructuredFindings
-            ? BuildFindings(output, ToolExecutionContext.SessionId, resolvedOutcome, outcomeReason)
+            ? BuildFindings(output, resolvedOutcome, outcomeReason)
             : [];
 
         var workingContextResult = BuildWorkingContextResult(success);
@@ -1179,7 +1179,6 @@ public sealed class SubAgentActor : ReceiveActor, IWithTimers
 
     private List<SubAgentFinding> BuildFindings(
         string output,
-        string? sessionId,
         SubAgentRunOutcome outcome,
         SubAgentOutcomeReason? outcomeReason)
     {

@@ -37,7 +37,7 @@ public sealed class DoctorFixService
         _systemdEnabled = systemdEnabled;
     }
 
-    public Task<DoctorFixPlan> BuildPlanAsync(CancellationToken cancellationToken = default)
+    public Task<DoctorFixPlan> BuildPlanAsync()
     {
         var fixes = new List<DoctorFileFix>();
 

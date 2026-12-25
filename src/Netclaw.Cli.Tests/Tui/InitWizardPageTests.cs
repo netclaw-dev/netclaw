@@ -27,8 +27,6 @@ public sealed class InitWizardPageTests : IDisposable
     private readonly DisposableTempDir _dir = new();
     private readonly NetclawPaths _paths;
     private readonly FakeProviderProbe _fakeProbe = new();
-    private readonly FakeSlackProbe _fakeSlackProbe = new();
-    private readonly FakeDiscordProbe _fakeDiscordProbe = new();
     private readonly ProviderDescriptorRegistry _registry = ProviderCommand.CreateDefaultRegistry();
 
     public InitWizardPageTests()
@@ -391,7 +389,7 @@ public sealed class InitWizardPageTests : IDisposable
         var (terminal, app, vm) = HeadlessTerminaFixture.Create<InitWizardPage, InitWizardViewModel>(
             "/init",
             _ => new InitWizardPage(),
-            () => new InitWizardViewModel(_paths, registry, _fakeProbe, _fakeSlackProbe, _fakeDiscordProbe, daemonApi: daemonApi),
+            () => new InitWizardViewModel(_paths, registry, _fakeProbe, daemonApi: daemonApi),
             out var input,
             width: 200);
 
@@ -454,5 +452,5 @@ public sealed class InitWizardPageTests : IDisposable
             out input);
 
     private InitWizardViewModel CreateViewModel()
-        => new(_paths, _registry, _fakeProbe, _fakeSlackProbe, _fakeDiscordProbe);
+        => new(_paths, _registry, _fakeProbe);
 }

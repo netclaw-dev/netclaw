@@ -569,16 +569,9 @@ public sealed class SQLiteMemoryStore
         {
             var body = reader.GetString(4);
             results.Add(new SQLiteMemorySearchResult(
-                Id: reader.GetString(0),
                 Kind: reader.GetString(1),
-                MemoryClass: reader.GetString(2),
                 Title: reader.GetString(3),
-                Snippet: body.Length <= 160 ? body : body[..160] + "...",
-                Score: reader.GetDouble(9),
-                Boundary: reader.GetString(5),
-                Audience: reader.GetString(6),
-                Sensitivity: reader.GetString(7),
-                RecallMode: reader.GetString(8)));
+                Snippet: body.Length <= 160 ? body : body[..160] + "..."));
         }
 
         return results;
@@ -2353,16 +2346,9 @@ public sealed record SQLiteMemoryCheckpoint(
     long UpdatedAtMs);
 
 public sealed record SQLiteMemorySearchResult(
-    string Id,
     string Kind,
-    string MemoryClass,
     string Title,
-    string Snippet,
-    double Score,
-    string Sensitivity,
-    string RecallMode,
-    string Boundary = TrustBoundary.LegacyRestrictedValue,
-    string Audience = "public");
+    string Snippet);
 
 public sealed record SQLiteMemoryHydratedItem(
     string Id,

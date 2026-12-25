@@ -47,8 +47,7 @@ internal sealed class BrowserAutomationPrerequisiteProbe : IBrowserAutomationPre
                 }
                 break;
             case BrowserAutomationBackend.ChromeDevTools:
-                var chrome = BrowserAutomationRuntimeDetector.DetectChrome();
-                if (!chrome.IsInstalled)
+                if (!BrowserAutomationRuntimeDetector.IsChromeInstalled())
                 {
                     missing.Add("Chrome or Chromium");
                     steps.Add("Install Chrome/Chromium or set CHROME_PATH to the browser executable.");
@@ -94,7 +93,6 @@ internal sealed class BrowserAutomationConfigViewModel : ReactiveViewModel
     }
 
     internal Action<string>? RouteRequested { get; set; }
-    internal bool ShutdownRequestedForTest { get; private set; }
 
     public ReactiveProperty<bool> Enabled { get; }
     public ReactiveProperty<int> SelectedBackendIndex { get; }
@@ -242,7 +240,6 @@ internal sealed class BrowserAutomationConfigViewModel : ReactiveViewModel
 
     public void RequestQuit()
     {
-        ShutdownRequestedForTest = true;
         Shutdown();
     }
 

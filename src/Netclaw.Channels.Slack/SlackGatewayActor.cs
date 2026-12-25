@@ -97,7 +97,6 @@ public sealed class SlackGatewayActor : ChannelGatewayActor<SlackChannelId>
 public sealed record SlackGatewayDependencies(
     ISessionPipeline Pipeline,
     SessionIngressGate? IngressGate,
-    ActorSystem ActorSystem,
     TimeProvider TimeProvider,
     SlackChannelOptions Options,
     SlackUserId? BotUserId,

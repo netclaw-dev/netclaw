@@ -326,7 +326,7 @@ public static class DaemonExposureValidator
                 return false;
             }
 
-            parsedProxy = new ParsedTrustedProxy(trimmed, address, PrefixLength: null);
+            parsedProxy = new ParsedTrustedProxy(address, PrefixLength: null);
             return true;
         }
 
@@ -351,7 +351,7 @@ public static class DaemonExposureValidator
             return false;
         }
 
-        parsedProxy = new ParsedTrustedProxy(trimmed, networkAddress, prefixLength);
+        parsedProxy = new ParsedTrustedProxy(networkAddress, prefixLength);
         return true;
     }
 
@@ -413,7 +413,7 @@ public static class DaemonExposureValidator
 
 public sealed record DaemonExposureValidationIssue(string Message, string Remediation, bool IsTrustedProxyIssue = false);
 
-public sealed record ParsedTrustedProxy(string RawValue, IPAddress Address, int? PrefixLength);
+public sealed record ParsedTrustedProxy(IPAddress Address, int? PrefixLength);
 
 /// <summary>
 /// Release channel the update check follows. Bound from <c>Daemon.UpdateChannel</c>.

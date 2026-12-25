@@ -183,8 +183,6 @@ public sealed class MattermostTypingPulseTests(ITestOutputHelper output) : TestK
         actor.Tell(new MattermostThreadInbound(
             SessionId: new SessionId("ignored"),
             ChannelId: new MattermostChannelId("ch-test"),
-            PostId: new MattermostPostId("post-probe"),
-            RootPostId: new MattermostRootPostId("root-test"),
             EventId: new MattermostEventId("evt-probe"),
             SenderId: new MattermostUserId("user-1"),
             Audience: TrustAudience.Team,

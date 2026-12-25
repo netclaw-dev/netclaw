@@ -452,9 +452,6 @@ public sealed class RoutedSkillReminderDeliveryTests : ReminderDeliveryTestBase
 
         public AITool ToAITool() => AIFunctionFactory.Create(() => "stub", name: Name, description: Description);
 
-        public Task<string> ExecuteAsync(IDictionary<string, object?>? arguments, CancellationToken ct = default)
-            => Task.FromResult("stub");
-
         public Task<string> ExecuteAsync(IDictionary<string, object?>? arguments, ToolInvocationContext context, CancellationToken ct = default)
             => Task.FromResult("stub");
     }

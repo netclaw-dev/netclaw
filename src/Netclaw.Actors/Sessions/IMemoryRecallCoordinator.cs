@@ -27,8 +27,6 @@ public sealed record AutomaticRecallRequest(
     int MaxItems,
     TrustAudience Audience = TrustAudience.Public,
     string? Boundary = null,
-    IReadOnlyList<string>? RecentAssistantMessages = null,
-    IReadOnlyList<string>? RecentEntities = null,
     string? ThreadTitle = null);
 
 /// <summary>

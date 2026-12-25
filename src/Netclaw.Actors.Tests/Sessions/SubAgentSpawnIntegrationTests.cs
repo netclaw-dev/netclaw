@@ -1787,59 +1787,6 @@ public class SubAgentSpawnIntegrationTests : LlmSessionTestBase
         };
     }
 
-    private static async Task<IReadOnlyList<SessionOutput>> CollectTurnOutputsAsync(
-        Akka.TestKit.TestProbe probe, CancellationToken ct)
-    {
-        var outputs = new List<SessionOutput>();
-        for (var i = 0; i < 12; i++)
-        {
-            var output = await probe.ExpectMsgAsync<SessionOutput>(TimeSpan.FromSeconds(5), cancellationToken: ct);
-            outputs.Add(output);
-            if (output is TurnCompleted)
-                return outputs;
-        }
-
-        throw new Xunit.Sdk.XunitException("Expected TurnCompleted within 12 session outputs.");
-    }
-
-    private static async Task<TextOutput> ExpectTextOutputAsync(Akka.TestKit.TestProbe probe, TimeSpan timeout, CancellationToken ct)
-    {
-        for (var i = 0; i < 8; i++)
-        {
-            var msg = await probe.ExpectMsgAsync<SessionOutput>(timeout, cancellationToken: ct);
-            if (msg is TextOutput text)
-                return text;
-        }
-
-        throw new Xunit.Sdk.XunitException("Expected TextOutput but only received non-text session outputs.");
-    }
-
-    private static async Task<TurnCompleted> ExpectTurnCompletedAsync(Akka.TestKit.TestProbe probe, TimeSpan timeout, CancellationToken ct)
-    {
-        for (var i = 0; i < 8; i++)
-        {
-            var msg = await probe.ExpectMsgAsync<SessionOutput>(timeout, cancellationToken: ct);
-            if (msg is TurnCompleted completed)
-                return completed;
-        }
-
-        throw new Xunit.Sdk.XunitException("Expected TurnCompleted but only received other session outputs.");
-    }
-
-    private static async Task<SubAgentOutput> ExpectChildTerminalAsync(
-        Akka.TestKit.TestProbe probe,
-        string agentName,
-        CancellationToken ct)
-    {
-        var terminal = await probe.FishForMessageAsync<SubAgentOutput>(
-            output => output.Phase == SubAgentPhase.Completed && output.AgentName.Value == agentName,
-            TimeSpan.FromSeconds(15),
-            cancellationToken: ct);
-        Assert.Equal(SubAgentPhase.Completed, terminal.Phase);
-        Assert.Equal(agentName, terminal.AgentName.Value);
-        return terminal;
-    }
-
     private async Task<SubAgentOutput> ExpectChildTerminalAndParentResumeAsync(
         Akka.TestKit.TestProbe probe,
         string agentName,
@@ -2134,9 +2081,6 @@ public class SubAgentSpawnIntegrationTests : LlmSessionTestBase
         public ToolInvocationContext? LastContext { get; private set; }
 
         public AITool ToAITool() => AIFunctionFactory.Create(() => result, name: Name, description: Description);
-
-        public Task<string> ExecuteAsync(IDictionary<string, object?>? arguments, CancellationToken ct = default)
-            => ExecuteAsync(arguments, TestToolExecutionContext.CreateUnbound().Invocation, ct);
 
         public Task<string> ExecuteAsync(IDictionary<string, object?>? arguments, ToolInvocationContext context, CancellationToken ct = default)
         {

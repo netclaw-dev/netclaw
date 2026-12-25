@@ -610,13 +610,10 @@ public sealed class PersonInputEndsAutomationTurnSpecs(ITestOutputHelper output)
         public JsonElement ParameterSchema => default;
         public AITool ToAITool() => AIFunctionFactory.Create(() => "recorded", Name, Description);
 
-        public Task<string> ExecuteAsync(IDictionary<string, object?>? arguments, CancellationToken ct = default)
-            => throw new InvalidOperationException("This test requires invocation authority.");
-
         public Task<string> ExecuteAsync(IDictionary<string, object?>? arguments, ToolInvocationContext context, CancellationToken ct = default)
         {
             var label = arguments?["label"]?.ToString() ?? throw new InvalidOperationException("The label is required.");
-            Calls.Enqueue((label, context.EffectiveDeliveryTarget?.ThreadOrRootId ?? "none"));
+            Calls.Enqueue((label, (context.RequestedDeliveryTarget ?? context.DefaultDeliveryTarget)?.ThreadOrRootId ?? "none"));
             return Task.FromResult("recorded");
         }
 

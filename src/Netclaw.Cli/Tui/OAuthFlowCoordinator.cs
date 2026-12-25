@@ -50,11 +50,6 @@ public sealed class OAuthFlowCoordinator : IDisposable
     public bool BrowserOpenFailed { get; set; }
     internal OAuthDeviceFlowResult? Result { get; set; }
 
-    /// <summary>
-    /// Completes when the current flow finishes (success or failure). Used for testing.
-    /// </summary>
-    internal Task? Completion { get; private set; }
-
     public OAuthFlowCoordinator(
         ProviderDescriptorRegistry registry,
         DeviceFlowServiceFactory? deviceFlowFactory,
@@ -80,7 +75,7 @@ public sealed class OAuthFlowCoordinator : IDisposable
         _activeCallbackFunc = _daemonApi is not null
             ? (code, state, _) => _daemonApi.ProviderOAuthCallbackAsync(code, state)
             : null;
-        Completion = RunBrowserFlowAsync(providerType, onSuccess, _cts.Token);
+        _ = RunBrowserFlowAsync(providerType, onSuccess, _cts.Token);
         return _cts.Token;
     }
 
@@ -95,7 +90,7 @@ public sealed class OAuthFlowCoordinator : IDisposable
     {
         Cancel();
         _cts = new CancellationTokenSource();
-        Completion = RunDeviceFlowAsync(providerType, onSuccess, entry, _cts.Token);
+        _ = RunDeviceFlowAsync(providerType, onSuccess, entry, _cts.Token);
         return _cts.Token;
     }
 

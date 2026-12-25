@@ -89,7 +89,6 @@ internal sealed class TelemetryAlertingConfigViewModel : ReactiveViewModel
     }
 
     internal Action<string>? RouteRequested { get; set; }
-    internal bool ShutdownRequestedForTest { get; private set; }
 
     public ReactiveProperty<bool> TelemetryEnabled { get; }
     public ReactiveProperty<string> OtlpEndpointDraft { get; }
@@ -500,7 +499,6 @@ internal sealed class TelemetryAlertingConfigViewModel : ReactiveViewModel
 
     public void RequestQuit()
     {
-        ShutdownRequestedForTest = true;
         Shutdown();
     }
 

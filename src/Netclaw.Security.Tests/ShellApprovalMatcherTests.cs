@@ -42,7 +42,6 @@ public sealed class ShellApprovalMatcherTests
     /// filesystem in addition to the matcher's explicit Bash environment.
     /// </summary>
     public static bool IsPosix => !OperatingSystem.IsWindows();
-    public static bool IsWindows => OperatingSystem.IsWindows();
 
     /// <summary>
     /// A grant for one bare program word covers only that word alone. It covers

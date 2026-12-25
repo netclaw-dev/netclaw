@@ -11,7 +11,5 @@ namespace Netclaw.Tools;
 /// </summary>
 public readonly record struct McpServerName(string Value)
 {
-    public static explicit operator McpServerName(string value) => new(value);
-
     public override string ToString() => Value;
 }

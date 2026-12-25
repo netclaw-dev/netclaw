@@ -17,18 +17,6 @@ public sealed class SlackStepViewModelTests : WizardStepTestBase
 {
     private readonly FakeSlackProbe _fakeProbe = new();
 
-    [Theory]
-    [InlineData(false, false, 1)]
-    [InlineData(true, false, 6)]
-    [InlineData(true, true, 7)]
-    public void SubStepCount_MatchesState(bool enabled, bool restrict, int expected)
-    {
-        using var step = new SlackStepViewModel(_fakeProbe);
-        step.SlackEnabled = enabled;
-        if (restrict) step.RestrictToSpecificUsers = true;
-        Assert.Equal(expected, step.SubStepCount);
-    }
-
     [Fact]
     public void TryAdvance_ReturnsFalse_WhenDisabled()
     {
@@ -254,7 +242,6 @@ public sealed class SlackStepViewModelTests : WizardStepTestBase
             SlackEnabled = true,
             ChannelNamesInput = "netclaw-supervisor",
             LastChannelResolution = new SlackChannelResolutionResult(
-                true,
                 null,
                 [new ResolvedSlackChannel("netclaw-supervisor", "C0B62888XAL")],
                 [])
@@ -285,7 +272,6 @@ public sealed class SlackStepViewModelTests : WizardStepTestBase
             SlackEnabled = true,
             ChannelNamesInput = "general, ghost-channel",
             LastChannelResolution = new SlackChannelResolutionResult(
-                false,
                 null,
                 [new ResolvedSlackChannel("general", "C01GENERAL")],
                 ["ghost-channel"])
@@ -362,7 +348,7 @@ public sealed class SlackStepViewModelTests : WizardStepTestBase
         step.SlackEnabled = true;
         step.BotToken = "xoxb-test";
 
-        _fakeProbe.NextProbeResult = new SlackProbeResult(true, null, "TestTeam", null);
+        _fakeProbe.NextProbeResult = new SlackProbeResult(true, null, "TestTeam");
 
         var results = new List<HealthCheckItem>();
         var runner = new HealthCheckRunner(results, () => { });
@@ -396,10 +382,10 @@ public sealed class SlackStepViewModelTests : WizardStepTestBase
     private sealed class FakeSlackProbe : ISlackProbe
     {
         public SlackProbeResult NextProbeResult { get; set; } =
-            new(false, "not configured", null, null);
+            new(false, "not configured", null);
 
         public SlackChannelResolutionResult NextResolutionResult { get; set; } =
-            new(true, null, [], []);
+            new(null, [], []);
 
         public Task<SlackProbeResult> ProbeAsync(string botToken, CancellationToken ct = default)
             => Task.FromResult(NextProbeResult);

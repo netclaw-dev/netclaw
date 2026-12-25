@@ -5,7 +5,6 @@
 // -----------------------------------------------------------------------
 using System.Globalization;
 using System.Net;
-using Microsoft.Extensions.Configuration;
 using Netclaw.Cli.Daemon;
 using Netclaw.Cli.Tui;
 using Netclaw.Cli.Tui.Wizard;
@@ -70,8 +69,7 @@ public sealed class HealthCheckStepViewModelTests : IDisposable
         var daemonManager = new DaemonManager(_paths, TimeProvider.System);
         using var step = new HealthCheckStepViewModel(
             daemonManager,
-            daemonApi: null,
-            navigationState: new ChatNavigationState());
+            daemonApi: null);
         using var postureStep = new SecurityPostureStepViewModel();
 
         using var context = new WizardContext
@@ -104,7 +102,7 @@ public sealed class HealthCheckStepViewModelTests : IDisposable
     {
         var daemonManager = new DaemonManager(_paths, TimeProvider.System);
         using var step = new HealthCheckStepViewModel(
-            daemonManager, daemonApi: null, navigationState: new ChatNavigationState());
+            daemonManager, daemonApi: null);
 
         var runner = new HealthCheckRunner(step.Results, () => { });
         using var cts = new CancellationTokenSource();
@@ -160,8 +158,7 @@ public sealed class HealthCheckStepViewModelTests : IDisposable
     {
         using var step = new HealthCheckStepViewModel(
             daemonManager: null,
-            daemonApi: null,
-            navigationState: new ChatNavigationState());
+            daemonApi: null);
         using var postureStep = new SecurityPostureStepViewModel();
 
         using var context = new WizardContext
@@ -222,12 +219,11 @@ public sealed class HealthCheckStepViewModelTests : IDisposable
             }
             return response;
         });
-        var daemonApi = new DaemonApi(new StubHttpClientFactory(handler), new ConfigurationBuilder().Build(), _paths, DaemonApiTestDependencies.CreateProofProtector(), TimeProvider.System);
+        var daemonApi = new DaemonApi(new StubHttpClientFactory(handler), _paths, DaemonApiTestDependencies.CreateProofProtector(), TimeProvider.System);
 
         using var step = new HealthCheckStepViewModel(
             daemonManager,
             daemonApi,
-            navigationState: new ChatNavigationState(),
             timeProvider: TimeProvider.System);
         string? launchedRoute = null;
         step.Navigate = route => launchedRoute = route;
@@ -288,8 +284,7 @@ public sealed class HealthCheckStepViewModelTests : IDisposable
             daemonManager,
             // No readiness probe → the poll loop is skipped and we fall straight through to
             // the timeout diagnostic, exercising the message path without a real wait.
-            daemonApi: null,
-            navigationState: new ChatNavigationState())
+            daemonApi: null)
         {
             SystemdService = new SystemdUserService(_dir.Path, unitFilePath: Path.Combine(_dir.Path, "absent.service"))
         };
@@ -330,8 +325,7 @@ public sealed class HealthCheckStepViewModelTests : IDisposable
 
         using var step = new HealthCheckStepViewModel(
             daemonManager,
-            daemonApi: null,
-            navigationState: new ChatNavigationState())
+            daemonApi: null)
         {
             SystemdService = new SystemdUserService(
                 SystemdUserService.DefaultHomePath, unitPath, runner, enabledOnThisPlatform: true)
@@ -377,8 +371,7 @@ public sealed class HealthCheckStepViewModelTests : IDisposable
         var daemonManager = new DaemonManager(_paths, TimeProvider.System);
         using var step = new HealthCheckStepViewModel(
             daemonManager,
-            daemonApi: null,
-            navigationState: new ChatNavigationState());
+            daemonApi: null);
         using var throwingStep = new ThrowingHealthCheckStep();
         using var context = new WizardContext
         {
@@ -405,8 +398,6 @@ public sealed class HealthCheckStepViewModelTests : IDisposable
         public string StepId => "throwing";
         public string DisplayTitle => "Throwing";
         public bool IsApplicable(WizardContext context) => true;
-        public int CurrentSubStep => 0;
-        public int SubStepCount => 1;
         public string GetHelpText() => string.Empty;
         public bool TryAdvance() => false;
         public bool TryGoBack() => false;

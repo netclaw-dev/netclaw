@@ -130,7 +130,7 @@ public sealed class SqliteMemoryPolicyScopeTests : IAsyncDisposable
         public Task<MemoryCheckpointEnqueueResult> EnqueueAsync(MemoryCheckpointRequest request, CancellationToken ct = default)
         {
             Requests.Add(request);
-            return Task.FromResult(new MemoryCheckpointEnqueueResult("cp-test", 0));
+            return Task.FromResult(new MemoryCheckpointEnqueueResult("cp-test"));
         }
     }
 }
