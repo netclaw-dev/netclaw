@@ -3,7 +3,7 @@ name: netclaw-operations
 description: "REQUIRED when the user asks about scheduling, reminders, cron jobs, timers, background jobs, diagnostics, troubleshooting, MCP tools, daemon health, identity updates, or Netclaw capabilities and self-maintenance."
 metadata:
   author: netclaw
-  version: "2.148.0"
+  version: "2.149.0"
 ---
 
 # Netclaw Operations
@@ -1064,6 +1064,14 @@ add to it. This applies to `AllowedTools`, `ReadFiles`/`WriteFiles`/`AttachFiles
 - An absent `Security.DeploymentPosture` means the Public posture, unless
   `Security.StrictDefaults` is `false`. The daemon and the `netclaw config` screens use
   the same rule.
+- Setting names have no letter case. `mcpServers` and `McpServers` are one section, for the
+  daemon and for each `netclaw` command. A command keeps the spelling that the file has. Two
+  values for one setting are an error, and the message names the key. Use nested sections. The
+  daemon also reads `"Slack:Enabled"`, but the `netclaw` commands do not use that form.
+  A command refuses to change a setting that the file has in that form. `netclaw doctor --fix`
+  prints `Not applied:` for a repair that needs such a setting. Write the setting in nested form first.
+- A server name in `McpServerToolGrants` has no letter case. Up to 0.28.5, a list with a different
+  spelling did not apply, and the audience got each tool of that server. The list now applies.
 - The daemon reads `netclaw.json`, `secrets.json`, and `NETCLAW_*` variables.
   The OAuth token expiry of a provider is in `secrets.json`, unencrypted, beside the encrypted
   tokens. An OAuth token refresh does not change `netclaw.json` and does not restart the daemon.

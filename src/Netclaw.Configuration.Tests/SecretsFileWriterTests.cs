@@ -158,7 +158,7 @@ public sealed class SecretsFileWriterTests : IDisposable
         SecretsFileWriter.Write(_secretsPath, $$"""
             {
               "Providers": { "copilot": { "OAuthTokenExpiry": "{{Expiry}}", "OAuthRefreshToken": "refresh-1", "OAuthAccessToken": "access-1", "ApiKey": "sk-1", "OAuthAccountId": "acct-1" } },
-              "providers": { "Copilot": { "oauthtokenexpiry": "{{Expiry}}" } },
+              "providers": { "Work": { "oauthtokenexpiry": "{{Expiry}}" } },
               "Other": { "copilot": { "OAuthTokenExpiry": null } }
             }
             """, new PrefixProtector());
@@ -170,7 +170,7 @@ public sealed class SecretsFileWriterTests : IDisposable
         Assert.Equal("ENC:access-1", entry["OAuthAccessToken"]!.GetValue<string>());
         Assert.Equal("ENC:acct-1", entry["OAuthAccountId"]!.GetValue<string>());
         Assert.Equal("ENC:sk-1", entry["ApiKey"]!.GetValue<string>());
-        Assert.Equal(Expiry, root["providers"]!["Copilot"]!["oauthtokenexpiry"]!.GetValue<string>());
+        Assert.Equal(Expiry, root["providers"]!["Work"]!["oauthtokenexpiry"]!.GetValue<string>());
         Assert.Null(root["Other"]!["copilot"]!["OAuthTokenExpiry"]);
     }
 
@@ -198,6 +198,38 @@ public sealed class SecretsFileWriterTests : IDisposable
         }
 
         Assert.Equal("ENC:", node!.GetValue<string>()[..4]);
+    }
+
+    // The daemon does not start with the same secret in two forms.
+    [Fact]
+    public void Write_refuses_a_text_that_the_daemon_cannot_load()
+    {
+        SecretsFileWriter.Write(_secretsPath, """{"Slack:BotToken":"old"}""", new PrefixProtector());
+        var before = File.ReadAllText(_secretsPath);
+
+        var error = Assert.Throws<ConfigWriteRefusedException>(() => SecretsFileWriter.Update(_secretsPath, (root, _) =>
+        {
+            root["Slack"] = new JsonObject { ["BotToken"] = "new" };
+            return (root, 0);
+        }, new PrefixProtector(), cancellationToken: TestContext.Current.CancellationToken));
+
+        Assert.Contains("Slack:BotToken", error.Message, StringComparison.Ordinal);
+        Assert.Equal(before, File.ReadAllText(_secretsPath));
+    }
+
+    // The file has two duplicates, and one command can remove one of them.
+    [Fact]
+    public void Write_can_repair_one_of_two_duplicates()
+    {
+        File.WriteAllText(_secretsPath, """{"A":{"X":"1","Y":"1"},"A:X":"2","A:Y":"2"}""");
+
+        SecretsFileWriter.Update(_secretsPath, (root, _) =>
+        {
+            root.Remove("A:X");
+            return (root, 0);
+        }, new PrefixProtector(), cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.False(JsonNode.Parse(File.ReadAllText(_secretsPath))!.AsObject().ContainsKey("A:X"));
     }
 
     [Fact]

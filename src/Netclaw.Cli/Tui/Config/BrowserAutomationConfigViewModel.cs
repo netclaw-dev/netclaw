@@ -269,32 +269,13 @@ internal sealed class BrowserAutomationConfigViewModel : ReactiveViewModel
         return (false, BrowserAutomationBackend.Playwright);
     }
 
+    // Default-deny: an entry without an explicit boolean `Enabled` is NOT enabled. A hand-edited or
+    // externally synthesized config without `Enabled` must never silently activate a browser MCP
+    // server (CLAUDE.md no-silent-fallback + default-deny).
     private static bool IsServerEnabled(object? raw)
-    {
-        if (raw is Dictionary<string, object> dict
-            && ConfigFileHelper.TryGetPathValue(dict, "Enabled", out var dictEnabled)
-            && dictEnabled is bool dictFlag)
-        {
-            return dictFlag;
-        }
-
-        if (raw is JsonElement element)
-        {
-            if (element.ValueKind == JsonValueKind.Object
-                && element.TryGetProperty("Enabled", out var enabledProp)
-                && enabledProp.ValueKind is JsonValueKind.True or JsonValueKind.False)
-            {
-                return enabledProp.GetBoolean();
-            }
-
-            // Default-deny: an entry that exists but omits an explicit boolean `Enabled` is NOT
-            // enabled. A hand-edited or externally synthesized config without `Enabled` must never
-            // silently activate a browser MCP server (CLAUDE.md no-silent-fallback + default-deny).
-            return false;
-        }
-
-        return false;
-    }
+        => raw is Dictionary<string, object> entry
+           && ConfigFileHelper.TryGetPathValue(entry, "Enabled", out var enabled)
+           && enabled is true;
 
     private static string GetCanonicalServerName(BrowserAutomationBackend backend)
         => backend == BrowserAutomationBackend.ChromeDevTools ? ChromeDevToolsServerName : PlaywrightServerName;

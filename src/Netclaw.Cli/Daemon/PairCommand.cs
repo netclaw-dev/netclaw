@@ -79,7 +79,7 @@ internal static class PairCommand
         if (token is null)
             return 1;
 
-        var secrets = ConfigFileHelper.LoadJsonDict(paths.SecretsPath);
+        var secrets = ConfigFileHelper.LoadSecrets(paths);
         secrets["DeviceToken"] = token;
         ConfigFileHelper.WriteSecretsFile(paths, secrets);
 

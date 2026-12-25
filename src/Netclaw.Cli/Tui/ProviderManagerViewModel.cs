@@ -818,11 +818,11 @@ public sealed class ProviderManagerViewModel : ReactiveViewModel
 
         var configBefore = File.ReadAllText(_paths.NetclawConfigPath);
         var (config, secrets) = ConfigFileHelper.LoadConfigFiles(_paths);
+        ConfigFileHelper.RequireNoColonKeyOfProvider(config, secrets, name);
         var providers = ConfigFileHelper.GetOrCreateSection(config, "Providers");
-        if (!providers.TryGetValue(name, out var rawProvider))
+        if (ConfigFileHelper.GetSectionOrNull(providers, name) is not { } provider)
             return;
 
-        var provider = ConfigFileHelper.DeserializeSection<Dictionary<string, object>>(rawProvider) ?? [];
         if (FixEndpoint is not null)
             provider["Endpoint"] = FixEndpoint;
 
@@ -831,7 +831,6 @@ public sealed class ProviderManagerViewModel : ReactiveViewModel
         else
             provider["AuthMethod"] = NewAuthMethod.ToString();
 
-        providers[name] = provider;
         ConfigFileHelper.WriteConfigFile(_paths.NetclawConfigPath, config);
 
         try
@@ -839,10 +838,14 @@ public sealed class ProviderManagerViewModel : ReactiveViewModel
             if (NewAuthMethod == AuthMethod.ApiKey && !string.IsNullOrWhiteSpace(NewApiKey))
             {
                 var secretProviders = ConfigFileHelper.GetOrCreateSection(secrets, "Providers");
-                secretProviders[name] = new Dictionary<string, object>
-                {
-                    ["ApiKey"] = NewApiKey
-                };
+                var secret = ConfigFileHelper.GetOrCreateSection(secretProviders, name);
+                secret[nameof(ProviderEntry.ApiKey)] = NewApiKey;
+
+                // The key replaces a sign-in. The other secrets of the provider, such as VendorOptions, stay.
+                secret.Remove(nameof(ProviderEntry.OAuthAccessToken));
+                secret.Remove(nameof(ProviderEntry.OAuthRefreshToken));
+                secret.Remove(nameof(ProviderEntry.OAuthAccountId));
+                secret.Remove(nameof(ProviderEntry.OAuthTokenExpiry));
                 ConfigFileHelper.WriteSecretsFile(_paths, secrets);
                 return;
             }
@@ -850,17 +853,13 @@ public sealed class ProviderManagerViewModel : ReactiveViewModel
             if (NewAuthMethod == AuthMethod.None)
             {
                 var secretProviders = ConfigFileHelper.GetSectionOrNull(secrets, "Providers");
-                if (secretProviders?.TryGetValue(name, out var rawSecret) == true)
+                if (secretProviders is not null
+                    && ConfigFileHelper.GetSectionOrNull(secretProviders, name) is { } secret
+                    && secret.Remove("ApiKey"))
                 {
-                    var secret = ConfigFileHelper.DeserializeSection<Dictionary<string, object>>(rawSecret) ?? [];
-                    if (secret.Remove("ApiKey"))
-                    {
-                        if (secret.Count == 0)
-                            secretProviders.Remove(name);
-                        else
-                            secretProviders[name] = secret;
-                        ConfigFileHelper.WriteSecretsFile(_paths, secrets);
-                    }
+                    if (secret.Count == 0)
+                        secretProviders.Remove(name);
+                    ConfigFileHelper.WriteSecretsFile(_paths, secrets);
                 }
             }
         }
@@ -868,7 +867,7 @@ public sealed class ProviderManagerViewModel : ReactiveViewModel
         {
             try
             {
-                AtomicFile.WriteAllText(_paths.NetclawConfigPath, configBefore);
+                AtomicFile.WriteAllText(_paths.NetclawConfigPath, configBefore, temp => AtomicFile.CopyUnixMode(_paths.NetclawConfigPath, temp));
             }
             catch (Exception rollbackError)
             {
@@ -879,7 +878,7 @@ public sealed class ProviderManagerViewModel : ReactiveViewModel
             }
 
             throw new IOException(
-                "The secret update failed. Netclaw restored the prior provider configuration.",
+                $"The secret update failed. Netclaw restored the prior provider configuration. {secretError.Message}",
                 secretError);
         }
     }
@@ -954,21 +953,31 @@ public sealed class ProviderManagerViewModel : ReactiveViewModel
             return;
         }
 
-        var (config, secrets) = ConfigFileHelper.LoadConfigFiles(_paths);
-
         var wrote = false;
-        var providers = ConfigFileHelper.GetSectionOrNull(config, "Providers");
-        if (providers?.Remove(RemoveProviderName) == true)
+        try
         {
-            ConfigFileHelper.WriteConfigFile(_paths.NetclawConfigPath, config);
-            wrote = true;
-        }
+            var (config, secrets) = ConfigFileHelper.LoadConfigFiles(_paths);
+            ConfigFileHelper.RequireNoColonKeyOfProvider(config, secrets, RemoveProviderName);
 
-        var secretProviders = ConfigFileHelper.GetSectionOrNull(secrets, "Providers");
-        if (secretProviders?.Remove(RemoveProviderName) == true)
+            var providers = ConfigFileHelper.GetSectionOrNull(config, "Providers");
+            if (providers?.Remove(RemoveProviderName) == true)
+            {
+                ConfigFileHelper.WriteConfigFile(_paths.NetclawConfigPath, config);
+                wrote = true;
+            }
+
+            var secretProviders = ConfigFileHelper.GetSectionOrNull(secrets, "Providers");
+            if (secretProviders?.Remove(RemoveProviderName) == true)
+            {
+                ConfigFileHelper.WriteSecretsFile(_paths, secrets);
+                wrote = true;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
-            ConfigFileHelper.WriteSecretsFile(_paths, secrets);
-            wrote = true;
+            ErrorMessage.Value = $"Cannot remove '{RemoveProviderName}': {ex.Message}";
+            RequestRedraw();
+            return;
         }
 
         if (wrote)
@@ -1361,24 +1370,34 @@ public sealed class ProviderManagerViewModel : ReactiveViewModel
         }
 
         IsProbing.Value = false;
-        ProbeResult.Value = result;
-
         if (result.Success)
         {
-            if (IsFixFlow)
+            try
             {
-                if (NewProviderName is not null && OAuth.Result is not null)
-                {
-                    WriteProviderConfig();
-                    _newProviderPersisted = true;
-                }
-                else
+                if (IsFixFlow && (NewProviderName is null || OAuth.Result is null))
                 {
                     // API-key / endpoint fix: persist only now that the probe succeeded, so a typo
                     // in the new credential leaves the prior working secret untouched on disk.
                     WriteFixedCredentials();
                 }
+                else
+                {
+                    WriteProviderConfig();
+                    _newProviderPersisted = true;
+                }
+            }
+            catch (Exception ex)
+            {
+                // Nothing awaits this task, so the screen is the only place for the reason of each failure.
+                result = new ProviderProbeResult(false, $"The provider answered, but the save failed: {ex.Message}", []);
+            }
+        }
 
+        ProbeResult.Value = result;
+        if (result.Success)
+        {
+            if (IsFixFlow)
+            {
                 // Fix flow: re-probe all providers so list shows fresh health
                 IsFixFlow = false;
                 StatusMessage.Value = $"Credentials updated successfully. {ConfigFileHelper.DaemonAppliesChange}";
@@ -1386,8 +1405,6 @@ public sealed class ProviderManagerViewModel : ReactiveViewModel
             }
             else
             {
-                WriteProviderConfig();
-                _newProviderPersisted = true;
                 StatusMessage.Value = $"Added provider '{NewProviderName}'. {ConfigFileHelper.DaemonAppliesChange}";
                 CurrentState.Value = ProviderManagerState.AddComplete;
             }
