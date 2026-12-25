@@ -441,6 +441,38 @@ public sealed class WizardConfigBuilderTests : WizardStepTestBase
         Assert.Equal("beta", daemon.GetProperty("UpdateChannel").GetString());
     }
 
+    // A wizard run on an install with a non-stable channel must not reset the exposure settings.
+    // A lost ExposureMode moves the daemon back to local mode, and remote clients lose access.
+    [Fact]
+    public void WriteConfigFile_KeepsExposureSettings_WhenItPreservesANonStableChannel()
+    {
+        File.WriteAllText(Context.Paths.NetclawConfigPath, """
+            {
+              "configVersion": 1,
+              "Daemon": {
+                "UpdateChannel": "beta",
+                "ExposureMode": "reverse-proxy",
+                "Host": "10.0.0.5",
+                "TrustedProxies": ["10.0.0.1"]
+              }
+            }
+            """);
+
+        var builder = new WizardConfigBuilder(Context.Paths)
+        {
+            Security = new SecurityConfigSection()
+        };
+
+        builder.WriteConfigFile();
+
+        var daemon = JsonSerializer.Deserialize<JsonElement>(
+            File.ReadAllText(Context.Paths.NetclawConfigPath)).GetProperty("Daemon");
+        Assert.Equal("beta", daemon.GetProperty("UpdateChannel").GetString());
+        Assert.Equal("reverse-proxy", daemon.GetProperty("ExposureMode").GetString());
+        Assert.Equal("10.0.0.5", daemon.GetProperty("Host").GetString());
+        Assert.Equal("10.0.0.1", Assert.Single(daemon.GetProperty("TrustedProxies").EnumerateArray()).GetString());
+    }
+
     [Fact]
     public void WriteConfigFile_DoesNotPreserveStableChannel()
     {
