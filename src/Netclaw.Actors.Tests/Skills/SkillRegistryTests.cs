@@ -184,9 +184,8 @@ public class SkillRegistryTests
 
         var decision = SkillActivationRouter.Resolve(skill);
 
-        Assert.False(decision.IsError);
-        Assert.Equal(SkillActivationPath.Routed, decision.Path);
-        Assert.Equal("operations-helper", decision.RoutedSubagent);
+        var routed = Assert.IsType<SkillActivationDecision.Routed>(decision);
+        Assert.Equal("operations-helper", routed.Subagent);
     }
 
     [Fact]
@@ -196,8 +195,7 @@ public class SkillRegistryTests
 
         var decision = SkillActivationRouter.Resolve(skill);
 
-        Assert.False(decision.IsError);
-        Assert.Equal(SkillActivationPath.Inline, decision.Path);
+        Assert.IsType<SkillActivationDecision.Inline>(decision);
     }
 
     [Fact]
@@ -207,9 +205,9 @@ public class SkillRegistryTests
 
         var decision = SkillActivationRouter.Resolve(skill);
 
-        Assert.True(decision.IsError);
-        Assert.Contains("invalid metadata.subagent", decision.ErrorMessage!, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("/ops", decision.ErrorMessage!, StringComparison.Ordinal);
+        var invalid = Assert.IsType<SkillActivationDecision.Invalid>(decision);
+        Assert.Contains("invalid metadata.subagent", invalid.Reason, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("/ops", invalid.Reason, StringComparison.Ordinal);
     }
 
     // --- Logical index contract ---

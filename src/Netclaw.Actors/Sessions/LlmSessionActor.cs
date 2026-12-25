@@ -3420,14 +3420,13 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
 
         if (_skillRegistry.TryResolveSlashCommand(userContent, out var skill, out var remainder))
         {
-            var decision = SkillActivationRouter.Resolve(skill!);
-            if (decision.IsError)
-                return RejectSlashCommand(decision.ErrorMessage!, replyAck);
-
-            if (decision.Path == SkillActivationPath.Routed)
-                return TryHandleRoutedSlashCommand(skill!, remainder, mediaRefs, decision.RoutedSubagent!, replyAck);
-
-            return HandleInlineSlashCommand(skill!, remainder, mediaRefs, replyAck);
+            return SkillActivationRouter.Resolve(skill!) switch
+            {
+                SkillActivationDecision.Invalid invalid => RejectSlashCommand(invalid.Reason, replyAck),
+                SkillActivationDecision.Routed routed =>
+                    TryHandleRoutedSlashCommand(skill!, remainder, mediaRefs, routed.Subagent, replyAck),
+                SkillActivationDecision.Inline => HandleInlineSlashCommand(skill!, remainder, mediaRefs, replyAck)
+            };
         }
 
         // Unrecognized slash command — send deterministic error
