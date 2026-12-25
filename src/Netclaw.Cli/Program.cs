@@ -1009,6 +1009,38 @@ static async Task RunAsync(string[] args)
     // ── Config dashboard ──
     if (mode is "config")
     {
+        // show and get read the daemon's own report. They do not need netclaw.json, so an
+        // env-only install works. They never fall back to a local file read.
+        if (ConfigSourceCommand.Handles(args))
+        {
+            IHost? configHost = null;
+            try
+            {
+                Environment.ExitCode = await ConfigSourceCommand.RunAsync(
+                    args,
+                    () =>
+                    {
+                        configHost = CreateQuietHostBuilder(args).Build();
+                        return configHost.Services.GetRequiredService<DaemonApi>();
+                    },
+                    Console.Out,
+                    Console.Error);
+            }
+            catch (Exception ex) when (ex is InvalidDataException or InvalidOperationException or FormatException)
+            {
+                // The CLI reads local configuration only to find the daemon endpoint.
+                Console.Error.WriteLine($"config {args[1]}: could not load local configuration: {ex.Message}");
+                Console.Error.WriteLine("Fix the file it names (under ~/.netclaw/config) and retry.");
+                Environment.ExitCode = 1;
+            }
+            finally
+            {
+                configHost?.Dispose();
+            }
+
+            return;
+        }
+
         var configPaths = new NetclawPaths();
         configPaths.EnsureDirectoriesExist();
 

@@ -382,6 +382,9 @@ static async Task RunDaemonAsync(
         .RequireAuthorization();
     app.MapWebhookEndpoints();
     app.MapWebhookRouteEndpoints();
+
+    // Read-only configuration source report (Operator only)
+    app.MapConfigSourceEndpoints();
     app.MapMattermostActionEndpoint();
 
     app.MapPairingEndpoints();
@@ -447,7 +450,9 @@ static (NetclawPaths Paths, ModelSelection Models) ConfigureConfigServices(
     // 2. secrets.json (credentials overlay, optional)
     // 3. NETCLAW_* environment variables (highest priority)
     var netclawJson = ConfigReloadBaseline.ReadNetclawJson(bootstrapPaths);
-    services.AddSingleton(ConfigReloadBaseline.Load(configuration, bootstrapPaths, netclawJson));
+    var configurationLayers = new NetclawConfigurationLayers();
+    services.AddSingleton(configurationLayers);
+    services.AddSingleton(ConfigReloadBaseline.Load(configuration, bootstrapPaths, netclawJson, configurationLayers));
 
     // Re-create paths with config-driven overrides (e.g. custom workspaces directory).
     var workspacesDir = configuration.GetValue<string>("Workspaces:Directory");

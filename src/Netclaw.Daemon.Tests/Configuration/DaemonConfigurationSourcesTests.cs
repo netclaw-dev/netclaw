@@ -94,11 +94,11 @@ public sealed class DaemonConfigurationSourcesTests : IDisposable
         {
             if (expectedFile is not null)
             {
-                var error = Assert.Throws<InvalidDataException>(() => ConfigReloadBaseline.Load(configuration, paths, bytes));
+                var error = Assert.Throws<InvalidDataException>(() => ConfigReloadBaseline.Load(configuration, paths, bytes, new NetclawConfigurationLayers()));
                 Assert.StartsWith("Couldn't read " + expectedFile + ":", DaemonConfigurationSources.DescribeLoadFailure(error));
                 return;
             }
-            var baseline = ConfigReloadBaseline.Load(configuration, paths, bytes);
+            var baseline = ConfigReloadBaseline.Load(configuration, paths, bytes, new NetclawConfigurationLayers());
             Assert.Equal("loaded", configuration["Daemon:Host"]);
             Assert.Equal(Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(captured))), baseline.NetclawJsonHash);
             Assert.True(ConfigWatcherActor.NeedsStartupReload(
