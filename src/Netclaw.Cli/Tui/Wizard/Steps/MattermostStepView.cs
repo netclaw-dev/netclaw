@@ -247,7 +247,8 @@ public sealed class MattermostStepView : IWizardStepView
         WizardStepHelpers.SyncInputToViewModel(_allowedUserIdsInput, StageFocusedInput, callbacks);
 
         _allowedUserIdsInput.Submitted
-            .Where(text => !string.IsNullOrWhiteSpace(text))
+            // A text such as "," has no ID, and an empty list admits everyone.
+            .Where(static text => ChannelCsv.ParseCsv(text, trimHash: false).Count > 0)
             .Subscribe(text =>
             {
                 vm.AllowedUserIdsInput = text;

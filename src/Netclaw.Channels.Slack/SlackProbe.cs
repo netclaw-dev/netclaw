@@ -176,7 +176,9 @@ public sealed class SlackProbe : ISlackProbe
 
                         if (matchedInput is not null)
                         {
-                            resolved.Add(new ResolvedSlackChannel(name ?? nameNormalized ?? matchedInput, id));
+                            // The caller finds its input again by this name, so "cafe" must not come back as "café".
+                            var matchedNormalizedName = string.Equals(matchedInput, nameNormalized, StringComparison.OrdinalIgnoreCase);
+                            resolved.Add(new ResolvedSlackChannel(matchedNormalizedName ? matchedInput : name ?? matchedInput, id));
                             remaining.Remove(matchedInput);
                         }
                     }

@@ -481,6 +481,8 @@ internal static class ConfigFileHelper
                 => true,
             JsonElement element when element.ValueKind == JsonValueKind.False
                 => false,
+            JsonElement element when element.ValueKind == JsonValueKind.Null
+                => null,
             JsonElement element when element.ValueKind == JsonValueKind.Number && element.TryGetInt64(out var longValue)
                 => longValue,
             JsonElement element when element.ValueKind == JsonValueKind.Number

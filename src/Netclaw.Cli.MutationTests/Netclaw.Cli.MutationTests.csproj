@@ -27,6 +27,10 @@
     <Compile Include="../Netclaw.Cli.Tests/Cli/FakeDaemonHubTransport.cs" Link="Cli/FakeDaemonHubTransport.cs" />
     <Compile Include="../Netclaw.Cli.Tests/Cli/ChatClientCloseExpiryScenario.cs" Link="Cli/ChatClientCloseExpiryScenario.cs" />
     <Compile Include="../Netclaw.Cli.Tests/Skills/SkillRemoveBoundaryTests.cs" Link="Skills/SkillRemoveBoundaryTests.cs" />
+    <!-- channel-access-writer gate: the channel editor asks these fakes, so no test uses the network. -->
+    <Compile Include="../Netclaw.Cli.Tests/Tui/FakeSlackProbe.cs" Link="Tui/FakeSlackProbe.cs" />
+    <Compile Include="../Netclaw.Cli.Tests/Tui/FakeDiscordProbe.cs" Link="Tui/FakeDiscordProbe.cs" />
+    <Compile Include="../Netclaw.Cli.Tests/Tui/FakeMattermostProbe.cs" Link="Tui/FakeMattermostProbe.cs" />
   </ItemGroup>
 
 </Project>
