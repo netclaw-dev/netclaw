@@ -3,6 +3,7 @@
 //      Copyright (C) 2026 - 2026 Petabridge, LLC <https://petabridge.com>
 // </copyright>
 // -----------------------------------------------------------------------
+using Akka.Reminders;
 using Netclaw.Actors.Reminders;
 using Netclaw.Configuration;
 using Xunit;
@@ -10,8 +11,8 @@ using Xunit;
 namespace Netclaw.Actors.Tests.Reminders;
 
 /// <summary>
-/// The failure count is the only stop condition of a reminder series, and it ends a one-shot into a tombstone.
-/// These cases also kill the mutants of <see cref="ReminderSettlement.CountFailure"/>
+/// The pure rules of reminder settlement: the failure count, and the target of a settlement.
+/// The failure count cases also kill the mutants of <see cref="ReminderSettlement.CountFailure"/>
 /// (<c>scripts/run-mutation-gates.sh reminder-execution</c>).
 /// </summary>
 public sealed class ReminderSettlementTests
@@ -20,6 +21,7 @@ public sealed class ReminderSettlementTests
 
     private static readonly DateTimeOffset Created = new(2026, 1, 5, 9, 0, 0, TimeSpan.Zero);
     private static readonly DateTimeOffset Now = Created.AddHours(3);
+    private static readonly DateTimeOffset FireAt = Created.AddHours(1);
 
     [Theory]
     [InlineData(ReminderScheduleType.Interval, 0)]
@@ -79,13 +81,65 @@ public sealed class ReminderSettlementTests
         Assert.Equal(ReminderTerminalOutcome.Failed, counted.Definition.TerminalOutcome);
     }
 
+    // ── The target of a settlement (design D5) ──
+
+    [Fact]
+    public void A_settlement_with_no_stored_definition_has_the_missing_target()
+    {
+        Assert.IsType<SettlementTarget.Missing>(ReminderSettlement.TargetOf(definition: null, EnvelopeDueAt(FireAt)));
+    }
+
+    [Fact]
+    public void A_one_shot_whose_fire_time_is_the_due_time_of_the_occurrence_is_the_target_to_end()
+    {
+        var definition = Definition(ReminderScheduleType.OneShot, failuresBefore: 0);
+
+        var target = ReminderSettlement.TargetOf(definition, EnvelopeDueAt(FireAt));
+
+        Assert.Equal(new SettlementTarget.OneShot(definition), target);
+        Assert.Same(definition, target.StoredDefinition);
+    }
+
+    [Fact]
+    public void A_one_shot_with_another_fire_time_is_superseded()
+    {
+        var definition = Definition(ReminderScheduleType.OneShot, failuresBefore: 0);
+
+        var target = ReminderSettlement.TargetOf(definition, EnvelopeDueAt(FireAt.AddMinutes(-10)));
+
+        Assert.Equal(new SettlementTarget.Superseded(definition), target);
+        Assert.Same(definition, target.StoredDefinition);
+    }
+
+    // The due time of a series occurrence never equals the first fire time of its definition, and a
+    // series is never superseded: each occurrence belongs to the stored series.
+    [Theory]
+    [InlineData(ReminderScheduleType.Interval, 0)]
+    [InlineData(ReminderScheduleType.Interval, 90)]
+    [InlineData(ReminderScheduleType.Cron, 90)]
+    public void A_recurring_definition_is_the_series_target_for_any_due_time(ReminderScheduleType type, int dueOffsetMinutes)
+    {
+        var definition = Definition(type, failuresBefore: 0);
+
+        var target = ReminderSettlement.TargetOf(definition, EnvelopeDueAt(FireAt.AddMinutes(dueOffsetMinutes)));
+
+        Assert.Equal(new SettlementTarget.Series(definition), target);
+    }
+
+    private static ReminderEnvelope<ReminderPayload> EnvelopeDueAt(DateTimeOffset due) => new(
+        new ReminderEntity(ReminderManagerActor.ShardRegionName, ReminderManagerActor.EntityId),
+        new ReminderKey("nightly-check"),
+        due,
+        ReminderDeadline.Infinite,
+        new ReminderPayload { Id = new ReminderId("nightly-check") });
+
     private static ReminderDefinition Definition(ReminderScheduleType type, int failuresBefore) => new()
     {
         Id = new ReminderId("nightly-check"),
         Title = "Nightly check",
         Instructions = "Check the build.",
         Delivery = new ReminderDelivery { Kind = DeliveryKind.None },
-        Schedule = new ReminderSchedule { Type = type, FireAt = Created.AddHours(1) },
+        Schedule = new ReminderSchedule { Type = type, FireAt = FireAt },
         Audience = TrustAudience.Team,
         Boundary = TrustBoundary.Team,
         ConsecutiveFailures = failuresBefore,

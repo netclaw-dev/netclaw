@@ -135,6 +135,18 @@ internal sealed class DiscordConversationActor : ChannelConversationActor<Discor
 
     private void HandleGatewayInteraction(DiscordGatewayInteraction interaction)
     {
+        // A click does not pass through the inbound message ACL. The requester check
+        // further down lets any sender answer a prompt that automation raised, so
+        // this check is the only one that applies AllowedUserIds to a click.
+        if (!DiscordAclPolicy.IsAllowedUser(interaction.SenderId, _dependencies.Options))
+        {
+            Log.Info(
+                "interaction_denied sender={0} reason=user_not_allowed",
+                interaction.SenderId.Value);
+            Telemetry.RecordEventDropped("interaction_user_not_allowed");
+            return;
+        }
+
         // Lazy-spawn the session binding when missing. The interaction payload carries
         // everything needed to address the session deterministically; a passivated/cold
         // child must not silently drop the response. See issue #979 for the production
