@@ -163,14 +163,7 @@ internal static class ConfigFileHelper
         {
             if (existing is JsonElement je)
             {
-                if (je.ValueKind == JsonValueKind.Null)
-                {
-                    var fresh = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
-                    dict[key] = fresh;
-                    return fresh;
-                }
-
-                var parsed = ParseObject(je.GetRawText());
+                var parsed = ParseSection(je);
                 dict[key] = parsed;
                 return parsed;
             }
@@ -194,13 +187,22 @@ internal static class ConfigFileHelper
 
         if (existing is JsonElement je)
         {
-            var parsed = ParseObject(je.GetRawText());
+            var parsed = ParseSection(je);
             dict[key] = parsed;
             return parsed;
         }
 
         return existing as Dictionary<string, object>;
     }
+
+    // The daemon reads null, [] and "" as a section with no settings, as it reads {}. Any other value that is not
+    // an object is an error here, because an edit would replace text that the operator wrote.
+    private static Dictionary<string, object> ParseSection(JsonElement value)
+        => value.ValueKind is JsonValueKind.Null
+           || (value.ValueKind is JsonValueKind.Array && value.GetArrayLength() == 0)
+           || (value.ValueKind is JsonValueKind.String && value.ValueEquals(string.Empty))
+            ? new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase)
+            : ParseObject(value.GetRawText());
 
     /// <summary>
     /// Deserialize a loaded config section value into <typeparamref name="T"/>. The value may be a

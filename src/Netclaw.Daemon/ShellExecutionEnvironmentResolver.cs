@@ -80,8 +80,7 @@ internal sealed class ShellExecutionEnvironmentResolver(
             PowerShellHostProbeResult.Found found =>
                 (PowerShellFallbackReason.PreferredVersionUnsupported, found.Version),
             PowerShellHostProbeResult.Failed =>
-                (PowerShellFallbackReason.PreferredHostProbeFailed, (Version?)null),
-            _ => throw new InvalidOperationException("The preferred PowerShell probe returned an unknown result.")
+                (PowerShellFallbackReason.PreferredHostProbeFailed, (Version?)null)
         };
 
         var fallback = await powerShellProbe.ProbeAsync("powershell.exe", cancellationToken)
@@ -105,8 +104,7 @@ internal sealed class ShellExecutionEnvironmentResolver(
             PowerShellHostProbeResult.Failed failed =>
                 failed.ElapsedMs > 0
                     ? $"pwsh.exe probe failed ({failed.Failure} after {failed.ElapsedMs}ms)"
-                    : $"pwsh.exe probe failed ({failed.Failure})",
-            _ => "pwsh.exe was unavailable"
+                    : $"pwsh.exe probe failed ({failed.Failure})"
         };
         var fallbackDescription = fallback switch
         {
@@ -116,8 +114,7 @@ internal sealed class ShellExecutionEnvironmentResolver(
             PowerShellHostProbeResult.Failed failed =>
                 failed.ElapsedMs > 0
                     ? $"powershell.exe probe failed ({failed.Failure} after {failed.ElapsedMs}ms)"
-                    : $"powershell.exe probe failed ({failed.Failure})",
-            _ => "powershell.exe was unavailable"
+                    : $"powershell.exe probe failed ({failed.Failure})"
         };
 
         throw new InvalidOperationException(

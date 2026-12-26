@@ -96,40 +96,48 @@ public static class HistoricalAttachmentIngress
         var verification = await ContentVerification.ResolveAsync(
             scanner, filePath, filename, declaredMimeType, policy, scanTimeout, cancellationToken);
 
-        switch (verification)
+        return verification switch
         {
-            case ContentVerificationResult.Verified verified:
-                return new ScanOutcome.Verified(verified.MimeType, verified.Category);
+            ContentVerificationResult.Verified verified =>
+                new ScanOutcome.Verified(verified.MimeType, verified.Category),
+            ContentVerificationResult.ScanThrew st => ScanThrew(st),
+            ContentVerificationResult.ScanBlocked sb => ScanBlocked(sb),
+            ContentVerificationResult.MissingVerifiedMime => MissingVerifiedMime(),
+            ContentVerificationResult.CategoryNotAllowed notAllowed => CategoryNotAllowed(notAllowed),
+        };
 
-            case ContentVerificationResult.ScanThrew st:
-                logger.LogWarning(st.Exception, "Historical attachment scan threw for {Name}", filename);
-                return new ScanOutcome.Rejected(BuildRejected(
-                    $"historical attachment \"{AttachmentIngressFormatting.EscapeQuoted(filename)}\" could not be scanned"));
+        ScanOutcome.Rejected ScanThrew(ContentVerificationResult.ScanThrew st)
+        {
+            logger.LogWarning(st.Exception, "Historical attachment scan threw for {Name}", filename);
+            return new ScanOutcome.Rejected(BuildRejected(
+                $"historical attachment \"{AttachmentIngressFormatting.EscapeQuoted(filename)}\" could not be scanned"));
+        }
 
-            case ContentVerificationResult.ScanBlocked sb:
-                logger.LogWarning(
-                    "Historical attachment {Name} rejected by scanner: {Error} {Message}",
-                    filename, sb.Error?.ToString(), sb.Message ?? string.Empty);
-                return new ScanOutcome.Rejected(BuildRejected(
-                    $"historical attachment \"{AttachmentIngressFormatting.EscapeQuoted(filename)}\" was rejected by content scanning: {AttachmentIngressFormatting.EscapeQuoted(sb.Message ?? sb.Error?.ToString() ?? "unknown error")}"));
+        ScanOutcome.Rejected ScanBlocked(ContentVerificationResult.ScanBlocked sb)
+        {
+            logger.LogWarning(
+                "Historical attachment {Name} rejected by scanner: {Error} {Message}",
+                filename, sb.Error?.ToString(), sb.Message ?? string.Empty);
+            return new ScanOutcome.Rejected(BuildRejected(
+                $"historical attachment \"{AttachmentIngressFormatting.EscapeQuoted(filename)}\" was rejected by content scanning: {AttachmentIngressFormatting.EscapeQuoted(sb.Message ?? sb.Error?.ToString() ?? "unknown error")}"));
+        }
 
-            case ContentVerificationResult.MissingVerifiedMime:
-                logger.LogWarning(
-                    "Historical attachment {Name} rejected: scanner did not return verified MIME",
-                    filename);
-                return new ScanOutcome.Rejected(BuildRejected(
-                    $"historical attachment \"{AttachmentIngressFormatting.EscapeQuoted(filename)}\" could not be verified by content scanning"));
+        ScanOutcome.Rejected MissingVerifiedMime()
+        {
+            logger.LogWarning(
+                "Historical attachment {Name} rejected: scanner did not return verified MIME",
+                filename);
+            return new ScanOutcome.Rejected(BuildRejected(
+                $"historical attachment \"{AttachmentIngressFormatting.EscapeQuoted(filename)}\" could not be verified by content scanning"));
+        }
 
-            case ContentVerificationResult.CategoryNotAllowed notAllowed:
-                logger.LogWarning(
-                    "Historical attachment {Name} rejected: verified category {Category} not allowed for {Audience}",
-                    filename, notAllowed.Category, audience);
-                return new ScanOutcome.Rejected(BuildRejected(
-                    $"historical attachment ({notAllowed.MimeType.Value}) category not allowed in {audience}"));
-
-            default:
-                throw new InvalidOperationException(
-                    $"Unhandled content verification result: {verification.GetType().Name}");
+        ScanOutcome.Rejected CategoryNotAllowed(ContentVerificationResult.CategoryNotAllowed notAllowed)
+        {
+            logger.LogWarning(
+                "Historical attachment {Name} rejected: verified category {Category} not allowed for {Audience}",
+                filename, notAllowed.Category, audience);
+            return new ScanOutcome.Rejected(BuildRejected(
+                $"historical attachment ({notAllowed.MimeType.Value}) category not allowed in {audience}"));
         }
     }
 }

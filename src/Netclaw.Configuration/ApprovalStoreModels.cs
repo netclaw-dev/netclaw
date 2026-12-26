@@ -37,7 +37,7 @@ public enum ApprovalStoreFailure
 /// <summary>
 /// Typed result from an approval-store load.
 /// </summary>
-public abstract record ApprovalStoreLoadResult
+public closed record ApprovalStoreLoadResult
 {
     private ApprovalStoreLoadResult()
     {
@@ -59,7 +59,7 @@ public sealed record ApprovalStoreSnapshot(
 /// <summary>
 /// Typed result from one approval-store change.
 /// </summary>
-public abstract record ApprovalStoreChangeResult
+public closed record ApprovalStoreChangeResult
 {
     private ApprovalStoreChangeResult()
     {

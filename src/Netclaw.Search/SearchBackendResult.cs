@@ -9,7 +9,7 @@ namespace Netclaw.Search;
 /// Discriminated result from a search backend operation.
 /// Either a successful list of results or an error with a human-readable message.
 /// </summary>
-public abstract record SearchBackendResult
+public closed record SearchBackendResult
 {
     private SearchBackendResult() { }
 

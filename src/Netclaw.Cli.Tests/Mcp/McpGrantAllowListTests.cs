@@ -133,6 +133,23 @@ public sealed class McpGrantAllowListTests : IDisposable
         Assert.Equal(["add", "echo"], Callable(TrustAudience.Team));
     }
 
+    // The daemon reads [] and "" as no grants, and a server with no grants entry exposes each of its tools.
+    [Theory]
+    [InlineData("[]", "--revoke add", "echo, process-info")]
+    [InlineData("[]", "--grant add", "add, echo, process-info")]
+    [InlineData("[]", "--snapshot", "add, echo, process-info")]
+    [InlineData("\"\"", "--revoke add", "echo, process-info")]
+    public async Task Tools_OverGrantsWithNoSettings_WritesTheGrantsOfTheServer(string grants, string change, string expected)
+    {
+        WriteTeam($"\"AllowedMcpServers\": [ \"dropbox\" ], \"McpServerToolGrants\": {grants}");
+        Assert.Equal(ServerTools, Callable(TrustAudience.Team));
+
+        Assert.Equal(0, await RunAsync([.. change.Split(' '), "--audience", "team"]));
+
+        Assert.Equal(expected, string.Join(", ", Callable(TrustAudience.Team)));
+        Assert.Equal(expected, string.Join(", ", ConfigFileHelper.LoadToolConfig(_paths).AudienceProfiles.Team.McpServerToolGrants!["dropbox"]));
+    }
+
     [Fact]
     public async Task Revoke_OnAServerTheAudienceDoesNotAllow_ChangesNothingAndSaysSo()
     {

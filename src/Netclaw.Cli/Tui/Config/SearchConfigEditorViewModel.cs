@@ -428,7 +428,6 @@ internal sealed class SearchConfigEditorViewModel : ReactiveViewModel
             {
                 SearchBackendResult.Success => new SearchProbeResult(true, "Search backend test succeeded."),
                 SearchBackendResult.Error error => new SearchProbeResult(false, error.Message),
-                _ => new SearchProbeResult(false, "Search backend test failed."),
             };
         }
         catch (Exception ex)
