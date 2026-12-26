@@ -236,8 +236,13 @@ public sealed class McpCommandTests : IDisposable
             }
             """;
         File.WriteAllText(_paths.SecretsPath, unreadableSecrets);
+        var linkTarget = Path.Combine(_dir.Path, "dotfiles-netclaw.json");
         if (!OperatingSystem.IsWindows())
+        {
             File.SetUnixFileMode(_paths.NetclawConfigPath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            File.Move(_paths.NetclawConfigPath, linkTarget);
+            File.CreateSymbolicLink(_paths.NetclawConfigPath, linkTarget);
+        }
 
         var exception = await Assert.ThrowsAsync<IOException>(() => McpCommand.RunAsync(
             [
@@ -253,7 +258,10 @@ public sealed class McpCommandTests : IDisposable
         Assert.Equal(configBefore, File.ReadAllText(_paths.NetclawConfigPath));
         Assert.Equal(unreadableSecrets, File.ReadAllText(_paths.SecretsPath));
         if (!OperatingSystem.IsWindows())
+        {
+            Assert.Equal(linkTarget, new FileInfo(_paths.NetclawConfigPath).LinkTarget);
             Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(_paths.NetclawConfigPath));
+        }
     }
 
     // ── Fail-closed defaults for new MCP servers ──

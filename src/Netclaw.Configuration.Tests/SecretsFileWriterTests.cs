@@ -50,6 +50,69 @@ public sealed class SecretsFileWriterTests : IDisposable
         Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, mode);
     }
 
+    // An operator can keep secrets.json in another folder and link to it. A save must change that file, not detach it.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_save_through_a_symbolic_link_changes_the_target_and_keeps_the_link(bool update)
+    {
+        if (OperatingSystem.IsWindows())
+            return; // a symbolic link needs a privilege there
+
+        var target = LinkTheSecretsFile("""{"Slack": {"BotToken": "old"}}""");
+
+        if (update)
+        {
+            SecretsFileWriter.Update<object?>(_secretsPath, (root, _) =>
+            {
+                root["Slack"]!["BotToken"] = "new";
+                return (root, null);
+            }, new NullSecretsProtector(), cancellationToken: TestContext.Current.CancellationToken);
+        }
+        else
+        {
+            SecretsFileWriter.Write(_secretsPath, """{"Slack": {"BotToken": "new"}}""", new NullSecretsProtector());
+        }
+
+        Assert.Equal(target, new FileInfo(_secretsPath).LinkTarget);
+        Assert.Equal("new", JsonNode.Parse(File.ReadAllText(target))!["Slack"]!["BotToken"]!.GetValue<string>());
+        Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(target));
+        Assert.Equal([target], Directory.GetFiles(Path.GetDirectoryName(target)!));
+    }
+
+    // For example a secret that a container mounts read-only. The save replaces the link, as it does for netclaw.json.
+    [Fact]
+    public void A_save_replaces_a_symbolic_link_to_a_folder_that_is_read_only()
+    {
+        if (OperatingSystem.IsWindows() || Environment.UserName == "root")
+            return; // needs POSIX permissions and a non-root user
+
+        var target = LinkTheSecretsFile("""{"key": "old"}""");
+        var folder = Path.GetDirectoryName(target)!;
+        File.SetUnixFileMode(folder, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+        try
+        {
+            SecretsFileWriter.Write(_secretsPath, """{"key": "new"}""", new NullSecretsProtector());
+        }
+        finally
+        {
+            File.SetUnixFileMode(folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+
+        Assert.Null(new FileInfo(_secretsPath).LinkTarget);
+        Assert.Contains("new", File.ReadAllText(_secretsPath), StringComparison.Ordinal);
+        Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(_secretsPath));
+        Assert.Contains("old", File.ReadAllText(target), StringComparison.Ordinal);
+    }
+
+    private string LinkTheSecretsFile(string json)
+    {
+        var target = Path.Combine(Directory.CreateDirectory(Path.Combine(_dir.Path, "dotfiles")).FullName, "netclaw-secrets.json");
+        File.WriteAllText(target, json);
+        File.CreateSymbolicLink(_secretsPath, target);
+        return target;
+    }
+
     [Fact]
     public void Write_creates_parent_directories()
     {

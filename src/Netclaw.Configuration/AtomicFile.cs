@@ -109,6 +109,40 @@ public static class AtomicFile
         }
     }
 
+    /// <summary>
+    /// Calls <paramref name="write"/> with the file that <paramref name="path"/> means. A symbolic link is followed,
+    /// so the file it points at is rewritten and the link stays a link. When the target cannot take a new file, see
+    /// <see cref="CanReplaceLink"/>, the link itself is replaced. Any other write error is thrown: a replaced link
+    /// is detached from its file, and a full disk is no reason for that.
+    /// </summary>
+    public static void WriteThroughLink(string path, Action<string> write)
+    {
+        ArgumentNullException.ThrowIfNull(write);
+
+        var info = new FileInfo(path);
+        var target = info.LinkTarget is null ? path : info.ResolveLinkTarget(returnFinalTarget: true)?.FullName ?? path;
+        try
+        {
+            write(target);
+        }
+        catch (Exception ex) when (target != path && CanReplaceLink(ex))
+        {
+            write(path);
+        }
+    }
+
+    // .NET on Unix puts the errno in IOException.HResult. These values are the same on Linux and macOS.
+    private const int BusyErrno = 16;
+    private const int ReadOnlyFileSystemErrno = 30;
+
+    /// <summary>
+    /// True for the write errors that mean the link's target cannot take the file: permission
+    /// denied, a read-only file system, or a busy file (a single-file bind mount).
+    /// </summary>
+    public static bool CanReplaceLink(Exception ex)
+        => ex is UnauthorizedAccessException
+           || (ex is IOException { HResult: BusyErrno or ReadOnlyFileSystemErrno } && !OperatingSystem.IsWindows());
+
     // Deletes a leftover temp file, returning whether it succeeded. The expected IO/access failures
     // are turned into a false result rather than propagating, so a failed cleanup never masks a more
     // important exception that is already in flight at the call site.
