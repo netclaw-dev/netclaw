@@ -67,17 +67,6 @@ public sealed class ReminderCliEndedOneShotTests : IAsyncDisposable
                 ["Ended"] = ended
             });
 
-    private static ReminderCancelledResponse Cancelled(bool found, object? alreadyEnded = null, bool deleted = false)
-    {
-        // Pass only what the case needs, so a case that needs no new member does not depend on one.
-        var named = new Dictionary<string, object?> { ["Id"] = new ReminderId("check-pr-42"), ["Found"] = found };
-        if (alreadyEnded is not null)
-            named["AlreadyEnded"] = alreadyEnded;
-        if (deleted)
-            named["Deleted"] = true;
-        return (ReminderCancelledResponse)ReminderEndedProtocol.Construct(typeof(ReminderCancelledResponse), named);
-    }
-
     [Fact]
     public async Task Show_of_an_ended_oneshot_exits_1_and_names_the_end_and_the_purge_time()
     {
@@ -130,11 +119,12 @@ public sealed class ReminderCliEndedOneShotTests : IAsyncDisposable
     {
         await using var app = await StartDaemonAsync();
 
-        _answers.Cancel = Cancelled(found: true, deleted: true);
+        var id = new ReminderId("check-pr-42");
+        _answers.Cancel = new ReminderCancelledResponse.Deleted(id);
         var oneShot = await RunAsync(app, "reminder", "cancel", "check-pr-42");
-        _answers.Cancel = Cancelled(found: true);
+        _answers.Cancel = new ReminderCancelledResponse.Disabled(id);
         var recurring = await RunAsync(app, "reminder", "cancel", "check-pr-42");
-        _answers.Cancel = Cancelled(found: true, alreadyEnded: Ended("Completed"));
+        _answers.Cancel = new ReminderCancelledResponse.AlreadyEnded(id, (ReminderEndedInfo)Ended("Completed"));
         var ended = await RunAsync(app, "reminder", "cancel", "check-pr-42");
 
         Assert.True(oneShot.ExitCode == 0, oneShot.Stderr);
@@ -219,7 +209,7 @@ public sealed class ReminderCliEndedOneShotTests : IAsyncDisposable
             Receive<GetReminderCommand>(_ => Sender.Tell(answers.Get ?? new GetReminderResponse(null)));
             Receive<GetReminderStatusQuery>(_ => Sender.Tell(answers.Status!));
             Receive<CancelReminderCommand>(command =>
-                Sender.Tell(answers.Cancel ?? new ReminderCancelledResponse(command.Id, Found: false)));
+                Sender.Tell(answers.Cancel ?? new ReminderCancelledResponse.NotFound(command.Id)));
         }
     }
 

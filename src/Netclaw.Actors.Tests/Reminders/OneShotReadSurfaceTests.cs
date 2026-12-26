@@ -206,8 +206,8 @@ public sealed class OneShotReadSurfaceTests : OneShotReminderTestBase
 
         var cancelled = await CancelAsync(definition.Id, TeamCaller);
 
-        Assert.True(cancelled.Found);
-        var ended = ReminderEndedProtocol.ReadEnded(cancelled, "AlreadyEnded");
+        var alreadyEnded = Assert.IsType<ReminderCancelledResponse.AlreadyEnded>(cancelled);
+        var ended = ReminderEndedProtocol.ReadEnded(alreadyEnded, "Ended");
         Assert.NotNull(ended);
         Assert.Equal("Completed", ended.Outcome);
         Assert.Equal(endedAt.ToUnixTimeMilliseconds(), ended.EndedAt.ToUnixTimeMilliseconds());
@@ -225,7 +225,7 @@ public sealed class OneShotReadSurfaceTests : OneShotReminderTestBase
         var cancelled = await CancelAsync(definition.Id, TeamCaller);
         var unknown = await CancelAsync(new ReminderId("never-existed"), TeamCaller);
 
-        Assert.False(cancelled.Found);
+        Assert.IsType<ReminderCancelledResponse.NotFound>(cancelled);
         Assert.Equal(unknown with { Id = definition.Id }, cancelled);
         Assert.True(TombstoneExists(definition.Id));
     }

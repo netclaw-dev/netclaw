@@ -256,7 +256,7 @@ public sealed class OneShotEndOutcomeTests : OneShotReminderTestBase
 
         var cancelled = await CancelAsync(definition.Id, TeamCaller);
 
-        Assert.True(cancelled.Found);
+        Assert.IsType<ReminderCancelledResponse.Deleted>(cancelled);
         await AssertEndedAsync(definition, "Cancelled");
         Assert.Null(Text(RequireTombstone(definition.Id), "instructions"));
         Advance(FirstFireDelay);
@@ -274,7 +274,7 @@ public sealed class OneShotEndOutcomeTests : OneShotReminderTestBase
 
         var cancelled = await CancelAsync(definition.Id, TeamCaller);
 
-        Assert.True(cancelled.Found);
+        Assert.IsType<ReminderCancelledResponse.Disabled>(cancelled);
         var stored = Definitions.Get(definition.Id);
         Assert.NotNull(stored);
         Assert.False(stored.Enabled);
@@ -431,8 +431,9 @@ public sealed class OneShotEndOutcomeTests : OneShotReminderTestBase
         await ScheduleAsync(definition);
         Directory.CreateDirectory(Path.Combine(EndedDirectory, $"{Uri.EscapeDataString(definition.Id.Value)}.json.tmp"));
 
-        await CancelAsync(definition.Id, TeamCaller);
+        var cancelled = await CancelAsync(definition.Id, TeamCaller);
 
+        Assert.IsType<ReminderCancelledResponse.NotCancelled>(cancelled);
         var stored = Definitions.Get(definition.Id);
         Assert.NotNull(stored);
         Assert.True(stored.Enabled, "A cancel must not change the definition when the tombstone cannot be written.");

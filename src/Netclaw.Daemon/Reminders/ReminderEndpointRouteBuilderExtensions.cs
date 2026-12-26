@@ -235,18 +235,19 @@ public static class ReminderEndpointRouteBuilderExtensions
                 new CancelReminderCommand(reminderId, authorization),
                 TimeSpan.FromSeconds(10), ct);
 
-            if (response.ErrorMessage is { } failure)
-                return TypedResults.Problem(detail: failure, statusCode: StatusCodes.Status500InternalServerError);
-
-            if (response.AlreadyEnded is { } alreadyEnded)
-                return TypedResults.Ok(new ReminderMessageResponse(alreadyEnded.DescribeAlreadyEnded(reminderId)));
-
-            if (!response.Found)
-                return TypedResults.NotFound(new ReminderErrorResponse($"Reminder '{id}' not found."));
-
-            return TypedResults.Ok(new ReminderMessageResponse(response.Deleted
-                ? $"Reminder '{id}' cancelled and deleted."
-                : $"Reminder '{id}' cancelled (disabled)."));
+            return response switch
+            {
+                ReminderCancelledResponse.NotCancelled notCancelled =>
+                    TypedResults.Problem(detail: notCancelled.Reason, statusCode: StatusCodes.Status500InternalServerError),
+                ReminderCancelledResponse.AlreadyEnded alreadyEnded =>
+                    TypedResults.Ok(new ReminderMessageResponse(alreadyEnded.Ended.DescribeAlreadyEnded(reminderId))),
+                ReminderCancelledResponse.NotFound =>
+                    TypedResults.NotFound(new ReminderErrorResponse($"Reminder '{id}' not found.")),
+                ReminderCancelledResponse.Deleted =>
+                    TypedResults.Ok(new ReminderMessageResponse($"Reminder '{id}' cancelled and deleted.")),
+                ReminderCancelledResponse.Disabled =>
+                    TypedResults.Ok(new ReminderMessageResponse($"Reminder '{id}' cancelled (disabled).")),
+            };
         })
         .WithName("DeleteReminder")
         .WithSummary("Cancel a reminder (a one-shot is deleted, a recurring reminder is disabled), or permanently delete it with ?permanent=true.");

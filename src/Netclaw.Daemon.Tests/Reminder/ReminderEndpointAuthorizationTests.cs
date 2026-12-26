@@ -639,7 +639,7 @@ public sealed class ReminderEndpointAuthorizationTests : IAsyncDisposable
             Receive<CancelReminderCommand>(cmd =>
             {
                 sink.Record(cmd);
-                Sender.Tell(new ReminderCancelledResponse(cmd.Id, Found: false));
+                Sender.Tell(new ReminderCancelledResponse.NotFound(cmd.Id));
             });
 
             Receive<GetReminderCommand>(cmd =>

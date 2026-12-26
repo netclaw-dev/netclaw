@@ -478,17 +478,26 @@ public static partial class ReminderProtocol
         public sealed record Rejected(ReminderId Id, string Title, ReminderSaveError Error, string Reason) : ReminderSavedResponse(Id, Title);
     }
 
-    /// <param name="Id">The reminder id.</param>
-    /// <param name="Found">False for an unknown id and for an id outside the caller's audience.</param>
-    /// <param name="AlreadyEnded">Set when the id is an ended one-shot in the caller's audience. Nothing changed.</param>
-    /// <param name="ErrorMessage">Set when the cancel could not finish. The reminder is unchanged.</param>
-    /// <param name="Deleted">True when this cancel ended a one-shot. False when it disabled a recurring reminder.</param>
-    public sealed record ReminderCancelledResponse(
-        ReminderId Id,
-        bool Found,
-        ReminderEndedInfo? AlreadyEnded = null,
-        string? ErrorMessage = null,
-        bool Deleted = false) : IReminderResponse, INoSerializationVerificationNeeded;
+    /// <summary>The reply to <see cref="CancelReminderCommand"/>.</summary>
+    public closed record ReminderCancelledResponse(ReminderId Id) : IReminderResponse, INoSerializationVerificationNeeded
+    {
+        /// <summary>No reminder that the caller can see has this id. This is the reply for an unknown id and for
+        /// an id outside the caller's audience, so the reply does not disclose that the reminder exists.</summary>
+        public sealed record NotFound(ReminderId Id) : ReminderCancelledResponse(Id);
+
+        /// <summary>The id is an ended one-shot in the caller's audience. The cancel did not change its outcome.</summary>
+        public sealed record AlreadyEnded(ReminderId Id, ReminderEndedInfo Ended) : ReminderCancelledResponse(Id);
+
+        /// <summary>The cancel disabled a recurring reminder. The definition and the history stay.</summary>
+        public sealed record Disabled(ReminderId Id) : ReminderCancelledResponse(Id);
+
+        /// <summary>The cancel ended a one-shot and deleted its definition.</summary>
+        public sealed record Deleted(ReminderId Id) : ReminderCancelledResponse(Id);
+
+        /// <summary>The cancel could not finish. The reminder did not change.</summary>
+        public sealed record NotCancelled(ReminderId Id, string Reason) : ReminderCancelledResponse(Id);
+    }
+
     public sealed record ReminderDeletedResponse(ReminderId Id, bool Found) : IReminderResponse, INoSerializationVerificationNeeded;
 
     /// <summary>The reply to <see cref="DisableReminderCommand"/>.</summary>

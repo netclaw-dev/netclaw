@@ -82,7 +82,7 @@ public sealed class OneShotSettlementTests : OneShotReminderTestBase
     {
         var (definition, run) = await StartHeldRunAsync("ci-poll");
         var cancelled = await CancelAsync(definition.Id, TeamCaller);
-        Assert.True(cancelled.Found);
+        Assert.IsType<ReminderCancelledResponse.Deleted>(cancelled);
         RequireTombstone(definition.Id);
         var cancelledTombstone = await File.ReadAllTextAsync(
             TombstonePath(definition.Id), TestContext.Current.CancellationToken);

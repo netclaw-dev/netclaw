@@ -426,8 +426,8 @@ public sealed partial class ReminderManagerActor : ReceiveActor, IWithTimers
             if (endedTombstone is not null && CanAccessAudience(cmd.Authorization, endedTombstone.Audience))
             {
                 _log.Info("Cancel reminder '{0}': already ended ({1})", cmd.Id.Value, endedTombstone.Outcome);
-                replyTo.Tell(new ReminderCancelledResponse(
-                    cmd.Id, Found: true, AlreadyEnded: ToEndedInfo(endedTombstone, includeInstructions: false)));
+                replyTo.Tell(new ReminderCancelledResponse.AlreadyEnded(
+                    cmd.Id, ToEndedInfo(endedTombstone, includeInstructions: false)));
                 return;
             }
 
@@ -435,7 +435,7 @@ public sealed partial class ReminderManagerActor : ReceiveActor, IWithTimers
                 LogAudienceDenied("cancel", cmd.Id, endedTombstone.Audience, cmd.Authorization);
 
             _log.Info("Cancel reminder '{0}': not found", cmd.Id.Value);
-            replyTo.Tell(new ReminderCancelledResponse(cmd.Id, Found: false));
+            replyTo.Tell(new ReminderCancelledResponse.NotFound(cmd.Id));
             return;
         }
 
@@ -443,7 +443,7 @@ public sealed partial class ReminderManagerActor : ReceiveActor, IWithTimers
         {
             LogAudienceDenied("cancel", cmd.Id, target.Audience, cmd.Authorization);
             _log.Info("Cancel reminder '{0}': not found", cmd.Id.Value);
-            replyTo.Tell(new ReminderCancelledResponse(cmd.Id, Found: false));
+            replyTo.Tell(new ReminderCancelledResponse.NotFound(cmd.Id));
             return;
         }
 
@@ -453,10 +453,15 @@ public sealed partial class ReminderManagerActor : ReceiveActor, IWithTimers
             return;
         }
 
-        var disabled = await DisableReminderInternalAsync(cmd.Id) is DisableReminderResponse.Disabled;
+        ReminderCancelledResponse response = await DisableReminderInternalAsync(cmd.Id) switch
+        {
+            DisableReminderResponse.Disabled => new ReminderCancelledResponse.Disabled(cmd.Id),
+            DisableReminderResponse.NotFound => new ReminderCancelledResponse.NotFound(cmd.Id),
+        };
 
-        _log.Info("Cancel reminder '{0}': {1}", cmd.Id.Value, disabled ? "disabled" : "not found");
-        replyTo.Tell(new ReminderCancelledResponse(cmd.Id, Found: disabled));
+        _log.Info("Cancel reminder '{0}': {1}", cmd.Id.Value,
+            response is ReminderCancelledResponse.Disabled ? "disabled" : "not found");
+        replyTo.Tell(response);
     }
 
     /// <summary>
@@ -471,8 +476,8 @@ public sealed partial class ReminderManagerActor : ReceiveActor, IWithTimers
         {
             await FinishEndedOneShotAsync(target, new EnvelopeAction.None());
             _log.Info("Cancel reminder '{0}': already ended ({1})", target.Id.Value, existingTombstone.Outcome);
-            return new ReminderCancelledResponse(
-                target.Id, Found: true, AlreadyEnded: ToEndedInfo(existingTombstone, includeInstructions: false));
+            return new ReminderCancelledResponse.AlreadyEnded(
+                target.Id, ToEndedInfo(existingTombstone, includeInstructions: false));
         }
 
         var ended = await EndOneShotAsync(
@@ -483,14 +488,13 @@ public sealed partial class ReminderManagerActor : ReceiveActor, IWithTimers
             new EnvelopeAction.None());
         if (!ended)
         {
-            return new ReminderCancelledResponse(
+            return new ReminderCancelledResponse.NotCancelled(
                 target.Id,
-                Found: true,
-                ErrorMessage: $"Reminder '{target.Id.Value}' was not cancelled. Netclaw could not write the end record. The reminder did not change.");
+                Reason: $"Reminder '{target.Id.Value}' was not cancelled. Netclaw could not write the end record. The reminder did not change.");
         }
 
         _log.Info("Cancel reminder '{0}': cancelled and deleted", target.Id.Value);
-        return new ReminderCancelledResponse(target.Id, Found: true, Deleted: true);
+        return new ReminderCancelledResponse.Deleted(target.Id);
     }
 
     private async Task HandlePermanentDeleteAsync(DeleteReminderCommand cmd)
