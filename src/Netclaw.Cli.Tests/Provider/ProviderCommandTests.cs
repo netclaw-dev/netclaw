@@ -834,6 +834,75 @@ public sealed class ProviderCommandTests : IDisposable
         Assert.False(noneSecrets.RootElement.GetProperty("Providers").TryGetProperty("local", out _));
     }
 
+    // The credentials screen has the same rule: a new key replaces the old key and the sign-in, and nothing else.
+    // The other secrets of another provider type are of no use to the new one.
+    [Theory]
+    [InlineData("openai-compatible", "sk-new", "ApiKey,VendorOptions")]
+    [InlineData("openai-compatible", null, "VendorOptions")]
+    [InlineData("openrouter", "sk-new", "ApiKey")]
+    public async Task Add_OverAProvider_KeepsItsOtherSecrets(string type, string? apiKey, string expectedSecrets)
+    {
+        WriteConfig(new Dictionary<string, object>
+        {
+            ["Providers"] = new Dictionary<string, object>
+            {
+                ["my-vllm"] = new Dictionary<string, object> { ["Type"] = "openai-compatible", ["Endpoint"] = "https://gateway.example.test/v1" }
+            }
+        });
+        WriteSecrets(new Dictionary<string, object>
+        {
+            ["Providers"] = new Dictionary<string, object>
+            {
+                ["my-vllm"] = new Dictionary<string, object>
+                {
+                    ["ApiKey"] = "sk-old",
+                    ["OAuthAccessToken"] = "old-sign-in",
+                    ["OAuthRefreshToken"] = "old-refresh",
+                    ["OAuthAccountId"] = "old-account",
+                    ["OAuthTokenExpiry"] = "2026-06-01T00:00:00.0000000+00:00",
+                    ["VendorOptions"] = new Dictionary<string, object> { ["Tenant"] = "kept" }
+                }
+            }
+        });
+        string[] key = apiKey is null ? [] : ["--api-key", apiKey];
+
+        Assert.Equal(0, await ProviderCommand.RunAsync(
+            ["provider", "add", "my-vllm", type, "--endpoint", "https://gateway.example.test/v1", .. key], _paths, output: _output));
+
+        using var secrets = ReadConfigFile(_paths.SecretsPath);
+        var stored = secrets.RootElement.GetProperty("Providers").GetProperty("my-vllm");
+        Assert.Equal(expectedSecrets.Split(','), stored.EnumerateObject().Select(static secret => secret.Name).Order());
+        if (stored.TryGetProperty("VendorOptions", out var vendorOptions))
+            Assert.Equal("kept", ConfigFileHelper.DecryptIfEncrypted(_paths, vendorOptions.GetProperty("Tenant").GetString()));
+
+        Assert.Equal(apiKey, ProviderCommand.LoadProviders(_paths)["my-vllm"].ApiKey?.Value);
+    }
+
+    // The daemon reads no secret from this entry, so there is nothing to keep.
+    [Fact]
+    public async Task Add_OverSecretsThatAreText_ReplacesThem()
+    {
+        File.WriteAllText(_paths.SecretsPath, """{ "Providers": { "my-vllm": "text" } }""");
+
+        Assert.Equal(0, await ProviderCommand.RunAsync(
+            ["provider", "add", "my-vllm", "openai-compatible", "--endpoint", "https://gateway.example.test/v1", "--api-key", "sk-new"], _paths, output: _output));
+
+        Assert.Equal("sk-new", ProviderCommand.LoadProviders(_paths)["my-vllm"].ApiKey?.Value);
+    }
+
+    // The key files can be lost. Then this command is the repair, so a secret that nobody can read must not stop it.
+    [Fact]
+    public async Task Add_WithSecretsThatCannotBeDecrypted_SavesTheNewKey()
+    {
+        File.WriteAllText(_paths.SecretsPath, """{ "Providers": { "my-vllm": { "ApiKey": "ENC:lost" } }, "Slack": { "BotToken": "ENC:lost" } }""");
+
+        Assert.Equal(0, await ProviderCommand.RunAsync(
+            ["provider", "add", "my-vllm", "openai-compatible", "--endpoint", "https://gateway.example.test/v1", "--api-key", "sk-new"], _paths, output: _output));
+
+        Assert.Equal("sk-new", ProviderCommand.LoadProviders(_paths)["my-vllm"].ApiKey?.Value);
+        Assert.Contains("\"BotToken\": \"ENC:lost\"", File.ReadAllText(_paths.SecretsPath), StringComparison.Ordinal);
+    }
+
     [Fact]
     public void LoadProviders_LegacyOpenAiCompatibleApiKey_SelectsApiKeyAuth()
     {
