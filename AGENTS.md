@@ -357,6 +357,33 @@ each other. Otherwise, open one PR.
   callers; a type genuinely belongs in a different namespace or
   assembly; circular-include relief in generated code.
 
+## Typed Decision Rule
+
+Make an illegal state impossible to construct. The bar is fewer legal states,
+not fewer lines.
+
+- A result with more than two outcomes, or with data that only one outcome
+  holds, is a `closed record` family. Each case holds only the data that is
+  valid for it. Do not use a `Success` or `Found` flag beside nullable members,
+  null for an error, a tuple, or an enum beside members that some values ignore.
+- Read a closed family with a `switch` expression that has no discard arm. The
+  compiler does not check a `switch` statement for a missing case.
+- Do not select behavior from display text. Carry a typed fact. Do not test the
+  start or the content of a message, a description, or a tool result.
+- The state of a flow in progress is one closed family that names its subject.
+  Do not use a group of flags and leftover fields.
+- Put a decision in a pure static function: state and input in, closed result
+  out. Prove it with a table test. Keep one or two hosted tests for the wiring.
+- A production member that only tests call is dead code. A test drives the
+  entry point that production uses.
+- A persisted or wire type keeps its bytes. Change the C# shape only when the
+  old bytes still load.
+- Add no generic decider framework. Do not merge two security checks to remove
+  duplication.
+
+See [docs/architecture/typed-decisions.md](docs/architecture/typed-decisions.md)
+for the current examples, the recipes, and the known gaps.
+
 ## Testing Guidelines
 
 - Do not write tests for trivial code — string formatting, simple concatenation,
