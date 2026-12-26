@@ -6,6 +6,7 @@
 using Akka.Actor;
 using Akka.Event;
 using Netclaw.Actors.Channels;
+using Netclaw.Actors.Hosting;
 using Netclaw.Actors.Protocol;
 using Netclaw.Channels.Telemetry;
 using Netclaw.Configuration;
@@ -60,6 +61,7 @@ public abstract class ChannelConversationActor<TMessage> : ReceiveActor
 {
     private const int MaxInboundTextLength = 4000;
     private readonly string _channelDisplayName;
+    private readonly StoppableChildren _bindings = new(Context);
 
     protected ChannelConversationActor(
         ChannelType channelType,
@@ -75,11 +77,22 @@ public abstract class ChannelConversationActor<TMessage> : ReceiveActor
             .WithContext(_channelDisplayName + "ChannelId", channelIdValue);
 
         Receive<TMessage>(HandleGatewayMessage);
+        Receive<StopRequest>(_ => _bindings.Grant(Sender));
+        Receive<StopWithdrawn>(_ => _bindings.Release(Sender));
         Receive<Terminated>(msg =>
         {
             Log.Debug("Session binding stopped: {0}", msg.ActorRef.Path.Name);
+            _bindings.Release(msg.ActorRef);
+            if (!Context.GetChildren().Any())
+                Context.Parent.Tell(StopRequest.Instance);
+        });
+        Receive<StopGranted>(_ =>
+        {
             if (Context.GetChildren().Any())
+            {
+                Context.Parent.Tell(StopWithdrawn.Instance);
                 return;
+            }
 
             Log.Info("Last session binding stopped; stopping conversation actor");
             Context.Stop(Self);
@@ -141,8 +154,7 @@ public abstract class ChannelConversationActor<TMessage> : ReceiveActor
         // --- Routing policy ---
         var threadKey = ThreadKeyOf(message);
         var actorName = BindingActorName(ChannelIdValue, threadKey);
-        var existingBinding = Context.Child(actorName);
-        var threadExists = !existingBinding.IsNobody();
+        var threadExists = !Context.Child(actorName).IsNobody();
 
         var verdict = EvaluateRouting(message, threadExists);
 
@@ -189,10 +201,6 @@ public abstract class ChannelConversationActor<TMessage> : ReceiveActor
 
         // --- Build session and forward ---
         var sessionId = BuildSessionId(threadKey);
-        var sessionBinding = threadExists
-            ? existingBinding
-            : GetOrCreateSessionBinding(ChannelIdValue, threadKey, () => CreateSessionBindingProps(sessionId, message));
-
         var turnId = string.IsNullOrWhiteSpace(eventId)
             ? IdGen.ShortId()
             : eventId;
@@ -208,7 +216,8 @@ public abstract class ChannelConversationActor<TMessage> : ReceiveActor
             normalizedText.Length);
 
         Telemetry.RecordEventRouted("message");
-        sessionBinding.Forward(CreateThreadInbound(sessionId, message, aclDecision, normalizedText));
+        ForwardToSessionBinding(ChannelIdValue, threadKey, () => CreateSessionBindingProps(sessionId, message),
+            CreateThreadInbound(sessionId, message, aclDecision, normalizedText));
     }
 
     /// <summary>Builds the deterministic session id (<c>{channelId}/{threadKey}</c>) for a thread key.</summary>
@@ -224,17 +233,19 @@ public abstract class ChannelConversationActor<TMessage> : ReceiveActor
     protected IActorRef GetOrCreateSessionBinding(
         string channelValue,
         string threadKey,
-        Func<Props> propsFactory)
-    {
-        var actorName = BindingActorName(channelValue, threadKey);
-        var existing = Context.Child(actorName);
-        if (!existing.IsNobody())
-            return existing;
+        Func<Props> propsFactory) =>
+        _bindings.GetOrCreate(BindingActorName(channelValue, threadKey), propsFactory);
 
-        var child = Context.ActorOf(propsFactory(), actorName);
-        Context.Watch(child);
-        return child;
-    }
+    /// <summary>
+    /// Forwards <paramref name="message"/> to the session binding child for <paramref name="threadKey"/>. The first
+    /// message creates the child. A message for a binding that stops waits for the next binding.
+    /// </summary>
+    protected void ForwardToSessionBinding(
+        string channelValue,
+        string threadKey,
+        Func<Props> propsFactory,
+        object message) =>
+        _bindings.Forward(BindingActorName(channelValue, threadKey), propsFactory, message);
 
     /// <summary>
     /// Warns and nacks a <see cref="DeliverTrustedSessionTurn"/> whose session id

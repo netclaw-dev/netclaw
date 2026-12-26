@@ -223,7 +223,7 @@ public sealed class MattermostTypingIntegrationTests(
                 .Concat(Source.Never<SessionOutput>())
                 .Via(killSwitch.Flow<SessionOutput>());
             var input = Sink.Ignore<ChannelInput>().MapMaterializedValue(_ => NotUsed.Instance);
-            return Task.FromResult(new MaterializedSession(input, output, killSwitch));
+            return Task.FromResult(new MaterializedSession(input, output, killSwitch, rejoin: () => { }, reportActivated: () => { }));
         }
 
         public Task SendFeedbackAsync(IWithSessionId feedback, CancellationToken ct = default) => Task.CompletedTask;

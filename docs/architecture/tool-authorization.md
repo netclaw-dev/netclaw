@@ -945,6 +945,17 @@ Slack:
   text approval -> scan -> contents -> restart gate -> queue and stale checks -> deferred history -> enqueue
 ```
 
+A click on an approval button has no scan and no queue. It has one gate of its own:
+
+```text
+approval answer (click or text):
+  restart gate closed, and no pipeline or a stopped session -> post the restart notice, reject the answer
+  otherwise -> join the session -> send the answer -> wait for the verdict
+```
+
+`ChannelSessionBindingActor` owns this gate. A session that starts after the restart gate closed gets no drain request.
+It would accept the answer and run the tool while the daemon stops. A live session still gets the answer, because its turn waits for it.
+
 The schematic omits timeout, empty-content, and transport details. Each provider entrypoint preserves those steps and their required order.
 The common actor selects no provider policy through a channel identity check.
 An accepted input keeps its original principal and provenance.

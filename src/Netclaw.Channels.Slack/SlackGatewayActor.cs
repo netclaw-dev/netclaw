@@ -33,28 +33,22 @@ public sealed class SlackGatewayActor : ChannelGatewayActor<SlackChannelId>
                 return;
             }
 
-            var conversation = GetOrCreateConversation(message.ChannelId);
-
             Log.Debug("Routing Slack event {0} to conversation {1}", message.EventId, message.ChannelId);
             ChannelTelemetry.For(ChannelType.Slack).RecordEventRouted(message.Kind.ToString());
-            conversation.Forward(message);
+            ForwardToConversation(message.ChannelId, message);
         });
 
         Receive<StartProactiveThread>(message =>
         {
-            var conversation = GetOrCreateConversation(message.ChannelId);
-
             Log.Debug("Routing proactive thread to conversation {0}", message.ChannelId);
-            conversation.Forward(message);
+            ForwardToConversation(message.ChannelId, message);
         });
 
         Receive<SlackApprovalResponse>(message =>
         {
-            var conversation = GetOrCreateConversation(message.ChannelId);
-
             Log.Info("Routing Slack approval response for channel {0} thread={1} call={2}",
                 message.ChannelId, message.ThreadTs, message.CallId);
-            conversation.Forward(message);
+            ForwardToConversation(message.ChannelId, message);
         });
     }
 
