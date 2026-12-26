@@ -520,6 +520,8 @@ One keyed 500ms actor timer debounces change, create, and rename-into events.
 The actor validates canonical sources, including secrets and environment overlays, before it requests coordinated restart.
 An ordinary config event still triggers validation when the raw bytes match.
 A secret-only event creates no reload signal.
+When `netclaw.json` is a symbolic link, a write to its target gives no event in the config folder.
+The actor then repeats the startup hash check every 5 seconds.
 Invalid candidates retain the current host and report the rejection.
 
 The actor owns its watcher, timer, and one in-flight restart request.
