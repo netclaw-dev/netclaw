@@ -100,10 +100,14 @@ public static partial class SessionProtocol
         /// <summary>The <see cref="FailureCode"/> of a call that authorization refused: policy, hard deny, a consent that nobody could give, or a path rule. An operating system permission error does not carry it.</summary>
         public const string AccessDeniedFailureCode = "access_denied";
 
+        /// <summary>The <see cref="FailureCode"/> of a repeated call that the loop guard refused. The call did not run.</summary>
+        public const string RepeatRefusedFailureCode = "repeat_refused";
+
         /// <summary>
         /// The stable failure code: a preflight rejection code for a call that never ran,
-        /// <see cref="AccessDeniedFailureCode"/> for a call that authorization denied, or null
-        /// after a normal execution.
+        /// <see cref="AccessDeniedFailureCode"/> for a call that authorization denied,
+        /// <see cref="RepeatRefusedFailureCode"/> for a repeat that the loop guard refused, or null
+        /// after an execution. An execution that failed also has a null code.
         /// </summary>
         public string? FailureCode { get; init; }
     }

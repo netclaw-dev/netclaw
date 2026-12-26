@@ -1235,6 +1235,41 @@ public class LlmSessionIntegrationTests : LlmSessionTestBase
     }
 
     [Fact]
+    public async Task Refused_repeat_of_a_failed_notification_does_not_settle_as_delivered()
+    {
+        // Arrange. Rounds 1 and 2 run and fail. The loop guard refuses round 3.
+        const string NotifyTool = "send_channel_message";
+        for (var round = 1; round <= 3; round++)
+        {
+            _fakeChatClient.PlannedResponses.Enqueue(
+            [
+                new FunctionCallContent($"send-{round}", NotifyTool, new Dictionary<string, object?> { ["text"] = "Report" })
+            ]);
+        }
+        _fakeChatClient.PlannedResponses.Enqueue([new TextContent("I could not send the report.")]);
+        _fakeToolExecutor.Results[NotifyTool] = "Error: channel not found";
+        var sessionId = new SessionId("channel-cycle/refused-notification");
+        var subscriber = CreateTestProbe("refused-notification-sub");
+        await JoinAsync(subscriber, sessionId, OutputFilter.TextStreaming | OutputFilter.ToolCalls);
+
+        // Act
+        var outputs = await SendAndCollectTurnAsync(
+            ActorRegistry.Get<SessionManagerActorKey>(), subscriber, sessionId, "Send the report.");
+        var accumulator = new ExecutionOutputAccumulator(new ToolName(NotifyTool));
+        foreach (var output in outputs.OfType<SessionOutput>())
+            accumulator.ProcessOutput(output);
+
+        // Assert
+        Assert.Equal(2, _fakeToolExecutor.CallCount);
+        var results = outputs.OfType<ToolResultOutput>().ToList();
+        Assert.Equal(3, results.Count);
+        Assert.StartsWith(ToolCycleMessages.Correction, results[2].Result, StringComparison.Ordinal);
+        Assert.Equal(
+            "Error: channel not found",
+            accumulator.BuildNotifyFailureMessage(requiresChannelDelivery: true, deliveryRequired: true));
+    }
+
+    [Fact]
     public async Task Parallel_cycle_correction_preserves_every_call_result_pair()
     {
         // Arrange

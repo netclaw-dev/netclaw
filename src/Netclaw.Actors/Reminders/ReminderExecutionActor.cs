@@ -567,9 +567,10 @@ internal sealed class ReminderExecutionActor : ReceiveActor, IWithTimers
                         _definition.Delivery.Kind == DeliveryKind.Channel,
                         _definition.DeliveryRequired);
                     // A denial is not a failure: it is deterministic, so a retry cannot help, and the model may
-                    // have finished another way. A delivery failure still is one, and is retried as before.
+                    // have finished another way. A delivery failure still is one, and is retried as before. A denied
+                    // notification is a denial: nothing was sent, but the retry would get the same denial.
                     var deniedMessage = _accumulator.DeniedCallMessage;
-                    var success = notifyFailureMessage is null;
+                    var success = notifyFailureMessage is null || _accumulator.NotifyDenied;
                     var failureMessage = success ? deniedMessage : notifyFailureMessage;
                     _log.Info(
                         $"ReminderExecution Completed: execution_id={_executionId} reminder_id={_definition.Id} title={_definition.Title} success={success} tool_denied={deniedMessage is not null} output_length={result.Length} notify_attempted={_accumulator.NotifyAttempted} notify_failed={_accumulator.NotifyFailed} dispatched_at={_dispatchedAt} completed_at={_timeProvider.GetUtcNow()}");

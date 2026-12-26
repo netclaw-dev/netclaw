@@ -505,7 +505,8 @@ internal sealed class SessionToolExecutionPipeline
             {
                 Role = Protocol.ChatRole.Tool, ToolCallId = new ToolCallId(tc.CallId),
                 Name = tc.Name, Content = ToolCycleMessages.Correction
-            }, [], authorizationAttemptId, Receipt: correction);
+            }, [], authorizationAttemptId,
+                FailureCode: SessionProtocol.ToolResultOutput.RepeatRefusedFailureCode, Receipt: correction);
         }
         var meta = interpretation.Meta;
         tc = interpretation.Cleaned;

@@ -333,6 +333,36 @@ public class ReminderExecutionActorTests : TestKit, IAsyncDisposable
     }
 
     [Fact]
+    public async Task Execution_with_a_denied_notification_is_recorded_as_denied_and_not_retried()
+    {
+        // The message was not sent. A denial is deterministic, so the run settles as denied and not as failed.
+        var pipeline = new ScriptedSessionPipeline(sessionId =>
+        [
+            new ToolResultOutput
+            {
+                SessionId = sessionId,
+                CallId = new Netclaw.Tools.ToolCallId("call-denied-send"),
+                ToolName = new Netclaw.Tools.ToolName("send_channel_message"),
+                Result = "Tool access denied: approval_required_unattended",
+                FailureCode = ToolResultOutput.AccessDeniedFailureCode
+            },
+            new TurnCompleted { SessionId = sessionId, TurnNumber = new Netclaw.Actors.Protocol.TurnNumber(1), OpenChildRunIds = [] }
+        ]);
+
+        var definition = CreateDefinition("denied-notification");
+        var probe = CreateTestProbe();
+        Sys.ActorOf(
+            Props.Create(() => new ParentProxy(probe.Ref, definition, pipeline, _historyStore)),
+            "exec-denied-notification");
+
+        var completed = await probe.ExpectMsgAsync<ReminderExecutionCompleted>(TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.True(completed.Success);
+        Assert.Equal("denied", completed.History.Status);
+        Assert.Contains("Tool call denied (send_channel_message)", completed.ErrorMessage);
+    }
+
+    [Fact]
     public async Task Execution_that_recovers_after_a_denied_call_is_still_marked_denied()
     {
         // The rule: any denied tool call marks the run, even when the model finished the task another way.
