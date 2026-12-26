@@ -2,6 +2,7 @@
   "stryker-config": {
     "project": "Netclaw.Security.csproj",
     "configuration": "Release",
+    "language-version": "Preview",
     "coverage-analysis": "off",
     "reporters": [
       "progress",
