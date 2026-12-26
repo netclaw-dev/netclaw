@@ -561,4 +561,35 @@ public sealed class OneShotRetriesExhaustedTests : OneShotReminderTestBase
         Assert.Equal(DefaultPrompt, Text(tombstone, "instructions"));
         Assert.Single(Alerts.Alerts, a => a.Type == "reminder.auto_disabled");
     }
+
+    // The next occurrence of the series is one hour away, so the three attempts fit before it and
+    // Akka.Reminders replies Failed, not Expired. A failed occurrence stops a series below the threshold.
+    [Fact]
+    public async Task Series_is_disabled_when_akka_reminders_runs_out_of_attempts()
+    {
+        Assert.True(MaxDeliveryAttempts < ReminderManagerActor.FailurePauseThreshold);
+        await DrainStartupAsync();
+        Pipeline.Mode = RunMode.Fail;
+        var interval = TimeSpan.FromHours(1);
+        var definition = NewInterval("exhausted-series", interval);
+        await ScheduleAsync(definition);
+
+        // A saved interval reminder first fires one interval after the save. The retries follow
+        // 60 and 180 seconds after that fire.
+        var attempt = 0;
+        foreach (var step in new[] { interval, TimeSpan.FromSeconds(60), TimeSpan.FromSeconds(120) })
+        {
+            Advance(step);
+            await AwaitSettledRunAsync(definition.Id, ++attempt);
+        }
+
+        var stored = Definitions.Get(definition.Id);
+        Assert.NotNull(stored);
+        Assert.False(stored.Enabled, "The series is still enabled after Akka.Reminders gave up on the occurrence.");
+        Assert.Equal(ReminderTerminalOutcome.Failed, stored.TerminalOutcome);
+        Assert.Equal(MaxDeliveryAttempts, stored.ConsecutiveFailures);
+        Assert.False(await IsScheduledAsync(definition.Id));
+        Assert.False(TombstoneExists(definition.Id));
+        Assert.Single(Alerts.Alerts, a => a.Type == "reminder.auto_disabled");
+    }
 }

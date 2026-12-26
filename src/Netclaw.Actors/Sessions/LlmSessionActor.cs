@@ -89,6 +89,10 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
 
     // Per-turn transient counters (tool budget, duplicate detection, empty-response retries)
     private readonly TurnStateTracker _turnState = new();
+    // The tool guard resets before the final reply. These counts cover the whole turn.
+    private long _turnModelRequests;
+    private long _turnToolCalls;
+    private string _turnOrigin = "unknown";
 
     // The check-in rule: a model request that asks for an update during a silent turn, then one without tools.
     // Actor-local.
@@ -742,6 +746,7 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
         var response = msg.Response;
         var lastMessage = response.Messages[^1];
         var analysis = LlmResponseClassifier.Analyze(lastMessage);
+        _turnToolCalls += analysis.ToolCalls.Count;
 
         _log.Debug(
             "LLM response content breakdown: text={TextChars}ch thinking={ThinkingChars}ch toolCalls={ToolCallCount} finishReason={FinishReason}",
@@ -1356,13 +1361,12 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
             CompletePassivation();
         });
 
-        // No racing message arrived during the post-snapshot grace window — commit the stop.
+        // No racing message arrived during the post-snapshot grace window. A message can still be on its way, so the
+        // parent holds new messages before the session commits the stop.
         Command<PassivationFinalStop>(_ =>
         {
-            if (!_execution.IsCurrentFinalStop(_phase.Current))
-                return;
-            _log.Info("Passivation grace window elapsed, finalizing stop");
-            FinalizePassivation();
+            if (_execution.RequestFinalStop(_phase.Current))
+                Context.Parent.Tell(StopRequest.Instance);
         });
 
         Command<DeliveryFailed>(msg =>
@@ -1419,6 +1423,20 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
             FinalizePassivation();
     }
 
+    // Every phase handles the grant, because a message can abort the passivation after the stop request.
+    private void HandleStopGranted()
+    {
+        if (!_execution.CanStopNow(_phase.Current))
+        {
+            _log.Info("Work arrived after the stop request, the session stays active");
+            Context.Parent.Tell(StopWithdrawn.Instance);
+            return;
+        }
+
+        _log.Info("Passivation grace window elapsed, finalizing stop");
+        FinalizePassivation();
+    }
+
     // Actual termination after the grace window expires. The observer
     // notification is deferred to this point so it never fires for an
     // aborted passivation.
@@ -1435,8 +1453,9 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
 
         if (final.OmissionReason is { } reason)
             _log.Warning("Restart drain cannot resume session {SessionId}: {Reason}.", _sessionId.Value, reason);
-        EmitOutput(new SessionDeactivated { SessionId = _sessionId, TimestampMs = NowMs() });
+        // A binding can report a new session as active as soon as it sees this output, so the observer comes first.
         _lifecycleObserver?.OnSessionDeactivated(_sessionId);
+        EmitOutput(new SessionDeactivated { SessionId = _sessionId, TimestampMs = NowMs() });
         final.ReplyTo?.Tell(new DaemonRestartPrepared(_sessionId, final.Reminder));
         Context.Stop(Self);
     }
@@ -2768,6 +2787,7 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
         // Every phase accepts a late reap reply. The epoch gate protects a newer stop attempt.
         Command<JobReapResolved>(HandleJobReapResolved);
         Command<PrepareForDaemonRestart>(RequestRestartDrain);
+        Command<StopGranted>(_ => HandleStopGranted());
         Command<ToolPipelineStoppedForRestart>(HandleToolPipelineStoppedForRestart);
         Command<RestartModelGraceExpired>(HandleRestartModelGraceExpired);
         Command<RestartChildWaitExpired>(HandleRestartChildWaitExpired);
@@ -2840,6 +2860,7 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
 
         Command<JoinSession>(cmd =>
         {
+            _execution.ObserveJoin(_phase.Current);
             var isReJoin = _subscribers.IsReJoin(cmd.Subscriber, cmd.Filter);
 
             if (!isReJoin)
@@ -3260,6 +3281,12 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
             request.Messages.Count,
             request.Options.Tools?.Count > 0,
             callId);
+        if (_turnModelRequests++ == 0)
+        {
+            _turnOrigin = _input.Authority.Context is { } context
+                ? SessionToolWorkflow.IsAutomation(context.RequesterPrincipal) ? "automation" : "interactive"
+                : "unknown";
+        }
         _execution.AttachModel(callId, SessionLlmInvoker.InvokeAsync(
             _chatClient,
             request.Messages,
@@ -4362,6 +4389,13 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
 
     private void EmitOutput(SessionOutput output, OutputFilter requiredFlag = OutputFilter.None)
     {
+        if (output is TurnCompleted { Outcome: not TurnOutcome.Skipped } turn && _turnModelRequests > 0)
+        {
+            PromptTelemetry.RecordTurn(_turnModelRequests, _turnToolCalls, _turnOrigin, turn.Outcome);
+            _turnModelRequests = 0;
+            _turnToolCalls = 0;
+        }
+
         // Output that the person sees resets the silence of the check-in rule. A Netclaw notice does not.
         if (output is TextOutput { Notice: false } or FileOutput or ToolInteractionRequest
             || output is TextDeltaOutput delta && !string.IsNullOrWhiteSpace(delta.Delta))

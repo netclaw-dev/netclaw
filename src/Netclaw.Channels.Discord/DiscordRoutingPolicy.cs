@@ -18,22 +18,22 @@ internal static class DiscordRoutingPolicy
     {
         var hasAttachments = message.Attachments is { Count: > 0 };
         if (string.IsNullOrWhiteSpace(message.Text) && !hasAttachments)
-            return DiscordRoutingDecision.Ignore(DiscordRoutingIgnoreReason.NoContent);
+            return new DiscordRoutingDecision.Ignore(DiscordRoutingIgnoreReason.NoContent);
 
         if (message.IsDirectMessage)
         {
             if (!allowDirectMessages)
-                return DiscordRoutingDecision.Ignore(DiscordRoutingIgnoreReason.DmNotAllowed);
+                return new DiscordRoutingDecision.Ignore(DiscordRoutingIgnoreReason.DmNotAllowed);
             if (mentionRequiredInDm && !containsBotMention)
-                return DiscordRoutingDecision.Ignore(DiscordRoutingIgnoreReason.DmMentionRequired);
-            return DiscordRoutingDecision.StartOrContinue;
+                return new DiscordRoutingDecision.Ignore(DiscordRoutingIgnoreReason.DmMentionRequired);
+            return new DiscordRoutingDecision.StartOrContinue();
         }
 
         if (threadExists)
         {
             if (mentionRequiredInThread && !containsBotMention)
-                return DiscordRoutingDecision.Ignore(DiscordRoutingIgnoreReason.ThreadMentionRequired);
-            return DiscordRoutingDecision.ContinueOnly;
+                return new DiscordRoutingDecision.Ignore(DiscordRoutingIgnoreReason.ThreadMentionRequired);
+            return new DiscordRoutingDecision.ContinueOnly();
         }
 
         // Thread reply where the actor was lost (e.g. daemon restart):
@@ -42,24 +42,17 @@ internal static class DiscordRoutingPolicy
         if (message.IsInThread)
         {
             if (mentionRequiredInThread && !containsBotMention)
-                return DiscordRoutingDecision.Ignore(DiscordRoutingIgnoreReason.ThreadMentionRequired);
-            return DiscordRoutingDecision.StartOrContinue;
+                return new DiscordRoutingDecision.Ignore(DiscordRoutingIgnoreReason.ThreadMentionRequired);
+            return new DiscordRoutingDecision.StartOrContinue();
         }
 
         if (!mentionOnly)
-            return DiscordRoutingDecision.StartOrContinue;
+            return new DiscordRoutingDecision.StartOrContinue();
 
         return containsBotMention
-            ? DiscordRoutingDecision.StartOrContinue
-            : DiscordRoutingDecision.Ignore(DiscordRoutingIgnoreReason.ChannelMentionRequired);
+            ? new DiscordRoutingDecision.StartOrContinue()
+            : new DiscordRoutingDecision.Ignore(DiscordRoutingIgnoreReason.ChannelMentionRequired);
     }
-}
-
-internal enum DiscordRoutingDecisionKind
-{
-    Ignore,
-    ContinueOnly,
-    StartOrContinue
 }
 
 internal enum DiscordRoutingIgnoreReason
@@ -71,18 +64,16 @@ internal enum DiscordRoutingIgnoreReason
     ChannelMentionRequired
 }
 
-internal sealed record DiscordRoutingDecision(
-    DiscordRoutingDecisionKind Kind,
-    DiscordRoutingIgnoreReason? IgnoreReason)
+internal closed record DiscordRoutingDecision
 {
-    public static readonly DiscordRoutingDecision StartOrContinue =
-        new(DiscordRoutingDecisionKind.StartOrContinue, null);
+    /// <summary>The policy drops the message. Only this case carries a reason.</summary>
+    public sealed record Ignore(DiscordRoutingIgnoreReason Reason) : DiscordRoutingDecision;
 
-    public static readonly DiscordRoutingDecision ContinueOnly =
-        new(DiscordRoutingDecisionKind.ContinueOnly, null);
+    /// <summary>The message continues an existing thread and does not start one.</summary>
+    public sealed record ContinueOnly : DiscordRoutingDecision;
 
-    public static DiscordRoutingDecision Ignore(DiscordRoutingIgnoreReason reason) =>
-        new(DiscordRoutingDecisionKind.Ignore, reason);
+    /// <summary>The message starts a session binding or continues one.</summary>
+    public sealed record StartOrContinue : DiscordRoutingDecision;
 
     /// <summary>
     /// Pre-computed telemetry labels keyed by <see cref="DiscordRoutingIgnoreReason"/>

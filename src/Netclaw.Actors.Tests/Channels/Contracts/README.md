@@ -100,7 +100,7 @@ public sealed class ExampleRoutingPolicyContractTests : RoutingPolicyContractTes
         //    (no attachments, no platform-specific subtypes), mapping
         //    isThreadReply onto however your platform marks thread replies.
         // 2. Call your ExampleRoutingPolicy.Evaluate(...)
-        // 3. Map your decision kind/ignore reason onto RoutingVerdict.
+        // 3. Map your decision case/ignore reason onto RoutingVerdict.
         //    Throw on channel-specific ignore reasons — they belong in
         //    standalone tests, not the contract.
     }

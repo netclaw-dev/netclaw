@@ -463,7 +463,7 @@ public sealed class SignalRAdmissionTests(ITestOutputHelper output) : TestKit(ou
             var (queue, source) = Source.Queue<SessionOutput>(16, OverflowStrategy.Fail)
                 .Via(kill.Flow<SessionOutput>()).PreMaterialize(stream);
             Output = queue;
-            return Task.FromResult(new MaterializedSession(input, source, kill));
+            return Task.FromResult(new MaterializedSession(input, source, kill, rejoin: () => { }, reportActivated: () => { }));
         }
         public Task SendFeedbackAsync(IWithSessionId feedback, CancellationToken ct = default) => throw new NotSupportedException();
         public Task<ISessionResponse> SendFeedbackAndWaitAsync(IWithSessionId feedback, CancellationToken ct = default) => throw new NotSupportedException();

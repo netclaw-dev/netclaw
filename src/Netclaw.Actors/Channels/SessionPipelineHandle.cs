@@ -64,6 +64,12 @@ public sealed class SessionPipelineHandle
     /// <summary>Whether the handle has been initialized (session is not null).</summary>
     public bool IsInitialized => _session is not null;
 
+    /// <summary>Asserts the output subscription again. See <see cref="MaterializedSession.Rejoin"/>.</summary>
+    public void Rejoin() => _session?.Rejoin();
+
+    /// <summary>Continues the streams with a new session actor. See <see cref="MaterializedSession.RejoinNewSession"/>.</summary>
+    public void RejoinNewSession() => _session?.RejoinNewSession();
+
     /// <summary>
     /// Idempotent pipeline creation with <see cref="Source.Channel{T}(int, bool)"/> input.
     /// The caller controls the input lifetime. This method stores its parameters for

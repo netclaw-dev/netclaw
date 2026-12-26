@@ -9,7 +9,7 @@ namespace Netclaw.Actors.Tests.Channels.Contracts;
 
 /// <summary>
 /// Channel-neutral routing outcome. Each fixture maps its channel's
-/// <c>*RoutingDecisionKind</c> onto these values.
+/// <c>*RoutingDecision</c> cases onto these values.
 /// </summary>
 public enum RoutingVerdictKind
 {

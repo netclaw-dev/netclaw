@@ -75,15 +75,13 @@ internal sealed class MattermostConversationActor : ChannelConversationActor<Mat
             threadExists,
             message.ContainsBotMention);
 
-        return decision.Kind switch
+        return decision switch
         {
-            MattermostRoutingDecisionKind.Ignore => ChannelRoutingVerdict.Ignore(
-                // decision.IgnoreReason is non-null here by MattermostRoutingDecision
-                // factory invariant (Ignore-kind is only constructed via Ignore(reason)).
-                decision.IgnoreReason!.Value.ToString(),
-                MattermostRoutingDecision.TelemetryLabelFor(decision.IgnoreReason!.Value)),
-            MattermostRoutingDecisionKind.ContinueOnly => ChannelRoutingVerdict.ContinueOnly,
-            _ => ChannelRoutingVerdict.StartOrContinue,
+            MattermostRoutingDecision.Ignore ignore => new ChannelRoutingVerdict.Ignore(
+                ignore.Reason.ToString(),
+                MattermostRoutingDecision.TelemetryLabelFor(ignore.Reason)),
+            MattermostRoutingDecision.ContinueOnly => new ChannelRoutingVerdict.ContinueOnly(),
+            MattermostRoutingDecision.StartOrContinue => new ChannelRoutingVerdict.StartOrContinue()
         };
     }
 
@@ -143,20 +141,19 @@ internal sealed class MattermostConversationActor : ChannelConversationActor<Mat
         }
 
         var sessionId = SessionIdFormat.Build(_channelId.Value, interaction.RootPostId.Value);
-        var sessionBinding = GetOrCreateSessionBinding(
+        Telemetry.RecordEventRouted("interaction");
+        ForwardToSessionBinding(
             _channelId.Value,
             interaction.RootPostId.Value,
-            () => SessionBindingProps(sessionId, _channelId, interaction.RootPostId));
-
-        Telemetry.RecordEventRouted("interaction");
-        sessionBinding.Forward(new MattermostApprovalResponse(
-            ChannelId: _channelId,
-            RootPostId: interaction.RootPostId,
-            CallId: new ToolCallId(interaction.CallId),
-            SelectedKey: interaction.SelectedKey,
-            SenderId: interaction.SenderId,
-            RequesterSenderId: interaction.RequesterSenderId,
-            PromptPostId: interaction.PromptPostId));
+            () => SessionBindingProps(sessionId, _channelId, interaction.RootPostId),
+            new MattermostApprovalResponse(
+                ChannelId: _channelId,
+                RootPostId: interaction.RootPostId,
+                CallId: new ToolCallId(interaction.CallId),
+                SelectedKey: interaction.SelectedKey,
+                SenderId: interaction.SenderId,
+                RequesterSenderId: interaction.RequesterSenderId,
+                PromptPostId: interaction.PromptPostId));
     }
 
     private void HandleProactiveThread(StartMattermostProactiveThread message)
@@ -230,15 +227,14 @@ internal sealed class MattermostConversationActor : ChannelConversationActor<Mat
             return;
         }
 
-        var sessionBinding = GetOrCreateSessionBinding(
-            _channelId.Value,
-            rootPostId.Value,
-            () => SessionBindingProps(message.SessionId, _channelId, rootPostId));
-
         Log.Debug(
             "Routing DeliverTrustedSessionTurn session={Session} channel={Channel} rootPost={RootPost}",
             message.SessionId.Value, parsedChannelId.Value, rootPostId.Value);
-        sessionBinding.Forward(message);
+        ForwardToSessionBinding(
+            _channelId.Value,
+            rootPostId.Value,
+            () => SessionBindingProps(message.SessionId, _channelId, rootPostId),
+            message);
     }
 
     /// <summary>

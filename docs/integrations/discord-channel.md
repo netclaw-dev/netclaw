@@ -97,7 +97,10 @@ Discord ACL evaluation follows fail-closed rules.
 - DMs are denied unless `AllowDirectMessages = true`.
 - Non-DM traffic is denied unless channel is in `AllowedChannelIds` or matches
   `DefaultChannelId`.
-- If `AllowedUserIds` is non-empty, sender must be listed.
+- If `AllowedUserIds` is non-empty, sender must be listed. This rule applies to messages
+  and to clicks on approval buttons. Netclaw ignores a click from a user who is not listed.
+- If `AllowedUserIds` is empty, any user in a shared channel can answer a prompt that
+  automation raised.
 - Audience is resolved in this order:
   1. explicit channel override from `ChannelAudiences[channelId]`
   2. DM override from `ChannelAudiences["dm"]`

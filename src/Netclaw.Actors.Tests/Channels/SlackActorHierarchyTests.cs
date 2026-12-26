@@ -118,6 +118,46 @@ public sealed class SlackActorHierarchyTests(ITestOutputHelper output) : TestKit
         Assert.Equal("U1", routed.SenderId.Value);
     }
 
+    // The requester check lets any sender answer a prompt that automation raised, so
+    // the user allow list is the only gate that stops a stranger in a shared channel.
+    // Both clicks use one thread, so message order proves that the actor dropped the
+    // first click. The test needs no timed wait.
+    [Fact]
+    public async Task Approval_response_from_user_outside_allow_list_is_dropped()
+    {
+        var sink = CreateTestProbe("approval-user-denied-sink");
+        var deps = CreateDependencies(
+            threadPropsFactory: (_, _, _, _) => Props.Create(() => new ForwardActor(sink.Ref)));
+        deps = deps with
+        {
+            Options = new SlackChannelOptions
+            {
+                Enabled = true,
+                AllowedChannelIds = ["C1"],
+                AllowedUserIds = ["U-allowed"]
+            }
+        };
+
+        var conversation = Sys.ActorOf(
+            SlackConversationActor.CreateProps(new SlackChannelId("C1"), deps),
+            "slack-conversation-approval-user-denied");
+
+        conversation.Tell(CreateClick("call-denied", senderId: "U-denied"));
+        conversation.Tell(CreateClick("call-allowed", senderId: "U-allowed"));
+
+        var routed = await sink.ExpectMsgAsync<SlackApprovalResponse>(
+            cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Equal("call-allowed", routed.CallId.Value);
+        Assert.Equal("U-allowed", routed.SenderId.Value);
+
+        static SlackApprovalResponse CreateClick(string callId, string senderId) => new(
+            new SlackChannelId("C1"),
+            new SlackThreadTs("999.2"),
+            new Netclaw.Tools.ToolCallId(callId),
+            ApprovalOptionKeys.ApproveOnce,
+            new SenderId(senderId));
+    }
+
     [Fact]
     public async Task Conversation_requires_mention_to_start_and_allows_thread_followups()
     {

@@ -6,6 +6,7 @@
 using Akka.Actor;
 using Akka.Event;
 using Netclaw.Actors.Channels;
+using Netclaw.Actors.Hosting;
 using Netclaw.Actors.Protocol;
 using static Netclaw.Actors.Sessions.SessionProtocol;
 
@@ -68,6 +69,7 @@ public abstract class ChannelGatewayActor<TChannelId> : ReceiveActor
     private readonly Dictionary<string, byte> _processedEventIds = [];
     private readonly Queue<string> _processedEventOrder = new();
     private readonly string _channelDisplayName;
+    private readonly StoppableChildren _conversations = new(Context);
 
     protected ChannelGatewayActor(ChannelType channelType)
     {
@@ -87,33 +89,30 @@ public abstract class ChannelGatewayActor<TChannelId> : ReceiveActor
                 return;
             }
 
-            var conversation = GetOrCreateConversation(channelId);
-
             Log.Debug(
                 "Routing DeliverTrustedSessionTurn session={Session} channel={Channel}",
                 message.SessionId.Value, ChannelIdValue(channelId));
-            conversation.Forward(message);
+            ForwardToConversation(channelId, message);
         });
+
+        Receive<StopRequest>(_ => _conversations.Grant(Sender));
+        Receive<StopWithdrawn>(_ => _conversations.Release(Sender));
+        Receive<Terminated>(msg => _conversations.Release(msg.ActorRef));
     }
 
     /// <summary>Gateway log adapter tagged with the channel's <c>Adapter</c> context.</summary>
     protected ILoggingAdapter Log { get; }
 
     /// <summary>
-    /// Returns the conversation child for <paramref name="channelId"/>, creating
-    /// it on first use. Children are named by the escaped channel id value —
-    /// actor paths are operator-visible, so the naming scheme is part of the
-    /// channel's observable surface.
+    /// Forwards <paramref name="message"/> to the conversation child for
+    /// <paramref name="channelId"/>, creating it on first use. A message for a
+    /// conversation that stops waits for the next conversation. Children are
+    /// named by the escaped channel id value — actor paths are operator-visible,
+    /// so the naming scheme is part of the channel's observable surface.
     /// </summary>
-    protected IActorRef GetOrCreateConversation(TChannelId channelId)
-    {
-        var actorName = Uri.EscapeDataString(ChannelIdValue(channelId));
-        var existing = Context.Child(actorName);
-        if (!existing.IsNobody())
-            return existing;
-
-        return Context.ActorOf(CreateConversationProps(channelId), actorName);
-    }
+    protected void ForwardToConversation(TChannelId channelId, object message) =>
+        _conversations.Forward(
+            Uri.EscapeDataString(ChannelIdValue(channelId)), () => CreateConversationProps(channelId), message);
 
     /// <summary>
     /// Marks an event id as processed, returning <c>false</c> for duplicates.

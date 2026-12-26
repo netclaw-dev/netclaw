@@ -16,6 +16,7 @@ namespace Netclaw.Actors.Hosting;
 /// <remarks>
 /// Creates child actors on-demand keyed by entity ID. Same protocol works with both
 /// this parent (local/test) and ShardRegion (clustered).
+/// A child that stops when it is idle must send <see cref="StopRequest"/>. See <see cref="StoppableChildren"/>.
 /// </remarks>
 public sealed class GenericChildPerEntityParent : ReceiveActor
 {
@@ -26,6 +27,7 @@ public sealed class GenericChildPerEntityParent : ReceiveActor
 
     private readonly IMessageExtractor _extractor;
     private readonly Func<string, Props> _propsFactory;
+    private readonly StoppableChildren _children = new(Context);
 
     public GenericChildPerEntityParent(IMessageExtractor extractor, Func<string, Props> propsFactory)
     {
@@ -43,17 +45,19 @@ public sealed class GenericChildPerEntityParent : ReceiveActor
             Sender.Tell(new ActiveEntityIds(entityIds));
         });
 
+        Receive<StopRequest>(_ => _children.Grant(Sender));
+        Receive<StopWithdrawn>(_ => _children.Release(Sender));
+        Receive<Terminated>(msg => _children.Release(msg.ActorRef));
+
         ReceiveAny(o =>
         {
             var entityId = _extractor.EntityId(o);
-            if (entityId is null) return;
+            if (entityId is null || _extractor.EntityMessage(o) is not { } message) return;
             // Entity IDs may contain characters illegal in actor names (e.g. '/').
             // Use URI-encoded form for the actor name while passing the original
             // entity ID to the props factory.
             var actorName = Uri.EscapeDataString(entityId);
-            Context.Child(actorName)
-                .GetOrElse(() => Context.ActorOf(_propsFactory(entityId), actorName))
-                .Forward(_extractor.EntityMessage(o));
+            _children.Forward(actorName, () => _propsFactory(entityId), message);
         });
     }
 }

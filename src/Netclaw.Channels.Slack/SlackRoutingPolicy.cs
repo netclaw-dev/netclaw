@@ -19,18 +19,18 @@ internal static class SlackRoutingPolicy
         var hasContent = !string.IsNullOrWhiteSpace(message.Text)
                         || message.Files is { Count: > 0 };
         if (!hasContent)
-            return SlackRoutingDecision.Ignore(SlackRoutingIgnoreReason.NoContent);
+            return new SlackRoutingDecision.Ignore(SlackRoutingIgnoreReason.NoContent);
 
         if (message.Kind is SlackInboundKind.AppMention)
-            return SlackRoutingDecision.StartOrContinue;
+            return new SlackRoutingDecision.StartOrContinue();
 
         // Defensive: SlackChannel only dispatches Message and AppMention to this
         // policy, so any other Kind is a routing bug upstream. Drop loudly.
         if (message.Kind is not SlackInboundKind.Message)
-            return SlackRoutingDecision.Ignore(SlackRoutingIgnoreReason.WrongKind);
+            return new SlackRoutingDecision.Ignore(SlackRoutingIgnoreReason.WrongKind);
 
         if (message.Hidden)
-            return SlackRoutingDecision.Ignore(SlackRoutingIgnoreReason.HiddenMessage);
+            return new SlackRoutingDecision.Ignore(SlackRoutingIgnoreReason.HiddenMessage);
 
         // Allow file_share subtype through when files are attached — Slack sends
         // user-uploaded files as messages with subtype "file_share". All other
@@ -40,23 +40,23 @@ internal static class SlackRoutingPolicy
             var isFileShare = string.Equals(message.Subtype, "file_share", StringComparison.Ordinal)
                 && message.Files is { Count: > 0 };
             if (!isFileShare)
-                return SlackRoutingDecision.Ignore(SlackRoutingIgnoreReason.UnsupportedSubtype);
+                return new SlackRoutingDecision.Ignore(SlackRoutingIgnoreReason.UnsupportedSubtype);
         }
 
         if (message.IsDirectMessage)
         {
             if (!allowDirectMessages)
-                return SlackRoutingDecision.Ignore(SlackRoutingIgnoreReason.DmNotAllowed);
+                return new SlackRoutingDecision.Ignore(SlackRoutingIgnoreReason.DmNotAllowed);
             if (mentionRequiredInDm && !containsBotMention)
-                return SlackRoutingDecision.Ignore(SlackRoutingIgnoreReason.DmMentionRequired);
-            return SlackRoutingDecision.StartOrContinue;
+                return new SlackRoutingDecision.Ignore(SlackRoutingIgnoreReason.DmMentionRequired);
+            return new SlackRoutingDecision.StartOrContinue();
         }
 
         if (threadExists)
         {
             if (mentionRequiredInThread && !containsBotMention)
-                return SlackRoutingDecision.Ignore(SlackRoutingIgnoreReason.ThreadMentionRequired);
-            return SlackRoutingDecision.ContinueOnly;
+                return new SlackRoutingDecision.Ignore(SlackRoutingIgnoreReason.ThreadMentionRequired);
+            return new SlackRoutingDecision.ContinueOnly();
         }
 
         // Thread reply where the actor was lost (e.g. daemon restart):
@@ -68,24 +68,17 @@ internal static class SlackRoutingPolicy
         if (isThreadReply)
         {
             if (mentionRequiredInThread && !containsBotMention)
-                return SlackRoutingDecision.Ignore(SlackRoutingIgnoreReason.ThreadMentionRequired);
-            return SlackRoutingDecision.StartOrContinue;
+                return new SlackRoutingDecision.Ignore(SlackRoutingIgnoreReason.ThreadMentionRequired);
+            return new SlackRoutingDecision.StartOrContinue();
         }
 
         if (!mentionOnly)
-            return SlackRoutingDecision.StartOrContinue;
+            return new SlackRoutingDecision.StartOrContinue();
 
         return containsBotMention
-            ? SlackRoutingDecision.StartOrContinue
-            : SlackRoutingDecision.Ignore(SlackRoutingIgnoreReason.ChannelMentionRequired);
+            ? new SlackRoutingDecision.StartOrContinue()
+            : new SlackRoutingDecision.Ignore(SlackRoutingIgnoreReason.ChannelMentionRequired);
     }
-}
-
-internal enum SlackRoutingDecisionKind
-{
-    Ignore,
-    ContinueOnly,
-    StartOrContinue
 }
 
 internal enum SlackRoutingIgnoreReason
@@ -100,18 +93,16 @@ internal enum SlackRoutingIgnoreReason
     ChannelMentionRequired
 }
 
-internal sealed record SlackRoutingDecision(
-    SlackRoutingDecisionKind Kind,
-    SlackRoutingIgnoreReason? IgnoreReason)
+internal closed record SlackRoutingDecision
 {
-    public static readonly SlackRoutingDecision StartOrContinue =
-        new(SlackRoutingDecisionKind.StartOrContinue, null);
+    /// <summary>The policy drops the message. Only this case carries a reason.</summary>
+    public sealed record Ignore(SlackRoutingIgnoreReason Reason) : SlackRoutingDecision;
 
-    public static readonly SlackRoutingDecision ContinueOnly =
-        new(SlackRoutingDecisionKind.ContinueOnly, null);
+    /// <summary>The message continues an existing thread and does not start one.</summary>
+    public sealed record ContinueOnly : SlackRoutingDecision;
 
-    public static SlackRoutingDecision Ignore(SlackRoutingIgnoreReason reason) =>
-        new(SlackRoutingDecisionKind.Ignore, reason);
+    /// <summary>The message starts a session binding or continues one.</summary>
+    public sealed record StartOrContinue : SlackRoutingDecision;
 
     /// <summary>
     /// Pre-computed telemetry labels keyed by <see cref="SlackRoutingIgnoreReason"/>

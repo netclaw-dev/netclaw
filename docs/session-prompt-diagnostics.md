@@ -25,6 +25,22 @@ The comparison puts tool definitions before messages. It uses process-local hash
 It cannot detect a partial match inside an item. Providers can change the order, template or content.
 Use the inference server to measure actual tokens, cache hits and eviction.
 
+## Model and tool calls per turn
+
+The same meter exports two histograms when the session actor ends a turn with at least one model dispatch.
+
+| Histogram | Value for one turn |
+|---|---|
+| `netclaw.session.turn.model_requests` | Main model dispatches, including new calls after a tool result or an empty reply. Provider retries inside one dispatch do not count separately. |
+| `netclaw.session.turn.tool_calls` | Individual tool calls the model requested, including calls the actor refused. A text-only turn records zero. |
+
+The first dispatch sets `origin`. Verified automation and system processes use `automation`. Other principals use `interactive`. A missing turn context uses `unknown`.
+The `outcome` label distinguishes `completed` and `failed`. Each actor counts only its own work since activation.
+A restart can discard an unfinished sample. Compaction and title generation use separate calls.
+
+To find the mean requests per completed interactive turn, divide the histogram sum increase by its count increase.
+Use the same time range and labels for both. The prompt request counter includes work from turns that can still be active.
+
 ## Built-in indexes and prefix reuse
 
 Netclaw includes the tool, skill and memory indexes in the system prefix on each model call.
