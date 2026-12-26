@@ -412,48 +412,6 @@ public sealed class StopProofMutationTests : IDisposable
         Assert.True(daemon.WaitForExit(10000));
     }
 
-    [Fact]
-    public async Task No_answer_and_a_process_whose_HOME_differs_from_the_HOME_of_the_CLI_is_not_the_default_home_of_the_CLI()
-    {
-        if (!OperatingSystem.IsLinux())
-            return;
-
-        // The review scenario. The CLI has HOME=<profile>, so its default home is <profile>/.netclaw, and a stale
-        // PID file there names a daemon that runs from the unit with HOME=<another profile>.
-        var profile = Path.Combine(_dir.Path, "profile");
-        var cliHome = Path.Combine(profile, ".netclaw");
-        var daemon = StartDaemonWith(cliHome, environment =>
-        {
-            environment.Remove("NETCLAW_HOME");
-            environment["HOME"] = Path.Combine(_dir.Path, "another-profile");
-        });
-        daemon.StopListening();
-
-        var result = await WithProcessHome(profile, () => ManagerFor(cliHome).StopAsync("cli-stop", CancellationToken.None));
-
-        AssertRefused(result, daemon, cliHome, daemon.Port, NotConfirmed);
-    }
-
-    [Fact]
-    public async Task No_answer_and_a_process_with_neither_NETCLAW_HOME_nor_HOME_is_not_the_default_home_of_the_CLI()
-    {
-        if (!OperatingSystem.IsLinux())
-            return;
-
-        var profile = Path.Combine(_dir.Path, "profile");
-        var cliHome = Path.Combine(profile, ".netclaw");
-        var daemon = StartDaemonWith(cliHome, environment =>
-        {
-            environment.Remove("NETCLAW_HOME");
-            environment.Remove("HOME");
-        });
-        daemon.StopListening();
-
-        var result = await WithProcessHome(profile, () => ManagerFor(cliHome).StopAsync("cli-stop", CancellationToken.None));
-
-        AssertRefused(result, daemon, cliHome, daemon.Port, NotConfirmed);
-    }
-
     [Theory]
     [InlineData("relative")]
     [InlineData("token")]
@@ -520,6 +478,78 @@ public sealed class StopProofMutationTests : IDisposable
         Assert.False(notADaemon.HasExited);
     }
 
+    // ── the HOME of the test process ────────────────────────────────────────
+
+    /// <summary>
+    /// The tests that change HOME of the test process. Other test classes read HOME, so these tests run alone.
+    /// They are a class of their own, because a mutation gate runs this project one time for each mutant, and the
+    /// other stop tests can run in parallel.
+    /// </summary>
+    [Collection(ProcessHomeCollection.Name)]
+    public sealed class WithTheHomeOfTheProcess : IDisposable
+    {
+        private readonly StopProofMutationTests _stop = new();
+
+        public void Dispose() => _stop.Dispose();
+
+        [Fact]
+        public async Task No_answer_and_a_process_whose_HOME_differs_from_the_HOME_of_the_CLI_is_not_the_default_home_of_the_CLI()
+        {
+            if (!OperatingSystem.IsLinux())
+                return;
+
+            // The review scenario. The CLI has HOME=<profile>, so its default home is <profile>/.netclaw, and a stale
+            // PID file there names a daemon that runs from the unit with HOME=<another profile>.
+            var profile = Path.Combine(_stop._dir.Path, "profile");
+            var cliHome = Path.Combine(profile, ".netclaw");
+            var daemon = _stop.StartDaemonWith(cliHome, environment =>
+            {
+                environment.Remove("NETCLAW_HOME");
+                environment["HOME"] = Path.Combine(_stop._dir.Path, "another-profile");
+            });
+            daemon.StopListening();
+
+            var result = await WithProcessHome(profile, () => ManagerFor(cliHome).StopAsync("cli-stop", CancellationToken.None));
+
+            AssertRefused(result, daemon, cliHome, daemon.Port, NotConfirmed);
+        }
+
+        [Fact]
+        public async Task No_answer_and_a_process_with_neither_NETCLAW_HOME_nor_HOME_is_not_the_default_home_of_the_CLI()
+        {
+            if (!OperatingSystem.IsLinux())
+                return;
+
+            var profile = Path.Combine(_stop._dir.Path, "profile");
+            var cliHome = Path.Combine(profile, ".netclaw");
+            var daemon = _stop.StartDaemonWith(cliHome, environment =>
+            {
+                environment.Remove("NETCLAW_HOME");
+                environment.Remove("HOME");
+            });
+            daemon.StopListening();
+
+            var result = await WithProcessHome(profile, () => ManagerFor(cliHome).StopAsync("cli-stop", CancellationToken.None));
+
+            AssertRefused(result, daemon, cliHome, daemon.Port, NotConfirmed);
+        }
+
+        // The default home of the CLI comes from its HOME. The test sets HOME for the one call and restores it.
+        private static async Task<T> WithProcessHome<T>(string profile, Func<Task<T>> action)
+        {
+            var original = Environment.GetEnvironmentVariable("HOME");
+            Environment.SetEnvironmentVariable("HOME", profile);
+            try
+            {
+                return await action();
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable("HOME", original);
+            }
+        }
+    }
+
     // ── helpers ─────────────────────────────────────────────────────────────
 
     private const string Answered = "answered for another daemon or home.";
@@ -532,21 +562,6 @@ public sealed class StopProofMutationTests : IDisposable
         var standIn = StandInDaemon.Start(home, _dir.Path, configureEnvironment, workingDirectory);
         _standIns.Add(standIn);
         return standIn;
-    }
-
-    // The default home of the CLI comes from its HOME. The test sets HOME for the one call and restores it.
-    private static async Task<T> WithProcessHome<T>(string profile, Func<Task<T>> action)
-    {
-        var original = Environment.GetEnvironmentVariable("HOME");
-        Environment.SetEnvironmentVariable("HOME", profile);
-        try
-        {
-            return await action();
-        }
-        finally
-        {
-            Environment.SetEnvironmentVariable("HOME", original);
-        }
     }
 
     private StandInDaemon StartDaemon(string home, bool declareHome = true)
@@ -607,4 +622,10 @@ public sealed class StopProofMutationTests : IDisposable
     {
         public bool IsExternallySupervised => false;
     }
+}
+
+[CollectionDefinition(Name, DisableParallelization = true)]
+public sealed class ProcessHomeCollection
+{
+    public const string Name = "Process HOME";
 }
