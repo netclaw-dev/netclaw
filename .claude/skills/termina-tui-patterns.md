@@ -194,8 +194,7 @@ private async Task CancelAndAwaitLabelRefreshAsync()
 ```
 
 Keep the *consumer* async too: the save path is an `async Task`, dispatched
-fire-and-forget from the handler (`_ = ViewModel.SaveFromInputAsync();`) or via
-`ConfigAutosave.RunAsync`. Do **not** re-block it with `.GetAwaiter().GetResult()`.
+fire-and-forget from the handler. Do **not** re-block it with `.GetAwaiter().GetResult()`.
 
 This rule solves stale-writer ordering. It does **not** make the background task's
 ordinary field writes safe while render/input can read them concurrently. Those

@@ -105,13 +105,13 @@ public sealed class SessionStopMessageTests : LlmSessionTestBase
     private static JoinSession Join(IActorRef subscriber)
         => new(subscriber) { SessionId = Id, Filter = OutputFilter.TextOnly };
 
-    // SessionPipeline sends these two messages for each channel input, both with no sender. The query after them has
-    // an answer only when the manager routed both.
+    // SessionPipeline sends these two messages for each channel input, both with no sender. The session calls this
+    // on its own thread before it stops, so it must not wait. The manager can route the messages before or after the
+    // session terminates, and the reply must come in both orders.
     private void SendAsChannel(IActorRef subscriber)
     {
         SessionManager.Tell(Join(subscriber), ActorRefs.NoSender);
         SessionManager.Tell(new SendUserMessage { SessionId = Id, Content = "Are you there?" }, ActorRefs.NoSender);
-        SessionManager.Ask<ActiveEntityIds>(GetActiveEntityIds.Instance, Deadline).GetAwaiter().GetResult();
     }
 
     private async Task ExpectReplyAsync(Akka.TestKit.TestProbe subscriber)

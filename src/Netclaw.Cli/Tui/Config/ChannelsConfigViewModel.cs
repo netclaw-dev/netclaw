@@ -202,33 +202,6 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
         ReturnToDashboard();
     }
 
-    public async Task<bool> SaveAsync(CancellationToken ct = default)
-    {
-        if (!CheckSetup(ChannelsConfigPersistenceMapper.ChannelTypes))
-            return false;
-
-        Status.Value = new ConfigStatusMessage("Validating channel access...", ConfigStatusTone.Neutral);
-        RequestRedraw();
-
-        var dynamicValidation = await ValidateChannelAccessAsync(ct);
-        if (dynamicValidation.Result.HasErrors)
-        {
-            // Only a genuine probe failure (bad token / unreachable, surfaced as an
-            // ErrorMessage) blocks here — we could not validate at all, so persisting
-            // nothing is correct. Merely-unresolved channel names are NOT errors: they
-            // persist verbatim and are flagged non-blockingly (see ValidateChannelAccessAsync).
-            Status.Value = BuildValidationErrorStatus(dynamicValidation.Result, "Fix channel validation errors before saving.");
-            RequestRedraw();
-            return false;
-        }
-
-        var types = ChannelsConfigPersistenceMapper.ChannelTypes
-            .Where(type => _knownProviders.Contains(type) || Step.IsAdapterEnabled(type))
-            .ToList();
-        WriteAndReload(types, "Channels saved.", dynamicValidation.Unresolved);
-        return true;
-    }
-
     private ChannelsEditorValidationResult Validate(IEnumerable<ChannelType> types)
     {
         var sections = types.Select(static type => $"{ChannelsConfigPersistenceMapper.SectionOf(type)}.").ToList();
@@ -248,18 +221,18 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
         return false;
     }
 
-    private void WriteAndReload(IReadOnlyList<ChannelType> types, string successMessage, IReadOnlyList<string> unresolved)
+    private void WriteAndReload(IReadOnlyList<ChannelType> types, string successMessage)
     {
         WriteChannelConfigToDisk(types);
 
         LoadSavedSetup(types);
         IsSaved.Value = true;
-        Status.Value = BuildSaveStatus(successMessage, unresolved);
+        Status.Value = new ConfigStatusMessage(successMessage, ConfigStatusTone.Success);
         NotifyContentChanged();
     }
 
     // Writes the current in-memory Step (tokens + channels + audiences) to disk. The reload
-    // that SaveAsync performs afterward is deliberately NOT done here so callers that only
+    // that WriteAndReload performs afterward is deliberately NOT done here so callers that only
     // touch the persisted shape (e.g. label normalization) keep their live resolution state.
     private void WriteChannelConfigToDisk(IReadOnlyList<ChannelType> types, bool isLookup = false)
     {
@@ -289,21 +262,6 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
     private bool IsOnScreen(ChannelType type, Dictionary<string, object> config)
         => _readTexts.GetValueOrDefault(type) == ChannelsConfigPersistenceMapper.TextOf(type, config);
 
-    // The probe succeeded but some channel names/ids did not resolve. We saved the
-    // whole adapter anyway (token + resolved channels + unresolved names kept as-is)
-    // and flag the unresolved entries non-blockingly so the operator can fix or
-    // remove them. An unresolved name persisted into AllowedChannelIds is an inert
-    // allow-list entry — it matches no real channel ID, so it grants nothing.
-    private static ConfigStatusMessage BuildSaveStatus(string successMessage, IReadOnlyList<string> unresolved)
-        => unresolved.Count == 0
-            ? new ConfigStatusMessage(successMessage, ConfigStatusTone.Success)
-            : new ConfigStatusMessage(
-                $"Saved. Could not resolve: {string.Join(", ", unresolved.Select(static name => $"#{name}"))} — flagged below; fix or remove them.",
-                ConfigStatusTone.Warning);
-
-    internal Task<bool> SaveFromInputAsync(CancellationToken ct = default)
-        => ConfigAutosave.RunAsync(SaveAsync, Status, SaveFailed, RequestRedraw, ct);
-
     private const string SaveFailed = "Channel settings save failed";
 
     // Saves a completed action before the key handler returns, so two edits cannot overlap. It does not wait
@@ -318,7 +276,7 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
                 if (!CheckSetup([type]))
                     return false;
 
-                WriteAndReload([type], successMessage, []);
+                WriteAndReload([type], successMessage);
                 return true;
             },
             Status,
@@ -1121,238 +1079,11 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
         NotifyContentChanged();
     }
 
-    // Carries the genuinely blocking validation issues (probe failure / !Success)
-    // separately from the non-blocking unresolved channel names that we persist and
-    // flag rather than reject.
-    private readonly record struct ChannelAccessValidation(
-        ChannelsEditorValidationResult Result,
-        IReadOnlyList<string> Unresolved);
-
-    private async Task<ChannelAccessValidation> ValidateChannelAccessAsync(CancellationToken ct)
-    {
-        var issues = new List<ChannelsEditorValidationIssue>();
-        var unresolved = new List<string>();
-
-        var slack = await ValidateSlackChannelsAsync(ct);
-        ApplyChannelAccessOutcome(slack, issues, unresolved);
-
-        var discord = await ValidateDiscordChannelsAsync(ct);
-        ApplyChannelAccessOutcome(discord, issues, unresolved);
-
-        var mattermost = await ValidateMattermostChannelsAsync(ct);
-        ApplyChannelAccessOutcome(mattermost, issues, unresolved);
-
-        var result = issues.Count == 0
-            ? ChannelsEditorValidationResult.Empty
-            : new ChannelsEditorValidationResult(issues);
-        return new ChannelAccessValidation(result, unresolved);
-    }
-
-    private static void ApplyChannelAccessOutcome(
-        ChannelAccessOutcome outcome,
-        List<ChannelsEditorValidationIssue> issues,
-        List<string> unresolved)
-    {
-        if (outcome.BlockingIssue is not null)
-            issues.Add(outcome.BlockingIssue);
-
-        unresolved.AddRange(outcome.Unresolved);
-    }
-
-    // Result of probing one adapter's channels: a blocking issue only when the probe
-    // itself failed, plus the names/ids that the probe could not resolve (non-blocking).
-    // The operator chose fail-loud (no inert allow-list entries): a channel that cannot be resolved
-    // to an id the runtime ACL will match blocks the save with this message until it is fixed/removed.
-    private static string BuildUnresolvedChannelMessage(IReadOnlyList<string> unresolved)
-        => $"Could not resolve {string.Join(", ", unresolved.Select(static channel => $"#{channel}"))} to a channel the bot can see — fix or remove before saving (an unmatchable channel grants nothing).";
-
-    private readonly record struct ChannelAccessOutcome(
-        ChannelsEditorValidationIssue? BlockingIssue,
-        IReadOnlyList<string> Unresolved)
-    {
-        internal static ChannelAccessOutcome None { get; } = new(null, []);
-        internal static ChannelAccessOutcome Blocked(ChannelsEditorValidationIssue issue) => new(issue, []);
-    }
-
-    private async Task<ChannelAccessOutcome> ValidateSlackChannelsAsync(CancellationToken ct)
-    {
-        if (!Step.IsAdapterEnabled(ChannelType.Slack))
-            return ChannelAccessOutcome.None;
-
-        var slack = Step.GetAdapterViewModel<SlackStepViewModel>(ChannelType.Slack);
-        var configuredChannels = ChannelCsv.ParseCsv(slack.ChannelNamesInput, trimHash: true);
-        var namesToResolve = configuredChannels
-            .Where(static channel => !IsSlackChannelId(channel))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToArray();
-
-        if (namesToResolve.Length == 0)
-            return ChannelAccessOutcome.None;
-
-        var botToken = GetEffectiveSecret("Slack.BotToken", slack.BotToken, slack.HasPersistedBotToken);
-        if (string.IsNullOrWhiteSpace(botToken))
-            return ChannelAccessOutcome.Blocked(Error(ChannelsEditorFieldPaths.SlackBotToken, ChannelsEditorValidationMessages.SlackBotTokenRequired));
-
-        var result = await _slackProbe.ResolveChannelNamesAsync(botToken, namesToResolve, ct);
-        slack.LastChannelResolution = result;
-
-        // The probe itself failed — we cannot validate at all, so block the save. Only a
-        // genuine failure (auth/scope/network/timeout) sets ErrorMessage. NOTE: do NOT also
-        // block on !result.Success: the probe sets Success = "did EVERY name resolve?", so it
-        // is false whenever any name is merely not found — which must stay non-blocking, or a
-        // single unverifiable channel drops the whole adapter (token + valid channels) again.
-        if (!string.IsNullOrWhiteSpace(result.ErrorMessage))
-            return ChannelAccessOutcome.Blocked(Error(ChannelsEditorFieldPaths.SlackAllowedChannelIds, $"Slack channel lookup failed: {result.ErrorMessage}"));
-
-        // Probe reachable. Map resolved names to IDs.
-        var resolvedByName = result.Resolved.ToDictionary(
-            static channel => channel.Name,
-            static channel => channel.Id,
-            StringComparer.OrdinalIgnoreCase);
-        var remap = new Dictionary<string, string>(StringComparer.Ordinal);
-        var resolvedChannels = new List<string>();
-
-        foreach (var channel in configuredChannels)
-        {
-            if (IsSlackChannelId(channel))
-            {
-                resolvedChannels.Add(channel);
-                continue;
-            }
-
-            if (resolvedByName.TryGetValue(channel, out var channelId))
-            {
-                resolvedChannels.Add(channelId);
-                remap[channel] = channelId;
-            }
-
-            // Unresolved names are intentionally NOT added — see the fail-loud block below.
-        }
-
-        // Fail loud: a name that does not resolve to a real channel id is an inert allow-list entry
-        // that the runtime ACL (SlackAclPolicy, ordinal id match) can never match, so it would
-        // silently grant nothing. Block the save and make the operator fix or remove it rather than
-        // persisting a dead entry. Do not mutate the draft on a blocked save.
-        if (result.Unresolved.Count > 0)
-            return ChannelAccessOutcome.Blocked(Error(ChannelsEditorFieldPaths.SlackAllowedChannelIds, BuildUnresolvedChannelMessage(result.Unresolved)));
-
-        SetChannelIds(ChannelType.Slack, [.. resolvedChannels.Distinct(StringComparer.Ordinal)]);
-        MoveRulesToIds(ChannelType.Slack, remap);
-        UpdateAdapterPickerSummary(ChannelType.Slack);
-        return ChannelAccessOutcome.None;
-    }
-
-    private async Task<ChannelAccessOutcome> ValidateDiscordChannelsAsync(CancellationToken ct)
-    {
-        if (!Step.IsAdapterEnabled(ChannelType.Discord))
-            return ChannelAccessOutcome.None;
-
-        var discord = Step.GetAdapterViewModel<DiscordStepViewModel>(ChannelType.Discord);
-        var channelIds = ChannelCsv.ParseCsv(discord.ChannelIdsInput, trimHash: true);
-        if (channelIds.Count == 0)
-            return ChannelAccessOutcome.None;
-
-        var botToken = GetEffectiveSecret("Discord.BotToken", discord.BotToken, discord.HasPersistedBotToken);
-        if (string.IsNullOrWhiteSpace(botToken))
-            return ChannelAccessOutcome.Blocked(Error(ChannelsEditorFieldPaths.DiscordBotToken, ChannelsEditorValidationMessages.DiscordBotTokenRequired));
-
-        var result = await _discordProbe.ResolveChannelIdsAsync(botToken, channelIds, ct);
-        discord.LastChannelResolution = result;
-
-        // Only a genuine probe failure (ErrorMessage) blocks. result.Success is false whenever
-        // any id is unresolved (Success = "did every id resolve?"), which must stay non-blocking.
-        if (!string.IsNullOrWhiteSpace(result.ErrorMessage))
-            return ChannelAccessOutcome.Blocked(Error(ChannelsEditorFieldPaths.DiscordAllowedChannelIds, $"Discord channel lookup failed: {result.ErrorMessage}"));
-
-        // Fail loud: a reference that does not resolve to a real channel the bot can see is an inert
-        // allow-list entry the runtime ACL can never match, so block the save rather than persist a
-        // dead entry.
-        if (result.Unresolved.Count > 0)
-            return ChannelAccessOutcome.Blocked(Error(ChannelsEditorFieldPaths.DiscordAllowedChannelIds, BuildUnresolvedChannelMessage(result.Unresolved)));
-
-        // All references resolved: map any names to their channel ids and persist the ids (the
-        // runtime ACL matches ids, not names). Mirrors the Slack validator.
-        SetResolvedChannels(ChannelType.Discord, channelIds, result.Resolved.Select(c => (c.ChannelId, c.ChannelName)));
-        return ChannelAccessOutcome.None;
-    }
-
-    private async Task<ChannelAccessOutcome> ValidateMattermostChannelsAsync(CancellationToken ct)
-    {
-        if (!Step.IsAdapterEnabled(ChannelType.Mattermost))
-            return ChannelAccessOutcome.None;
-
-        var mattermost = Step.GetAdapterViewModel<MattermostStepViewModel>(ChannelType.Mattermost);
-        var channelIds = ChannelCsv.ParseCsv(mattermost.ChannelIdsInput, trimHash: true);
-        if (channelIds.Count == 0)
-            return ChannelAccessOutcome.None;
-
-        var serverUrl = Normalize(mattermost.ServerUrl);
-        if (string.IsNullOrWhiteSpace(serverUrl))
-            return ChannelAccessOutcome.Blocked(Error(ChannelsEditorFieldPaths.MattermostServerUrl, ChannelsEditorValidationMessages.MattermostServerUrlRequired));
-
-        var botToken = GetEffectiveSecret("Mattermost.BotToken", mattermost.BotToken, mattermost.HasPersistedBotToken);
-        if (string.IsNullOrWhiteSpace(botToken))
-            return ChannelAccessOutcome.Blocked(Error(ChannelsEditorFieldPaths.MattermostBotToken, ChannelsEditorValidationMessages.MattermostBotTokenRequired));
-
-        var result = await _mattermostProbe.ResolveChannelIdsAsync(serverUrl, botToken, channelIds, ct);
-        mattermost.LastChannelResolution = result;
-
-        // Only a genuine probe failure (ErrorMessage) blocks. result.Success is false whenever
-        // any id is unresolved (Success = "did every id resolve?"), which must stay non-blocking.
-        if (!string.IsNullOrWhiteSpace(result.ErrorMessage))
-            return ChannelAccessOutcome.Blocked(Error(ChannelsEditorFieldPaths.MattermostAllowedChannelIds, $"Mattermost channel lookup failed: {result.ErrorMessage}"));
-
-        // Fail loud: a reference that does not resolve to a real channel the bot can see is an inert
-        // allow-list entry the runtime ACL can never match, so block the save rather than persist a
-        // dead entry.
-        if (result.Unresolved.Count > 0)
-            return ChannelAccessOutcome.Blocked(Error(ChannelsEditorFieldPaths.MattermostAllowedChannelIds, BuildUnresolvedChannelMessage(result.Unresolved)));
-
-        // All references resolved: map any names to their channel ids and persist the ids (the
-        // runtime ACL matches ids, not names). Mirrors the Slack validator.
-        SetResolvedChannels(ChannelType.Mattermost, channelIds, NamesOf(result));
-        return ChannelAccessOutcome.None;
-    }
-
     // The probe finds a channel by the name in its URL or by the name that Mattermost shows. The first match
     // wins, so the URL names come first.
     private static IEnumerable<(string Id, string Name)> NamesOf(MattermostChannelResolutionResult result)
         => result.Resolved.Select(static c => (c.ChannelId, c.ChannelName))
             .Concat(result.Resolved.Select(static c => (c.ChannelId, c.DisplayName)));
-
-    // Shared name→id remap for Discord/Mattermost: each configured reference is either already a
-    // resolved channel id (kept as-is) or a name that resolves to one (replaced by the id and remapped
-    // in ChannelAudiences). Unresolved references are blocked before this runs, so every reference maps.
-    private void SetResolvedChannels(
-        ChannelType type, IReadOnlyList<string> references, IEnumerable<(string Id, string Name)> resolved)
-    {
-        var byId = new HashSet<string>(StringComparer.Ordinal);
-        var byName = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var (id, name) in resolved)
-        {
-            byId.Add(id);
-            byName.TryAdd(name, id);
-        }
-
-        var remap = new Dictionary<string, string>(StringComparer.Ordinal);
-        var resolvedChannels = new List<string>();
-        foreach (var reference in references)
-        {
-            if (byId.Contains(reference))
-            {
-                resolvedChannels.Add(reference);
-            }
-            else if (byName.TryGetValue(reference, out var id))
-            {
-                resolvedChannels.Add(id);
-                remap[reference] = id;
-            }
-        }
-
-        SetChannelIds(type, [.. resolvedChannels.Distinct(StringComparer.Ordinal)]);
-        MoveRulesToIds(type, remap);
-        UpdateAdapterPickerSummary(type);
-    }
 
     // The single place that knows each transport's probe shape: probe the live adapter for the given
     // references and return the raw result plus (probe-error, resolved id/name pairs) — or null when the
@@ -1554,9 +1285,6 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
 
     private static bool IsMattermostChannelId(string value)
         => value.Length == 26 && value.All(static c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c));
-
-    private static ChannelsEditorValidationIssue Error(string fieldId, string message)
-        => new(fieldId, message);
 
     private string? GetEffectiveSecret(string path, string? draftValue, bool hasPersistedSecret)
     {

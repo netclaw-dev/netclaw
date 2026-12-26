@@ -26,23 +26,4 @@ internal static class ConfigAutosave
             return false;
         }
     }
-
-    internal static async Task<bool> RunAsync(
-        Func<CancellationToken, Task<bool>> saveAsync,
-        ReactiveProperty<ConfigStatusMessage> status,
-        string failurePrefix,
-        Action requestRedraw,
-        CancellationToken ct = default)
-    {
-        try
-        {
-            return await saveAsync(ct);
-        }
-        catch (Exception ex)
-        {
-            status.Value = new ConfigStatusMessage($"{failurePrefix}: {ex.Message}", ConfigStatusTone.Error);
-            requestRedraw();
-            return false;
-        }
-    }
 }
