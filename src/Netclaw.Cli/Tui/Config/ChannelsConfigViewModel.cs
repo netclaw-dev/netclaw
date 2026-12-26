@@ -853,7 +853,19 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
         var added = fresh.Count + corrected.Count > 1
             ? $"Added {Pluralize(fresh.Count + corrected.Count, "channel", "channels")} and saved."
             : fresh.Count == 1 ? $"Added {fresh[0]} at the {DefaultChannelAudience()} default and saved." : $"Added {corrected[0]} and saved.";
-        return AutosaveCompletedAction(CountNamesWithoutId(_activeAdapterType) == 0 ? added : $"{added} Looking up the channel ID...");
+        if (!AutosaveCompletedAction(CountNamesWithoutId(_activeAdapterType) == 0 ? added : $"{added} Looking up the channel ID..."))
+            return false;
+
+        // The daemon refuses each direct message while they are off. An ID in the list does not change that.
+        if (_activeAdapterType == ChannelType.Slack
+            && !GetAllowDirectMessages(ChannelType.Slack)
+            && fresh.Concat(corrected).FirstOrDefault(IsSlackDirectMessageId) is { } directMessage)
+        {
+            Status.Value = new ConfigStatusMessage(
+                $"Saved, but {directMessage} has no effect until you enable direct messages.", ConfigStatusTone.Warning);
+        }
+
+        return true;
 
         // A Slack name in capitals, such as "GENERAL" or "GPU4", has the form of an ID. A text without a digit is an ID
         // only when it is long enough. The stored name of the default channel is never one: as DefaultChannelId, it

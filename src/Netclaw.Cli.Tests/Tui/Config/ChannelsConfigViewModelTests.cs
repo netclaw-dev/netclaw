@@ -1780,6 +1780,23 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
             vm.GetChannelRows().Single(static row => row.Id == "D024BE91L").Audience);
     }
 
+    // While direct messages are off, the daemon refuses this conversation, so "saved" is not the full answer.
+    [Theory]
+    [InlineData("false", "Saved, but D024BE91L has no effect until you enable direct messages.")]
+    [InlineData("true", "Added D024BE91L at the Team default and saved.")]
+    public async Task Added_direct_message_tells_when_it_has_no_effect(string allowDirectMessages, string expected)
+    {
+        WriteSlack($$""" "AllowDirectMessages": {{allowDirectMessages}}, "AllowedChannelIds": ["C111"] """);
+        using var vm = CreateViewModel();
+
+        await AddChannel(vm, ChannelType.Slack, "D024BE91L");
+
+        Assert.Equal(["C111", "D024BE91L"], PersistedChannels(ChannelType.Slack));
+        Assert.Equal(
+            new ConfigStatusMessage(expected, allowDirectMessages == "true" ? ConfigStatusTone.Success : ConfigStatusTone.Warning),
+            vm.Status.Value);
+    }
+
     // "DEV2" starts as the ID of a direct message does, but it is the name of a channel.
     [Fact]
     public async Task Typed_name_in_capitals_with_a_digit_gets_its_channel_ID()
