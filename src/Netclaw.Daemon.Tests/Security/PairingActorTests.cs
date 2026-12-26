@@ -295,7 +295,7 @@ public sealed class PairingActorTests(ITestOutputHelper output) : TestKit(output
         }
 
         var reopenedAfterFailure = CreateRegistry();
-        Assert.Equal(existingDevice, await reopenedAfterFailure.LookupByTokenAsync(existingToken, ct));
+        Assert.Equal(existingDevice, await reopenedAfterFailure.LookupAndUpdateLastUsedAsync(existingToken, ct));
 
         var retry = await ExchangeCodeAsync(actor, code.FormattedCode, "tablet", RegistryWriteTimeout, ct);
 
@@ -303,8 +303,8 @@ public sealed class PairingActorTests(ITestOutputHelper output) : TestKit(output
         Assert.NotNull(retry.Token);
         Assert.Null(await GetPendingExpiryAsync(actor, ct));
         var reopenedAfterRetry = CreateRegistry();
-        Assert.Equal(existingDevice, await reopenedAfterRetry.LookupByTokenAsync(existingToken, ct));
-        Assert.Equal("tablet", (await reopenedAfterRetry.LookupByTokenAsync(retry.Token!, ct))?.Name);
+        Assert.Equal(existingDevice, await reopenedAfterRetry.LookupAndUpdateLastUsedAsync(existingToken, ct));
+        Assert.Equal("tablet", (await reopenedAfterRetry.LookupAndUpdateLastUsedAsync(retry.Token!, ct))?.Name);
         Assert.Equal(2, (await reopenedAfterRetry.ListAsync(ct)).Count);
         Assert.Empty(Directory.GetFiles(_paths.ConfigDirectory, "*.tmp-*"));
     }

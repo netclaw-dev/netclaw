@@ -32,7 +32,7 @@ internal sealed class DeviceRegistry
     private readonly Action<string> _hardenTempPermissions;
     private readonly SemaphoreSlim _lock = new(1, 1);
 
-    // In-memory cache — invalidated on AddAsync/RemoveAsync/UpdateLastUsedAsync writes.
+    // In-memory cache — invalidated on AddAsync/RemoveAsync/LookupAndUpdateLastUsedAsync writes.
     // Safe because devices.json is only modified by local operator actions through this class.
     private List<PairedDevice>? _cachedDevices;
 
@@ -133,30 +133,6 @@ internal sealed class DeviceRegistry
     }
 
     /// <summary>
-    /// Looks up a device by verifying the presented raw token against each device's
-    /// stored hash (<c>SHA256(token_bytes || salt_bytes)</c>).
-    /// Returns the matching <see cref="PairedDevice"/> or <c>null</c> if no match found.
-    /// </summary>
-    public async Task<PairedDevice?> LookupByTokenAsync(string rawToken, CancellationToken ct = default)
-    {
-        await _lock.WaitAsync(ct);
-        try
-        {
-            var devices = await ReadDevicesAsync(ct);
-            foreach (var device in devices)
-            {
-                if (VerifyToken(rawToken, device))
-                    return device;
-            }
-            return null;
-        }
-        finally
-        {
-            _lock.Release();
-        }
-    }
-
-    /// <summary>
     /// Atomically looks up a device by token and updates its <c>LastUsedAt</c> timestamp.
     /// Single lock acquisition, single file read, and one conditional write.
     /// Returns the matched device or <c>null</c>.
@@ -186,34 +162,6 @@ internal sealed class DeviceRegistry
                 .ToList();
             await WriteDevicesAsync(updated, ct);
             return matched;
-        }
-        finally
-        {
-            _lock.Release();
-        }
-    }
-
-    /// <summary>
-    /// Updates the <c>LastUsedAt</c> timestamp for the named device.
-    /// No-op if the device is not found (skips write).
-    /// </summary>
-    public async Task UpdateLastUsedAsync(string name, CancellationToken ct = default)
-    {
-        await _lock.WaitAsync(ct);
-        try
-        {
-            var devices = await ReadDevicesAsync(ct);
-            if (!devices.Any(d => string.Equals(d.Name, name, StringComparison.OrdinalIgnoreCase)))
-                return;
-
-            var now = _timeProvider.GetUtcNow();
-            var updated = devices
-                .Select(d => string.Equals(d.Name, name, StringComparison.OrdinalIgnoreCase)
-                    ? d with { LastUsedAt = now }
-                    : d)
-                .ToList();
-
-            await WriteDevicesAsync(updated, ct);
         }
         finally
         {

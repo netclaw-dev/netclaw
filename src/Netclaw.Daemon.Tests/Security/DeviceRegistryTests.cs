@@ -124,22 +124,22 @@ public sealed class DeviceRegistryTests : IDisposable
         Assert.Empty(await _registry.ListAsync(TestContext.Current.CancellationToken));
     }
 
-    // ── LookupByToken ────────────────────────────────────────────────────────
+    // ── LookupAndUpdateLastUsed ──────────────────────────────────────────────
 
     [Fact]
-    public async Task LookupByToken_valid_token_returns_matching_device()
+    public async Task LookupAndUpdateLastUsed_valid_token_returns_matching_device()
     {
         var (rawToken, device) = MakeDevice("laptop", _time.GetUtcNow());
         await _registry.AddAsync(device, TestContext.Current.CancellationToken);
 
-        var found = await _registry.LookupByTokenAsync(rawToken, TestContext.Current.CancellationToken);
+        var found = await _registry.LookupAndUpdateLastUsedAsync(rawToken, TestContext.Current.CancellationToken);
 
         Assert.NotNull(found);
         Assert.Equal("laptop", found!.Name);
     }
 
     [Fact]
-    public async Task LookupByToken_wrong_token_returns_null()
+    public async Task LookupAndUpdateLastUsed_wrong_token_returns_null()
     {
         var (_, device) = MakeDevice("laptop", _time.GetUtcNow());
         await _registry.AddAsync(device, TestContext.Current.CancellationToken);
@@ -147,51 +147,60 @@ public sealed class DeviceRegistryTests : IDisposable
         var wrongTokenBytes = RandomNumberGenerator.GetBytes(32);
         var wrongToken = Base64Url.EncodeToString(wrongTokenBytes);
 
-        var found = await _registry.LookupByTokenAsync(wrongToken, TestContext.Current.CancellationToken);
+        var found = await _registry.LookupAndUpdateLastUsedAsync(wrongToken, TestContext.Current.CancellationToken);
         Assert.Null(found);
     }
 
     [Fact]
-    public async Task LookupByToken_malformed_token_returns_null()
+    public async Task LookupAndUpdateLastUsed_malformed_token_returns_null()
     {
         var (_, device) = MakeDevice("laptop", _time.GetUtcNow());
         await _registry.AddAsync(device, TestContext.Current.CancellationToken);
 
-        var found = await _registry.LookupByTokenAsync("not-valid-base64url!!!", TestContext.Current.CancellationToken);
+        var found = await _registry.LookupAndUpdateLastUsedAsync("not-valid-base64url!!!", TestContext.Current.CancellationToken);
         Assert.Null(found);
     }
 
     [Fact]
-    public async Task LookupByToken_returns_null_when_registry_empty()
+    public async Task LookupAndUpdateLastUsed_returns_null_when_registry_empty()
     {
         var tokenBytes = RandomNumberGenerator.GetBytes(32);
         var rawToken = Base64Url.EncodeToString(tokenBytes);
 
-        var found = await _registry.LookupByTokenAsync(rawToken, TestContext.Current.CancellationToken);
+        var found = await _registry.LookupAndUpdateLastUsedAsync(rawToken, TestContext.Current.CancellationToken);
         Assert.Null(found);
     }
 
-    // ── UpdateLastUsed ───────────────────────────────────────────────────────
+    // ── LastUsedAt ───────────────────────────────────────────────────────────
 
     [Fact]
-    public async Task UpdateLastUsed_sets_timestamp_to_current_time()
+    public async Task LookupAndUpdateLastUsed_sets_timestamp_to_current_time()
     {
         var createdAt = _time.GetUtcNow();
-        var (_, device) = MakeDevice("laptop", createdAt);
+        var (rawToken, device) = MakeDevice("laptop", createdAt);
         await _registry.AddAsync(device, TestContext.Current.CancellationToken);
 
         _time.Advance(TimeSpan.FromHours(2));
-        await _registry.UpdateLastUsedAsync("laptop", TestContext.Current.CancellationToken);
+        await _registry.LookupAndUpdateLastUsedAsync(rawToken, TestContext.Current.CancellationToken);
 
         var devices = await _registry.ListAsync(TestContext.Current.CancellationToken);
         Assert.Equal(_time.GetUtcNow(), devices[0].LastUsedAt);
     }
 
     [Fact]
-    public async Task UpdateLastUsed_noop_for_unknown_device()
+    public async Task LookupAndUpdateLastUsed_does_not_write_for_unknown_token()
     {
-        // Should not throw
-        await _registry.UpdateLastUsedAsync("does-not-exist", TestContext.Current.CancellationToken);
+        var (_, device) = MakeDevice("laptop", _time.GetUtcNow());
+        var (unknownToken, _) = MakeDevice("does-not-exist", _time.GetUtcNow());
+        await _registry.AddAsync(device, TestContext.Current.CancellationToken);
+        var devicesPath = new NetclawPaths(_dir.Path).DevicesPath;
+        var priorBytes = await File.ReadAllBytesAsync(devicesPath, TestContext.Current.CancellationToken);
+
+        _time.Advance(TimeSpan.FromHours(2));
+        var found = await _registry.LookupAndUpdateLastUsedAsync(unknownToken, TestContext.Current.CancellationToken);
+
+        Assert.Null(found);
+        Assert.Equal(priorBytes, await File.ReadAllBytesAsync(devicesPath, TestContext.Current.CancellationToken));
     }
 
     // ── File round-trip ──────────────────────────────────────────────────────
@@ -206,7 +215,7 @@ public sealed class DeviceRegistryTests : IDisposable
         var paths = new NetclawPaths(_dir.Path);
         var registry2 = new DeviceRegistry(paths, _time, NullLogger<DeviceRegistry>.Instance);
 
-        var found = await registry2.LookupByTokenAsync(rawToken, TestContext.Current.CancellationToken);
+        var found = await registry2.LookupAndUpdateLastUsedAsync(rawToken, TestContext.Current.CancellationToken);
         Assert.NotNull(found);
         Assert.Equal("laptop", found!.Name);
     }
