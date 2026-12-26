@@ -71,6 +71,8 @@ public abstract class ChannelGatewayActor<TChannelId> : ReceiveActor
     private readonly string _channelDisplayName;
     private readonly StoppableChildren _conversations = new(Context);
 
+    protected override SupervisorStrategy SupervisorStrategy() => _conversations.SupervisorStrategy;
+
     protected ChannelGatewayActor(ChannelType channelType)
     {
         _channelDisplayName = channelType.ToString();

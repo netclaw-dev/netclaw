@@ -4,6 +4,7 @@
 // </copyright>
 // -----------------------------------------------------------------------
 using Akka.Actor;
+using Akka.Actor.Internal;
 using Akka.Event;
 
 namespace Netclaw.Actors.Hosting;
@@ -47,11 +48,20 @@ public sealed record StopWithdrawn : INoSerializationVerificationNeeded
 /// <see cref="StopWithdrawn"/> and <see cref="Terminated"/>. All calls run on the thread of the parent.
 /// A child that fails, or that stops with no request, can still lose the messages in its mailbox.
 /// </para>
+/// <para>
+/// The parent uses <see cref="SupervisorStrategy"/> for its children. A restart keeps the child, but it drops the
+/// message that failed. When that message is <see cref="StopGranted"/>, the new instance does not know of the hold,
+/// and no <see cref="StopWithdrawn"/> or <see cref="Terminated"/> ends it. A child that fails during a hold
+/// therefore stops, and its held messages go to a new child.
+/// </para>
 /// </summary>
 public sealed class StoppableChildren(IActorContext context)
 {
     private readonly Dictionary<string, PendingStop> _pendingStops = new(StringComparer.Ordinal);
     private readonly ILoggingAdapter _log = context.GetLogger();
+
+    /// <summary>The default strategy, except that a child with a pending stop does not restart.</summary>
+    public SupervisorStrategy SupervisorStrategy => field ??= new StopDuringHold(this);
 
     /// <summary>
     /// Forwards <paramref name="message"/> to the child <paramref name="name"/>. The first message creates the child.
@@ -94,6 +104,30 @@ public sealed class StoppableChildren(IActorContext context)
             _log.Info("child_stop_held_messages child={Child} count={Count}", name, stop.Held.Count);
         foreach (var held in stop.Held)
             GetOrCreate(name, held.Props).Tell(held.Message, held.Sender);
+    }
+
+    private bool Holds(IActorRef child)
+        => _pendingStops.TryGetValue(child.Path.Name, out var stop) && stop.Child.Equals(child);
+
+    // The parent handles the failure of a child on its own thread, so the read of the holds is safe.
+    private sealed class StopDuringHold(StoppableChildren owner) : OneForOneStrategy(DefaultDecider)
+    {
+        public override void ProcessFailure(
+            IActorContext context,
+            bool restart,
+            IActorRef child,
+            Exception cause,
+            ChildRestartStats stats,
+            IReadOnlyCollection<ChildRestartStats> children)
+        {
+            if (restart && owner.Holds(child))
+            {
+                owner._log.Warning("child_failed_during_stop_hold child={Child}, the child stops", child.Path.Name);
+                restart = false;
+            }
+
+            base.ProcessFailure(context, restart, child, cause, stats, children);
+        }
     }
 
     private sealed record PendingStop(IActorRef Child)

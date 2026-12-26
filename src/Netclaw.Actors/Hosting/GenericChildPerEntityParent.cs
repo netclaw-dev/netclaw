@@ -29,6 +29,8 @@ public sealed class GenericChildPerEntityParent : ReceiveActor
     private readonly Func<string, Props> _propsFactory;
     private readonly StoppableChildren _children = new(Context);
 
+    protected override SupervisorStrategy SupervisorStrategy() => _children.SupervisorStrategy;
+
     public GenericChildPerEntityParent(IMessageExtractor extractor, Func<string, Props> propsFactory)
     {
         _extractor = extractor;

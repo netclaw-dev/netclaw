@@ -352,6 +352,31 @@ public sealed class ChannelStopHandshakeTests(ITestOutputHelper output) : TestKi
         }
     }
 
+    /// <summary>
+    /// A restart drops the stop grant that failed, and then nothing ends the hold. Each parent stops a child that fails
+    /// during a hold, so the held message goes to a new child.
+    /// </summary>
+    [Theory]
+    [InlineData(ChannelType.Slack, true)]
+    [InlineData(ChannelType.Slack, false)]
+    [InlineData(ChannelType.Discord, true)]
+    [InlineData(ChannelType.Discord, false)]
+    [InlineData(ChannelType.Mattermost, true)]
+    [InlineData(ChannelType.Mattermost, false)]
+    public async Task A_parent_stops_a_child_that_fails_on_its_stop_grant(ChannelType channelType, bool isGateway)
+    {
+        var children = CreateTestProbe();
+        var parent = StartParent(channelType, isGateway, Props.Create(() => new FailsOnStopGrant(children.Ref)));
+        parent.Tell(MessageFor(channelType, "first"), TestActor);
+        var first = (await children.ExpectMsgAsync<ChildMessage>(cancellationToken: Cancellation)).Child;
+
+        parent.Tell(StopRequest.Instance, first);
+        parent.Tell(MessageFor(channelType, "second"), TestActor);
+
+        var second = await children.ExpectMsgAsync<ChildMessage>(cancellationToken: Cancellation);
+        Assert.NotEqual(first, second.Child);
+    }
+
     private IActorRef StartParent(ChannelType channelType, bool isGateway, Props child)
     {
         return Sys.ActorOf(isGateway ? GatewayProps(channelType, child) : ConversationProps(channelType, child));
@@ -564,5 +589,14 @@ public sealed class ChannelStopHandshakeTests(ITestOutputHelper output) : TestKi
     {
         public ReportingChild(IActorRef report)
             => ReceiveAny(message => report.Tell(new ChildMessage(Self, message)));
+    }
+
+    private sealed class FailsOnStopGrant : ReceiveActor
+    {
+        public FailsOnStopGrant(IActorRef report)
+        {
+            Receive<StopGranted>(_ => throw new InvalidOperationException("The child failed on its stop grant."));
+            ReceiveAny(message => report.Tell(new ChildMessage(Self, message)));
+        }
     }
 }

@@ -21,6 +21,8 @@ public sealed class SlackConversationActor : ReceiveActor
     private readonly ILoggingAdapter _log;
     private readonly StoppableChildren _threads = new(Context);
 
+    protected override SupervisorStrategy SupervisorStrategy() => _threads.SupervisorStrategy;
+
     public SlackConversationActor(SlackChannelId conversationId, SlackGatewayDependencies dependencies)
     {
         _conversationId = conversationId;

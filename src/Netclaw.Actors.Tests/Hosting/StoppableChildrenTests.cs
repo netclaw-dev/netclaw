@@ -82,11 +82,29 @@ public sealed class StoppableChildrenTests(ITestOutputHelper output) : TestKit(o
         Assert.NotEqual(child, await SendAsync(parent, "a", "two"));
     }
 
-    private IActorRef StartParent()
+    /// <summary>
+    /// A restart drops the message that failed. When that message is the grant, the new instance of the child does not
+    /// know of the hold, and nothing ends it. The parent therefore stops a child that fails during a hold.
+    /// </summary>
+    [Fact]
+    public async Task A_child_that_fails_on_its_stop_grant_stops_and_a_new_child_gets_the_held_message()
+    {
+        var parent = StartParent(failsOnGrant: true);
+        var first = await SendAsync(parent, "a", "one");
+
+        parent.Tell(StopRequest.Instance, first);
+        parent.Tell(new Envelope("a", "two"));
+
+        var second = await ExpectMsgAsync<Received>(cancellationToken: Cancellation);
+        Assert.Equal("two", second.Text);
+        Assert.NotEqual(first, second.Child);
+    }
+
+    private IActorRef StartParent(bool failsOnGrant = false)
     {
         var report = TestActor;
         return Sys.ActorOf(GenericChildPerEntityParent.CreateProps(
-            new EnvelopeExtractor(), _ => Props.Create(() => new ReportingChild(report))));
+            new EnvelopeExtractor(), _ => Props.Create(() => new ReportingChild(report, failsOnGrant))));
     }
 
     private async Task<IActorRef> SendAsync(IActorRef parent, string id, string text)
@@ -128,10 +146,15 @@ public sealed class StoppableChildrenTests(ITestOutputHelper output) : TestKit(o
 
     private sealed class ReportingChild : ReceiveActor
     {
-        public ReportingChild(IActorRef report)
+        public ReportingChild(IActorRef report, bool failsOnGrant)
         {
             Receive<Envelope>(message => report.Tell(new Received(message.Text, Self, Sender)));
-            Receive<StopGranted>(_ => report.Tell(new Received(nameof(StopGranted), Self, Sender)));
+            Receive<StopGranted>(_ =>
+            {
+                if (failsOnGrant)
+                    throw new InvalidOperationException("The child failed on its stop grant.");
+                report.Tell(new Received(nameof(StopGranted), Self, Sender));
+            });
         }
     }
 }
