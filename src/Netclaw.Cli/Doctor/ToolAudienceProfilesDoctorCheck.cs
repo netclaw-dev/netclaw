@@ -3,8 +3,8 @@
 //      Copyright (C) 2026 - 2026 Petabridge, LLC <https://petabridge.com>
 // </copyright>
 // -----------------------------------------------------------------------
-using System.Text.Json;
 using System.Text.Json.Nodes;
+using Microsoft.Extensions.Configuration;
 using Netclaw.Actors.Protocol;
 using Netclaw.Actors.Tools;
 using Netclaw.Cli.Config;
@@ -66,9 +66,8 @@ public sealed class ToolAudienceProfilesDoctorCheck(NetclawPaths paths) : IDocto
                 "Rename each key to the tool you meant, or delete it. `netclaw doctor --fix` does not change these keys."));
         }
 
-        var mcpServers = root["McpServers"] is JsonObject mcpObj
-            ? JsonSerializer.Deserialize<Dictionary<string, McpServerEntry>>(mcpObj, JsonDefaults.ConfigRead) ?? []
-            : [];
+        var mcpServers = new ConfigurationBuilder().AddNetclawJsonFile(paths.NetclawConfigPath).Build()
+            .GetSection("McpServers").Get<Dictionary<string, McpServerEntry>>() ?? [];
 
         var errors = new List<string>();
         ValidateNonPersonalProfile("public", toolConfig.AudienceProfiles.Public, errors);

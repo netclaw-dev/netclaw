@@ -15,11 +15,14 @@ namespace Netclaw.Configuration;
 /// </summary>
 public static class ProviderConfigurationLoader
 {
-    public static Dictionary<string, ProviderEntry> Load(IConfigurationSection section)
+    public static Dictionary<string, ProviderEntry> Load(IConfigurationSection section) => Load(section.GetChildren());
+
+    /// <summary>Loads the given provider entries. The key of each one is the provider name.</summary>
+    public static Dictionary<string, ProviderEntry> Load(IEnumerable<IConfigurationSection> entries)
     {
         var providers = new Dictionary<string, ProviderEntry>(StringComparer.OrdinalIgnoreCase);
 
-        foreach (var providerSection in section.GetChildren())
+        foreach (var providerSection in entries)
             providers[providerSection.Key] = LoadEntry(providerSection);
 
         return providers;
@@ -29,6 +32,10 @@ public static class ProviderConfigurationLoader
     {
         try
         {
+            // The error of the binder shows the value, and that can be a credential in the wrong field.
+            var expiry = providerSection.GetSection(nameof(ProviderEntry.OAuthTokenExpiry));
+            OAuthTokenExpiryStorage.Parse(expiry.Value, expiry.Path);
+
             // Typed binding invokes SensitiveStringTypeConverter on ApiKey / OAuth tokens,
             // which decrypts ENC: ciphertext from secrets.json. VendorOptions is excluded
             // from binding via its internal setter (see ProviderEntry) and populated here.
@@ -38,7 +45,7 @@ public static class ProviderConfigurationLoader
             entry.VendorOptions = BindVendorOptions(providerSection.GetSection(nameof(ProviderEntry.VendorOptions)));
             return entry;
         }
-        catch (Exception ex) when (ex is InvalidOperationException or FormatException)
+        catch (Exception ex) when (ex is InvalidOperationException or FormatException or InvalidDataException)
         {
             // Names the provider: the binder and the VendorOptions check do not always do.
             throw new ModelConfigurationException($"Providers:{providerSection.Key} is invalid: {ex.Message}");

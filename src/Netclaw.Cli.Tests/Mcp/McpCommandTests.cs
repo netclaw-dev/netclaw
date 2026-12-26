@@ -256,6 +256,39 @@ public sealed class McpCommandTests : IDisposable
             Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(_paths.NetclawConfigPath));
     }
 
+    [Fact]
+    public void Load_ignores_the_leftover_secrets_of_a_removed_server()
+    {
+        File.WriteAllText(_paths.NetclawConfigPath, """{ "McpServers": { "github": { "Command": "npx" } } }""");
+        File.WriteAllText(_paths.SecretsPath, """{ "McpServers": { "removed": { "Headers": { "Authorization": "ENC:cannot-be-decrypted" } } } }""");
+
+        Assert.Equal(["github"], McpCommand.LoadMcpServers(_paths).Keys);
+    }
+
+    // The daemon starts with each of these values, so a command must read them too.
+    [Theory]
+    [InlineData(""" "Command": "npx", "Enabled": "false" """, "{}", "npx False")]
+    [InlineData(""" "Command": "npx", "Arguments": [8080] """, "{}", "npx 8080 True")]
+    [InlineData(""" "Command": "npx" """, """{ "EnvironmentVariables": { "PORT": 8080 } }""", "npx PORT=8080 True")]
+    [InlineData(""" "Command": "npx" """, """{ "EnvironmentVariables": "", "Headers": [], "OAuthClientSecret": null }""", "npx True")]
+    [InlineData(""" "Command": "npx" """, "null", "npx True")]
+    [InlineData(""" "Command": "npx" """, """{ "Enabled": false }""", "npx False")]
+    public void Load_reads_the_values_that_the_daemon_accepts(string entry, string secrets, string expected)
+    {
+        File.WriteAllText(_paths.NetclawConfigPath, $$"""{ "McpServers": { "github": { {{entry}} } } }""");
+        File.WriteAllText(_paths.SecretsPath, $$"""{ "McpServers": { "github": {{secrets}} } }""");
+
+        var server = McpCommand.LoadMcpServers(_paths)["github"];
+
+        IEnumerable<string?> read =
+        [
+            server.Command, .. server.Arguments ?? [],
+            .. (server.EnvironmentVariables ?? []).Select(static pair => $"{pair.Key}={pair.Value.Value}"),
+            server.Enabled.ToString(),
+        ];
+        Assert.Equal(expected, string.Join(' ', read));
+    }
+
     // ── Fail-closed defaults for new MCP servers ──
 
     [Fact]

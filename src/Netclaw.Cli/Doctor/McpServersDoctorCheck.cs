@@ -49,11 +49,11 @@ public sealed class McpServersDoctorCheck : IDoctorCheck
         try
         {
             var config = ConfigJson.Parse(File.ReadAllText(_paths.NetclawConfigPath), JsonDefaults.ConfigDocument);
-            if (!config.TryGetPropertyValue("McpServers", out var mcpSection))
+            if (!config.ContainsKey("McpServers"))
                 return DoctorCheckResult.Pass("mcp-servers",
                     "No MCP servers configured (use `netclaw mcp add` to add one)");
 
-            servers = mcpSection.Deserialize<Dictionary<string, McpServerEntry>>(JsonDefaults.ConfigRead) ?? [];
+            servers = McpCommand.LoadMcpServers(_paths);
         }
         catch (Exception ex)
         {
@@ -126,7 +126,6 @@ public sealed class McpServersDoctorCheck : IDoctorCheck
         string daemonError,
         CancellationToken cancellationToken)
     {
-        var fullServers = McpCommand.LoadMcpServers(_paths);
         var statusMessages = new List<string>
         {
             $"daemon status unavailable: {daemonError}"
@@ -181,8 +180,7 @@ public sealed class McpServersDoctorCheck : IDoctorCheck
                 }
             }
 
-            var probeEntry = fullServers.TryGetValue(name, out var full) ? full : entry;
-            var probe = await _probeServer(new Netclaw.Tools.McpServerName(name), probeEntry, cancellationToken);
+            var probe = await _probeServer(new Netclaw.Tools.McpServerName(name), entry, cancellationToken);
 
             switch (probe.Status)
             {
@@ -195,7 +193,7 @@ public sealed class McpServersDoctorCheck : IDoctorCheck
                     break;
                 case McpProbeStatus.AuthFailed:
                     enabledCount++;
-                    if (IsOAuthHttpServer(probeEntry))
+                    if (IsOAuthHttpServer(entry))
                     {
                         hasUnverifiableAuth = true;
                         statusMessages.Add($"{name}: auth cannot be verified offline — daemon unavailable");

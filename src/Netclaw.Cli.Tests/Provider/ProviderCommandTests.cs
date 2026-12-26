@@ -1008,6 +1008,22 @@ public sealed class ProviderCommandTests : IDisposable
         Assert.Equal(DateTimeOffset.Parse("2026-01-01T00:00:00+00:00"), providers["has-none"].OAuthTokenExpiry);
     }
 
+    // The daemon starts with each of these values, so a command must read them too.
+    [Theory]
+    [InlineData("""{ "Type": "openai-compatible" }""", """{ "ApiKey": 12345 }""", "openai-compatible 12345")]
+    [InlineData("""{ "Type": "openai-compatible" }""", "null", "openai-compatible ")]
+    [InlineData("""{ "Type": "openai-compatible" }""", "\"\"", "openai-compatible ")]
+    [InlineData("""{ "Type": "openai-compatible", "Endpoint": 5 }""", "{}", "openai-compatible ")]
+    public void LoadProviders_reads_the_values_that_the_daemon_accepts(string entry, string secrets, string expected)
+    {
+        File.WriteAllText(_paths.NetclawConfigPath, $$"""{ "Providers": { "local": {{entry}} } }""");
+        File.WriteAllText(_paths.SecretsPath, $$"""{ "Providers": { "local": {{secrets}} } }""");
+
+        var provider = ProviderCommand.LoadProviders(_paths)["local"];
+
+        Assert.Equal(expected, $"{provider.Type} {provider.ApiKey?.Value}");
+    }
+
     [Fact]
     public void LoadProviders_with_an_expiry_that_is_not_a_date_fails_loudly()
     {
@@ -1027,9 +1043,10 @@ public sealed class ProviderCommandTests : IDisposable
             }
         });
 
-        var failure = Assert.Throws<InvalidDataException>(() => ProviderCommand.LoadProviders(_paths));
+        var failure = Assert.Throws<ModelConfigurationException>(() => ProviderCommand.LoadProviders(_paths));
 
         Assert.Contains("Providers:my-copilot:OAuthTokenExpiry", failure.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("soon", failure.Message, StringComparison.Ordinal);
     }
 
     [Fact]

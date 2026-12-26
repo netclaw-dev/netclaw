@@ -66,6 +66,34 @@ internal static class ConfigFileHelper
         return PolicyConfiguration.Bind(configuration);
     }
 
+    /// <summary>
+    /// Loads the entries of one netclaw.json section as the daemon does, with their decrypted secrets on top. Use
+    /// it to read typed settings: a JSON deserializer refuses values that the daemon accepts, such as
+    /// <c>"Enabled": "false"</c>. The <c>NETCLAW_*</c> variables of the daemon are not in it.
+    /// </summary>
+    internal static List<IConfigurationSection> LoadEntriesWithSecrets(Configuration.NetclawPaths paths, string section)
+    {
+        // Secrets without an entry in netclaw.json are a leftover. They are not read, so a leftover that cannot
+        // be decrypted does not stop the command.
+        var configured = new ConfigurationBuilder().AddNetclawJsonFile(paths.NetclawConfigPath).Build()
+            .GetSection(section).GetChildren().Select(static entry => entry.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var entries = new ConfigurationBuilder()
+            .AddNetclawJsonFile(paths.NetclawConfigPath)
+            .AddNetclawJsonFile(paths.SecretsPath)
+            .Build()
+            .GetSection(section).GetChildren().Where(entry => configured.Contains(entry.Key)).ToList();
+        foreach (var entry in entries)
+        {
+            foreach (var (key, value) in entry.AsEnumerable(makePathsRelative: true).ToList())
+            {
+                if (value is not null && ISecretsProtector.IsEncrypted(value))
+                    entry[key] = DecryptIfEncrypted(paths, value);
+            }
+        }
+
+        return entries;
+    }
+
     /// <summary>Like <see cref="ConfigJson.Parse"/>, as the mutable dictionary that the config writers use.</summary>
     internal static Dictionary<string, object> ParseObject(string json, JsonDocumentOptions options = default)
         => ToDictionary(ConfigJson.Parse(json, options));
