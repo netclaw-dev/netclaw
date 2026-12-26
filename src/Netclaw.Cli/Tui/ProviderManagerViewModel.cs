@@ -85,6 +85,22 @@ public sealed class ProviderDisplayItem
 }
 
 /// <summary>
+/// The provider repair in progress. It selects the write that follows a successful probe, so the
+/// values that an earlier add or repair left behind cannot select it.
+/// </summary>
+internal closed record ProviderRepair
+{
+    /// <summary>No repair is in progress. A successful probe adds a new provider.</summary>
+    public sealed record None : ProviderRepair;
+
+    /// <summary>The operator changes the API key or the endpoint of <paramref name="Provider"/>.</summary>
+    public sealed record Credentials(ProviderDisplayItem Provider) : ProviderRepair;
+
+    /// <summary>The operator signs in to <paramref name="Provider"/> again through OAuth.</summary>
+    public sealed record Reauthenticate(ProviderDisplayItem Provider) : ProviderRepair;
+}
+
+/// <summary>
 /// Reactive ViewModel for the <c>netclaw provider</c> interactive TUI.
 /// Shows all known provider types as a dashboard with health status,
 /// and provides context-sensitive actions based on provider state.
@@ -131,7 +147,9 @@ public sealed class ProviderManagerViewModel : ReactiveViewModel
     /// <summary>
     /// When true, validation after fix-credentials returns to List (not AddComplete).
     /// </summary>
-    public bool IsFixFlow { get; set; }
+    public bool IsFixFlow => _repair is not ProviderRepair.None;
+
+    private ProviderRepair _repair = new ProviderRepair.None();
 
     // ── Add flow state ──
     public string? NewProviderName { get; set; }
@@ -462,7 +480,7 @@ public sealed class ProviderManagerViewModel : ReactiveViewModel
         FixApiKey = null;
         FixEndpoint = item.Entry?.Endpoint;
         FixOptionalApiKeyUpdate = null;
-        IsFixFlow = true;
+        _repair = new ProviderRepair.Credentials(item);
         CurrentState.Value = ProviderManagerState.FixCredentials;
         NotifyStateChanged();
     }
@@ -485,7 +503,7 @@ public sealed class ProviderManagerViewModel : ReactiveViewModel
                            && DetailProvider.Entry is not null
             ? GitHubCopilotAuthResolver.ToVendorOptions(DetailProvider.Entry)
             : null;
-        IsFixFlow = true;
+        _repair = new ProviderRepair.Reauthenticate(DetailProvider);
 
         var oauthMethod = descriptor.Auth.SupportedAuthMethods
             .FirstOrDefault(m => m is AuthMethod.OAuthPkce or AuthMethod.OAuthDevice);
@@ -499,6 +517,14 @@ public sealed class ProviderManagerViewModel : ReactiveViewModel
     public void SelectAuthMethod(AuthMethod method)
     {
         NewAuthMethod = method;
+
+        // Esc from the sign-in screen lets the operator repair the same provider with an API key instead.
+        if (IsFixFlow && DetailProvider is { } provider)
+        {
+            _repair = method is AuthMethod.OAuthDevice or AuthMethod.OAuthPkce
+                ? new ProviderRepair.Reauthenticate(provider)
+                : new ProviderRepair.Credentials(provider);
+        }
 
         if (method == AuthMethod.OAuthDevice)
         {
@@ -802,7 +828,7 @@ public sealed class ProviderManagerViewModel : ReactiveViewModel
                            && DetailProvider.Entry is not null
             ? GitHubCopilotAuthResolver.ToVendorOptions(DetailProvider.Entry)
             : null;
-        IsFixFlow = true;
+        _repair = new ProviderRepair.Credentials(DetailProvider);
 
         CurrentState.Value = ProviderManagerState.AddValidating;
         NotifyStateChanged();
@@ -811,17 +837,16 @@ public sealed class ProviderManagerViewModel : ReactiveViewModel
 
     // This method writes the selected authentication state only after a successful probe.
     // It keeps AuthMethod and its secret synchronized for the runtime consumer.
-    private void WriteFixedCredentials()
+    private void WriteFixedCredentials(ProviderDisplayItem item)
     {
-        if (DetailProvider?.ConfiguredName is not { } name)
-            return;
+        var name = RequireConfiguredName(item);
 
         var configBefore = File.ReadAllText(_paths.NetclawConfigPath);
         var (config, secrets) = ConfigFileHelper.LoadConfigFiles(_paths);
         ConfigFileHelper.RequireNoColonKeyOfProvider(config, secrets, name);
         var providers = ConfigFileHelper.GetOrCreateSection(config, "Providers");
         if (ConfigFileHelper.GetSectionOrNull(providers, name) is not { } provider)
-            return;
+            throw new InvalidOperationException($"The configuration has no provider '{name}'. Another process possibly removed or renamed it.");
 
         if (FixEndpoint is not null)
             provider["Endpoint"] = FixEndpoint;
@@ -890,7 +915,7 @@ public sealed class ProviderManagerViewModel : ReactiveViewModel
     {
         if (!_newProviderPersisted)
         {
-            WriteProviderConfig();
+            WriteProviderConfig(NewProviderName!);
             StatusMessage.Value = $"Added provider '{NewProviderName}'. {ConfigFileHelper.DaemonAppliesChange}";
         }
 
@@ -1162,7 +1187,6 @@ public sealed class ProviderManagerViewModel : ReactiveViewModel
         CancelRevalidate();
         ClearAddState();
         DetailProvider = null;
-        IsFixFlow = false;
         FixApiKey = null;
         FixEndpoint = null;
         FixOptionalApiKeyUpdate = null;
@@ -1374,17 +1398,15 @@ public sealed class ProviderManagerViewModel : ReactiveViewModel
         {
             try
             {
-                if (IsFixFlow && (NewProviderName is null || OAuth.Result is null))
+                // Persist only now that the probe succeeded, so a typo in a new credential
+                // leaves the prior working secret untouched on disk.
+                Action save = _repair switch
                 {
-                    // API-key / endpoint fix: persist only now that the probe succeeded, so a typo
-                    // in the new credential leaves the prior working secret untouched on disk.
-                    WriteFixedCredentials();
-                }
-                else
-                {
-                    WriteProviderConfig();
-                    _newProviderPersisted = true;
-                }
+                    ProviderRepair.None => WriteNewProvider,
+                    ProviderRepair.Credentials repair => () => WriteFixedCredentials(repair.Provider),
+                    ProviderRepair.Reauthenticate repair => () => WriteNewSignIn(repair.Provider),
+                };
+                save();
             }
             catch (Exception ex)
             {
@@ -1399,7 +1421,7 @@ public sealed class ProviderManagerViewModel : ReactiveViewModel
             if (IsFixFlow)
             {
                 // Fix flow: re-probe all providers so list shows fresh health
-                IsFixFlow = false;
+                _repair = new ProviderRepair.None();
                 StatusMessage.Value = $"Credentials updated successfully. {ConfigFileHelper.DaemonAppliesChange}";
                 RefreshAndProbeAll();
             }
@@ -1461,11 +1483,30 @@ public sealed class ProviderManagerViewModel : ReactiveViewModel
 
     // ── Config writing ──
 
-    private void WriteProviderConfig()
+    private static string RequireConfiguredName(ProviderDisplayItem item)
+        => item.ConfiguredName
+           ?? throw new InvalidOperationException($"The {item.DisplayName} provider has no name in the configuration.");
+
+    private void WriteNewProvider()
+    {
+        WriteProviderConfig(NewProviderName!);
+        _newProviderPersisted = true;
+    }
+
+    private void WriteNewSignIn(ProviderDisplayItem item)
+    {
+        // Without the result, the writer stores the access token as an API key.
+        if (OAuth.Result is null)
+            throw new InvalidOperationException("The sign-in result is not available. Sign in again.");
+
+        WriteProviderConfig(RequireConfiguredName(item));
+    }
+
+    private void WriteProviderConfig(string name)
     {
         ProviderCredentialWriter.WriteProvider(
             _paths,
-            NewProviderName!,
+            name,
             NewProviderType!,
             NewAuthMethod,
             NewEndpoint,
@@ -1514,7 +1555,7 @@ public sealed class ProviderManagerViewModel : ReactiveViewModel
         NewGitHubCopilotApiBase = null;
         ProbeResult.Value = null;
         ProbeElapsedSeconds.Value = 0;
-        IsFixFlow = false;
+        _repair = new ProviderRepair.None();
         _newProviderPersisted = false;
     }
 

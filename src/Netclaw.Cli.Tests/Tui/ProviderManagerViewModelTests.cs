@@ -755,6 +755,112 @@ public sealed class ProviderManagerViewModelTests : IDisposable
     }
 
     [Fact]
+    public async Task FixCredentials_AfterAnOAuthRepairOfAnotherProvider_WritesTheKeyToTheRepairedProvider()
+    {
+        WriteOAuthAndApiKeyProviders();
+        using var vm = CreateViewModel();
+        await ActivateAndProbeAsync(vm);
+
+        vm.StartFixCredentials(vm.DisplayProviders.Single(p => p.ConfiguredName == "my-copilot"));
+        vm.StartOAuthReAuth();
+        await SubmitSignInAsync(vm, "new-sign-in");
+        await vm.EagerProbeCompletion!.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        Assert.Equal("new-sign-in", ProviderCommand.LoadProviders(_paths)["my-copilot"].OAuthAccessToken?.Value);
+
+        vm.StartFixCredentials(vm.DisplayProviders.Single(p => p.ConfiguredName == "my-openrouter"));
+        vm.FixApiKey = "sk-new-key";
+        vm.SubmitFixCredentials();
+        await vm.ProbeCompletion!.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await vm.EagerProbeCompletion!.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        var providers = ProviderCommand.LoadProviders(_paths);
+        var copilot = providers["my-copilot"];
+        Assert.Equal("github-copilot", copilot.Type);
+        Assert.Equal("https://api.githubcopilot.com", copilot.Endpoint);
+        Assert.Equal(AuthMethod.OAuthDevice, copilot.AuthMethod);
+        Assert.Equal("new-sign-in", copilot.OAuthAccessToken?.Value);
+        Assert.Null(copilot.ApiKey);
+
+        var openRouter = providers["my-openrouter"];
+        Assert.Equal("openrouter", openRouter.Type);
+        Assert.Equal("https://openrouter.ai/api/v1", openRouter.Endpoint);
+        Assert.Equal(AuthMethod.ApiKey, openRouter.AuthMethod);
+        Assert.Equal("sk-new-key", openRouter.ApiKey?.Value);
+    }
+
+    [Fact]
+    public async Task OAuthRepair_WhenTheOperatorChangesToAnApiKey_WritesTheKeyAndNotTheUnusedSignIn()
+    {
+        WriteConfig(new Dictionary<string, object>
+        {
+            ["configVersion"] = 1,
+            ["Providers"] = new Dictionary<string, object>
+            {
+                ["my-openai"] = new Dictionary<string, object>
+                {
+                    ["Type"] = "openai",
+                    ["Endpoint"] = "https://api.openai.com",
+                    ["AuthMethod"] = "OAuthDevice"
+                }
+            }
+        });
+        _fakeProbe.NextResult = new ProviderProbeResult(false, "Unauthorized", []);
+        using var vm = CreateViewModel();
+        await ActivateAndProbeAsync(vm);
+
+        // The sign-in gives a token, but the provider refuses it.
+        vm.StartFixCredentials(vm.DisplayProviders.Single(p => p.ConfiguredName == "my-openai"));
+        vm.StartOAuthReAuth();
+        await SubmitSignInAsync(vm, "refused-sign-in");
+        vm.GoBack();
+        Assert.Equal(ProviderManagerState.FixCredentials, vm.CurrentState.Value);
+
+        vm.StartOAuthReAuth();
+        vm.GoBack();
+        Assert.Equal(ProviderManagerState.AddSelectAuth, vm.CurrentState.Value);
+        vm.SelectAuthMethod(AuthMethod.ApiKey);
+        vm.NewApiKey = "sk-new-key";
+        _fakeProbe.NextResult = new ProviderProbeResult(true, null, []);
+        vm.SubmitCredentials();
+        await vm.ProbeCompletion!.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await vm.EagerProbeCompletion!.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        var provider = ProviderCommand.LoadProviders(_paths)["my-openai"];
+        Assert.Equal(AuthMethod.ApiKey, provider.AuthMethod);
+        Assert.Equal("sk-new-key", provider.ApiKey?.Value);
+        Assert.Null(provider.OAuthAccessToken);
+    }
+
+    [Fact]
+    public async Task FixCredentials_WhenTheConfigLosesTheProvider_ReportsTheFailedSave()
+    {
+        WriteOAuthAndApiKeyProviders();
+        using var vm = CreateViewModel();
+        await ActivateAndProbeAsync(vm);
+        vm.StartFixCredentials(vm.DisplayProviders.Single(p => p.ConfiguredName == "my-openrouter"));
+
+        // Another process removes the provider while the repair is open.
+        WriteConfig(new Dictionary<string, object>
+        {
+            ["configVersion"] = 1,
+            ["Providers"] = new Dictionary<string, object>()
+        });
+        var configBefore = File.ReadAllText(_paths.NetclawConfigPath);
+        var secretsBefore = File.ReadAllText(_paths.SecretsPath);
+
+        vm.FixApiKey = "sk-new-key";
+        vm.SubmitFixCredentials();
+        await vm.ProbeCompletion!.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        Assert.False(vm.ProbeResult.Value!.Success);
+        Assert.StartsWith("The provider answered, but the save failed: ", vm.ProbeResult.Value.ErrorMessage, StringComparison.Ordinal);
+        Assert.Contains("my-openrouter", vm.ProbeResult.Value.ErrorMessage, StringComparison.Ordinal);
+        Assert.Equal(ProviderManagerState.AddValidating, vm.CurrentState.Value);
+        Assert.Equal(configBefore, File.ReadAllText(_paths.NetclawConfigPath));
+        Assert.Equal(secretsBefore, File.ReadAllText(_paths.SecretsPath));
+    }
+
+    [Fact]
     public async Task OpenAiCompatibleFix_RemoveKey_ProbesWithoutKeyAndClearsStoredAuth()
     {
         WriteOpenAiCompatibleProvider("sk-old-key");
@@ -1666,6 +1772,47 @@ public sealed class ProviderManagerViewModelTests : IDisposable
     private ProviderManagerViewModel CreateViewModel()
     {
         return new ProviderManagerViewModel(_paths, ProviderCommand.CreateDefaultRegistry(), _fakeProbe);
+    }
+
+    // These tests have no device flow service. This helper does the work of the sign-in callback:
+    // it stores the token and starts the probe.
+    private static async Task SubmitSignInAsync(ProviderManagerViewModel vm, string accessToken)
+    {
+        vm.OAuth.Result = new OAuthDeviceFlowResult(new SensitiveString(accessToken), null, null, null);
+        vm.NewApiKey = accessToken;
+        vm.SubmitCredentials();
+        await vm.ProbeCompletion!.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+    }
+
+    private void WriteOAuthAndApiKeyProviders()
+    {
+        WriteConfig(new Dictionary<string, object>
+        {
+            ["configVersion"] = 1,
+            ["Providers"] = new Dictionary<string, object>
+            {
+                ["my-copilot"] = new Dictionary<string, object>
+                {
+                    ["Type"] = "github-copilot",
+                    ["Endpoint"] = "https://api.githubcopilot.com",
+                    ["AuthMethod"] = "OAuthDevice"
+                },
+                ["my-openrouter"] = new Dictionary<string, object>
+                {
+                    ["Type"] = "openrouter",
+                    ["Endpoint"] = "https://openrouter.ai/api/v1",
+                    ["AuthMethod"] = "ApiKey"
+                }
+            }
+        });
+        WriteSecrets(new Dictionary<string, object>
+        {
+            ["Providers"] = new Dictionary<string, object>
+            {
+                ["my-copilot"] = new Dictionary<string, object> { ["OAuthAccessToken"] = "old-sign-in" },
+                ["my-openrouter"] = new Dictionary<string, object> { ["ApiKey"] = "sk-old-key" }
+            }
+        });
     }
 
     private void WriteOpenAiCompatibleProvider(string apiKey)
