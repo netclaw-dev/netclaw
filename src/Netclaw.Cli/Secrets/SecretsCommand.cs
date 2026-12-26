@@ -58,18 +58,6 @@ internal static class SecretsCommand
         var keyPath = args[2];
         var value = args[3];
 
-        // Load existing secrets or start fresh
-        JsonObject root;
-        if (File.Exists(paths.SecretsPath))
-        {
-            var existing = File.ReadAllText(paths.SecretsPath);
-            root = ConfigJson.ParseSecrets(existing);
-        }
-        else
-        {
-            root = [];
-        }
-
         string[] segments;
         try
         {
@@ -90,12 +78,12 @@ internal static class SecretsCommand
             return 1;
         }
 
-        SecretsJsonUpdater.UpsertValue(root, segments, value);
-
-        // Write with encryption — the protector encrypts all plaintext leaves
-        var protector = SecretsProtection.CreateProtector(paths);
-        var json = root.ToJsonString(JsonDefaults.Indented);
-        SecretsFileWriter.Write(paths.SecretsPath, json, protector);
+        // The protector encrypts all plaintext leaves.
+        SecretsFileWriter.Update(paths.SecretsPath, (root, _) =>
+        {
+            SecretsJsonUpdater.UpsertValue(root, segments, value);
+            return (root, true);
+        }, SecretsProtection.CreateProtector(paths), JsonDefaults.Indented);
 
         writer.WriteLine(isPlaintextLeaf
             ? $"Set {string.Join('.', segments)} (not encrypted: the token expiry is not a secret)."

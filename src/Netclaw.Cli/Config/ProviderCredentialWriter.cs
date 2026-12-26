@@ -3,7 +3,6 @@
 //      Copyright (C) 2026 - 2026 Petabridge, LLC <https://petabridge.com>
 // </copyright>
 // -----------------------------------------------------------------------
-using Netclaw.Cli.Json;
 using Netclaw.Configuration;
 using Netclaw.Configuration.Secrets;
 using Netclaw.Providers;
@@ -102,22 +101,16 @@ internal static class ProviderCredentialWriter
         }
         else if (!string.IsNullOrWhiteSpace(apiKey))
         {
-            var secretProviders = ConfigFileHelper.GetOrCreateSection(secrets, "Providers");
-            secretProviders[providerName] = new Dictionary<string, object>
+            ConfigFileHelper.UpdateSecretsFile(paths, (latest, _) =>
             {
-                ["ApiKey"] = apiKey
-            };
-            SecretsFileWriter.Write(paths.SecretsPath, secrets,
-                options: JsonDefaults.Indented, protector: effectiveProtector);
+                ConfigFileHelper.GetOrCreateSection(latest, "Providers")[providerName] = new Dictionary<string, object> { ["ApiKey"] = apiKey };
+                return true;
+            }, effectiveProtector);
         }
         else if (authMethod == AuthMethod.None)
         {
-            var secretProviders = ConfigFileHelper.GetSectionOrNull(secrets, "Providers");
-            if (secretProviders?.Remove(providerName) == true)
-            {
-                SecretsFileWriter.Write(paths.SecretsPath, secrets,
-                    options: JsonDefaults.Indented, protector: effectiveProtector);
-            }
+            ConfigFileHelper.UpdateSecretsFile(paths, (latest, _) =>
+                ConfigFileHelper.GetSectionOrNull(latest, "Providers")?.Remove(providerName) == true, effectiveProtector);
         }
     }
 }

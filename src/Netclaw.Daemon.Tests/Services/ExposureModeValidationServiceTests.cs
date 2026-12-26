@@ -223,6 +223,8 @@ public sealed class ExposureModeValidationServiceTests : IDisposable
 
         Assert.Equal(0, await deviceCounter(TestContext.Current.CancellationToken));
         Assert.Equal(secrets, File.ReadAllText(secretsPath));
+        // A read-only config folder cannot hold a lock file, and a read does not need one.
+        Assert.False(File.Exists(secretsPath + ".lock"));
     }
 
     [Fact]

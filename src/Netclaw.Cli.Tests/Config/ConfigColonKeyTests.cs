@@ -433,7 +433,7 @@ public sealed class ConfigColonKeyTests : IDisposable
     {
         File.WriteAllText(_paths.SecretsPath, """{ "Providers:copilot:OAuthTokenExpiry": "2027-06-01T01:00:00+00:00" }""");
 
-        ConfigFileHelper.WriteSecretsFile(_paths, ConfigFileHelper.LoadSecrets(_paths));
+        ConfigFileHelper.UpdateSecretsFile(_paths, (_, _) => true, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Equal("2027-06-01T01:00:00+00:00", Daemon()["Providers:copilot:OAuthTokenExpiry"]);
     }

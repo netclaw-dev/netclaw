@@ -681,26 +681,16 @@ internal sealed class McpOAuthCredentialStore
         if (!File.Exists(_paths.SecretsPath))
             return;
 
-        Dictionary<McpServerName, McpOAuthTokenSet> loaded;
+        var loaded = new Dictionary<McpServerName, McpOAuthTokenSet>();
         try
         {
-            loaded = SecretsFileWriter.Update<Dictionary<McpServerName, McpOAuthTokenSet>>(
-                _paths.SecretsPath,
-                (root, _) =>
-                {
-                    var result = new Dictionary<McpServerName, McpOAuthTokenSet>();
-                    if (root[SectionKey] is not JsonObject section)
-                        return (null, result);
-                    foreach (var (name, node) in section)
-                    {
-                        var credentials = node?.Deserialize<McpOAuthTokenSet>(JsonOptions);
-                        if (credentials is not null)
-                            result[new McpServerName(name)] = credentials;
-                    }
-                    return (null, result);
-                },
-                _protector,
-                JsonOptions);
+            var root = ConfigJson.Parse(SecretsFileWriter.DecryptJsonLeaves(File.ReadAllText(_paths.SecretsPath), _protector));
+            foreach (var (name, node) in root[SectionKey] as JsonObject ?? [])
+            {
+                var credentials = node?.Deserialize<McpOAuthTokenSet>(JsonOptions);
+                if (credentials is not null)
+                    loaded[new McpServerName(name)] = credentials;
+            }
         }
         catch (Exception ex)
         {

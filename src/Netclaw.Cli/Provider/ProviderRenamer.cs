@@ -91,12 +91,15 @@ internal static class ProviderRenamer
 
         ConfigFileHelper.WriteConfigFile(paths.NetclawConfigPath, config);
 
-        if (secretProviders is not null && secretProviders.TryGetValue(oldName, out var secretEntry))
+        ConfigFileHelper.UpdateSecretsFile(paths, (latest, _) =>
         {
-            secretProviders.Remove(oldName);
-            secretProviders[trimmed] = secretEntry;
-            ConfigFileHelper.WriteSecretsFile(paths, secrets);
-        }
+            if (ConfigFileHelper.GetSectionOrNull(latest, "Providers") is not { } latestProviders
+                || !latestProviders.Remove(oldName, out var secretEntry))
+                return false;
+
+            latestProviders[trimmed] = secretEntry;
+            return true;
+        });
 
         return RenameResult.Ok(reassigned);
     }

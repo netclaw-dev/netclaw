@@ -13,7 +13,7 @@ namespace Netclaw.Cli.Tests.Daemon;
 
 /// <summary>
 /// Verifies that <see cref="ConfigFileHelper"/> correctly persists and retrieves
-/// a device token (via <see cref="ConfigFileHelper.WriteSecretsFile"/>) and a
+/// a device token (via <c>ConfigFileHelper.UpdateSecretsFile</c>) and a
 /// daemon endpoint (via <see cref="ConfigFileHelper.WriteConfigFile"/>) through
 /// an encrypted secrets round-trip.
 ///
@@ -40,9 +40,11 @@ public sealed class ConfigFileHelperSecretsRoundTripTests : IDisposable
         var endpoint = "http://my-server:5199";
 
         // Write token to secrets.json and endpoint to netclaw.json
-        var secrets = ConfigFileHelper.LoadJsonDict(_paths.SecretsPath);
-        secrets["DeviceToken"] = token;
-        ConfigFileHelper.WriteSecretsFile(_paths, secrets);
+        ConfigFileHelper.UpdateSecretsFile(_paths, (secrets, _) =>
+        {
+            secrets["DeviceToken"] = token;
+            return true;
+        }, cancellationToken: TestContext.Current.CancellationToken);
 
         var config = ConfigFileHelper.LoadJsonDict(_paths.NetclawConfigPath);
         var daemonSection = ConfigFileHelper.GetOrCreateSection(config, "Daemon");

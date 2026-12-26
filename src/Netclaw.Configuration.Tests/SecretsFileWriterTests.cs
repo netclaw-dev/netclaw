@@ -350,6 +350,56 @@ public sealed class SecretsFileWriterTests : IDisposable
         public string Unprotect(string ciphertext) => ciphertext["ENC:".Length..];
     }
 
+    // The lock file works between processes: a second handle gets the same answer as a second process.
+    [Fact]
+    public void Update_keeps_other_processes_out_until_the_new_file_is_in_place()
+    {
+        SecretsFileWriter.Update(_secretsPath, (root, _) =>
+        {
+            Assert.Throws<ApprovalStoreException>(TakeLockOfAnotherProcess);
+            root["Slack"] = "new";
+            return (root, 0);
+        }, new PrefixProtector(), cancellationToken: TestContext.Current.CancellationToken);
+
+        TakeLockOfAnotherProcess();
+    }
+
+    [Fact]
+    public void Write_and_update_without_the_lock_fail_and_change_nothing()
+    {
+        File.WriteAllText(_secretsPath, """{"Slack":"old"}""");
+        // No process can lock a folder, so the writer does not wait.
+        Directory.CreateDirectory(_secretsPath + ".lock");
+
+        Assert.Throws<IOException>(() => SecretsFileWriter.Write(_secretsPath, """{"Slack":"new"}""", new PrefixProtector()));
+        Assert.Throws<IOException>(() => SecretsFileWriter.Update(_secretsPath, (_, _) => (new JsonObject(), 0),
+            new PrefixProtector(), cancellationToken: TestContext.Current.CancellationToken));
+
+        Assert.Equal("""{"Slack":"old"}""", File.ReadAllText(_secretsPath));
+    }
+
+    // The key files can be lost. Then the operator must be able to save a new value.
+    [Fact]
+    public void Update_keeps_a_secret_that_cannot_be_decrypted()
+    {
+        var paths = new NetclawPaths(_dir.Path);
+        paths.EnsureDirectoriesExist();
+        File.WriteAllText(_secretsPath, """{"Slack":"ENC:lost","Discord":"ENC:lost"}""");
+
+        SecretsFileWriter.Update(_secretsPath, (root, _) =>
+        {
+            root["Slack"] = "new";
+            return (root, 0);
+        }, SecretsProtection.CreateProtector(paths), cancellationToken: TestContext.Current.CancellationToken);
+
+        var saved = JsonNode.Parse(File.ReadAllText(_secretsPath))!;
+        Assert.NotEqual("ENC:lost", saved["Slack"]!.GetValue<string>());
+        Assert.Equal("ENC:lost", saved["Discord"]!.GetValue<string>());
+    }
+
+    private void TakeLockOfAnotherProcess()
+        => ApprovalStoreFileAccess.Instance.AcquireLock(_secretsPath + ".lock", TimeSpan.Zero).Dispose();
+
     [Fact]
     public void Update_when_file_replacement_fails_propagates_and_keeps_previous_content()
     {

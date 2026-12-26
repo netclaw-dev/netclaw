@@ -347,14 +347,8 @@ internal static class ConfigFileHelper
     }
 
     /// <summary>
-    /// Serialize and write secrets.json using hardened permissions and encryption-at-rest.
+    /// Change the latest secrets.json under its lock, with hardened permissions and encryption-at-rest.
     /// </summary>
-    internal static void WriteSecretsFile(Configuration.NetclawPaths paths, Dictionary<string, object> data)
-    {
-        var protector = SecretsProtection.CreateProtector(paths);
-        SecretsFileWriter.Write(paths.SecretsPath, data, options: JsonDefaults.Indented, protector: protector);
-    }
-
     internal static void UpdateSecretsFile(
         Configuration.NetclawPaths paths,
         Func<Dictionary<string, object>, bool, bool> update,
