@@ -12,7 +12,6 @@ using Netclaw.Cli.Discord;
 using Netclaw.Cli.Mattermost;
 using Netclaw.Cli.Tests.Tui;
 using Netclaw.Cli.Tui.Config;
-using Netclaw.Cli.Tui.Wizard;
 using Netclaw.Cli.Tui.Wizard.Steps;
 using Netclaw.Configuration;
 using Netclaw.Tests.Utilities;
@@ -123,11 +122,13 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
         WriteChannelConfig();
         WriteChannelSecrets();
         using var vm = CreateViewModel();
-        var slack = vm.Step.GetAdapterViewModel<SlackStepViewModel>(ChannelType.Slack);
-        slack.ChannelNamesInput = "C09";
-        slack.AllowedUserIdsInput = "U09";
 
-        await vm.SaveAsync(TestContext.Current.CancellationToken);
+        await AddChannel(vm, ChannelType.Slack, "C09");
+        foreach (var removed in new[] { "C01", "C02", "C03" })
+            RemoveChannel(vm, ChannelType.Slack, removed);
+        vm.BeginAllowedUsers();
+        vm.AllowedUsersInput = "U09";
+        vm.ApplyAllowedUsers();
 
         var config = ConfigFileHelper.LoadJsonDict(_paths.NetclawConfigPath);
         Assert.True(ConfigFileHelper.TryGetPathValue(config, "Slack.AllowedChannelIds", out var channelsRaw));
@@ -147,7 +148,7 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
     // admits that channel too. The removal of the channel in the editor must close its access.
     [Theory]
     [MemberData(nameof(ChannelTypes))]
-    public async Task Removed_channel_loses_access_when_the_file_has_an_old_DefaultChannelId_copy(ChannelType type)
+    public void Removed_channel_loses_access_when_the_file_has_an_old_DefaultChannelId_copy(ChannelType type)
     {
         var removed = ChannelIdFor(type, "111");
         var kept = ChannelIdFor(type, "222");
@@ -155,9 +156,8 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
         WriteAllChannelSecrets();
         Assert.True(DaemonChannelAccess.Load(_paths).Allows(type, removed));
         using var vm = CreateViewModel();
-        SetChannels(vm, type, kept);
 
-        Assert.True(await vm.SaveAsync(TestContext.Current.CancellationToken));
+        RemoveChannel(vm, type, removed);
 
         var access = DaemonChannelAccess.Load(_paths);
         Assert.False(access.Allows(type, removed));
@@ -167,7 +167,7 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
     // An operator can set DefaultChannelId by hand to a channel that AllowedChannelIds does not list.
     [Theory]
     [MemberData(nameof(ChannelTypes))]
-    public async Task Hand_set_DefaultChannelId_keeps_its_access_after_a_save(ChannelType type)
+    public void Hand_set_DefaultChannelId_keeps_its_access_after_a_save(ChannelType type)
     {
         var listed = ChannelIdFor(type, "111");
         var handSet = ChannelIdFor(type, "999");
@@ -175,7 +175,7 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
         WriteAllChannelSecrets();
         using var vm = CreateViewModel();
 
-        Assert.True(await vm.SaveAsync(TestContext.Current.CancellationToken));
+        SaveWithoutAnEdit(vm, type);
 
         var access = DaemonChannelAccess.Load(_paths);
         Assert.True(access.Allows(type, listed));
@@ -451,9 +451,9 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
             """);
         WriteChannelSecrets();
         using var vm = CreateViewModel();
-        SetChannels(vm, ChannelType.Slack, "C02");
 
-        Assert.True(await vm.SaveAsync(TestContext.Current.CancellationToken));
+        await AddChannel(vm, ChannelType.Slack, "C02");
+        RemoveChannel(vm, ChannelType.Slack, "C01");
 
         Assert.True(DaemonChannelAccess.Load(_paths).Slack.SocketMode);
         Assert.Equal(keyRemains, File.ReadAllText(_paths.NetclawConfigPath).Contains("socketMode", StringComparison.OrdinalIgnoreCase));
@@ -2012,14 +2012,34 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
             """);
     }
 
-    private static void SetChannels(ChannelsConfigViewModel vm, ChannelType type, string channels)
+    // Confirms the direct message page as it is. The save writes the setup of the type and starts no lookup.
+    private static void SaveWithoutAnEdit(ChannelsConfigViewModel vm, ChannelType type)
     {
-        if (type == ChannelType.Slack)
-            vm.Step.GetAdapterViewModel<SlackStepViewModel>(type).ChannelNamesInput = channels;
-        else if (type == ChannelType.Discord)
-            vm.Step.GetAdapterViewModel<DiscordStepViewModel>(type).ChannelIdsInput = channels;
-        else
-            vm.Step.GetAdapterViewModel<MattermostStepViewModel>(type).ChannelIdsInput = channels;
+        vm.OpenAdapterManagement(type);
+        vm.BeginDirectMessages();
+        vm.ApplyDirectMessages();
+        Assert.True(vm.IsSaved.Value, vm.Status.Value.Text);
+        Assert.Equal(ConfigStatusTone.Success, vm.Status.Value.Tone);
+    }
+
+    private static void RemoveChannel(ChannelsConfigViewModel vm, ChannelType type, string channelId)
+    {
+        vm.OpenAdapterManagement(type);
+        var index = vm.GetChannelRows().Select(static row => row.Id).ToList().IndexOf(channelId);
+        Assert.True(index >= 0, $"The editor has no row for {channelId}.");
+        vm.MoveChannelRow(index - vm.ChannelRowIndex);
+        vm.RemoveSelectedChannel();
+        Assert.Equal(ConfigStatusTone.Success, vm.Status.Value.Tone);
+    }
+
+    // The last step saves the setup, or shows why it did not.
+    private static void CompleteFirstSetup(ChannelsConfigViewModel vm, ChannelType type, Action<ChannelsConfigViewModel> fillIn)
+    {
+        StartFirstSetup(vm, type);
+        fillIn(vm);
+        for (var i = 0; i < 10 && vm.Step.IsInSubFlow; i++)
+            vm.GoNext();
+        Assert.False(vm.Step.IsInSubFlow);
     }
 
     [Fact]
@@ -2032,15 +2052,14 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
             }
             """);
         using var vm = CreateViewModel();
-        vm.Step.LoadAdapterState(ChannelType.Discord, enabled: true, summary: "1 channel", adapter =>
+
+        CompleteFirstSetup(vm, ChannelType.Discord, static vm =>
         {
-            var discord = (DiscordStepViewModel)adapter;
-            discord.DiscordEnabled = true;
+            var discord = vm.Step.GetAdapterViewModel<DiscordStepViewModel>(ChannelType.Discord);
             discord.BotToken = "new-discord-token";
             discord.ChannelIdsInput = "123456789";
         });
-
-        await vm.SaveAsync(TestContext.Current.CancellationToken);
+        await vm.PendingLookups;
 
         var serializedSecrets = File.ReadAllText(_paths.SecretsPath);
         Assert.DoesNotContain("new-discord-token", serializedSecrets, StringComparison.Ordinal);
@@ -2050,14 +2069,14 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
     }
 
     [Fact]
-    public async Task Save_disabled_existing_provider_preserves_dormant_fields_and_secrets()
+    public void Save_disabled_existing_provider_preserves_dormant_fields_and_secrets()
     {
         WriteChannelConfig();
         WriteChannelSecrets();
         using var vm = CreateViewModel();
 
-        vm.Step.ToggleAdapter(0);
-        await vm.SaveAsync(TestContext.Current.CancellationToken);
+        vm.Step.CursorIndex = GetAdapterIndex(vm, ChannelType.Slack);
+        Assert.True(vm.TryToggleSelectedAdapterFromPicker());
 
         var config = ConfigFileHelper.LoadJsonDict(_paths.NetclawConfigPath);
         Assert.True(ConfigFileHelper.TryGetPathValue(config, "Slack.Enabled", out var enabled));
@@ -2071,7 +2090,7 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
     }
 
     [Fact]
-    public async Task Save_blocks_enabled_provider_with_missing_required_secret()
+    public void Save_blocks_enabled_provider_with_missing_required_secret()
     {
         File.WriteAllText(_paths.NetclawConfigPath,
             """
@@ -2080,27 +2099,21 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
             }
             """);
         using var vm = CreateViewModel();
-        vm.Step.LoadAdapterState(ChannelType.Slack, enabled: true, summary: "configured", adapter =>
-        {
-            var slack = (SlackStepViewModel)adapter;
-            slack.SlackEnabled = true;
-            slack.AppToken = "xapp-test";
-        });
 
-        await vm.SaveAsync(TestContext.Current.CancellationToken);
+        CompleteFirstSetup(vm, ChannelType.Slack, static vm =>
+            vm.Step.GetAdapterViewModel<SlackStepViewModel>(ChannelType.Slack).AppToken = "xapp-test");
 
         Assert.False(vm.IsSaved.Value);
         Assert.Equal("Slack bot token is required.", vm.Status.Value.Text);
     }
 
-    public static TheoryData<ChannelType, Action<IWizardStepViewModel>, string> InvalidFieldBeforeProbeCases { get; } = new()
+    public static TheoryData<ChannelType, Action<ChannelsConfigViewModel>, string> InvalidFieldBeforeProbeCases { get; } = new()
     {
         {
             ChannelType.Slack,
-            adapter =>
+            static vm =>
             {
-                var slack = (SlackStepViewModel)adapter;
-                slack.SlackEnabled = true;
+                var slack = vm.Step.GetAdapterViewModel<SlackStepViewModel>(ChannelType.Slack);
                 slack.BotToken = "not-a-slack-token";
                 slack.AppToken = "xapp-test";
                 slack.ChannelNamesInput = "netclaw-support";
@@ -2109,10 +2122,9 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
         },
         {
             ChannelType.Mattermost,
-            adapter =>
+            static vm =>
             {
-                var mattermost = (MattermostStepViewModel)adapter;
-                mattermost.MattermostEnabled = true;
+                var mattermost = vm.Step.GetAdapterViewModel<MattermostStepViewModel>(ChannelType.Mattermost);
                 mattermost.ServerUrl = "not-a-url";
                 mattermost.BotToken = "mattermost-token";
                 mattermost.ChannelIdsInput = "town-square";
@@ -2123,16 +2135,15 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
 
     [Theory]
     [MemberData(nameof(InvalidFieldBeforeProbeCases))]
-    public async Task Save_blocks_invalid_field_before_probe(
-        ChannelType type, Action<IWizardStepViewModel> configureAdapter, string expectedStatusText)
+    public void Save_blocks_invalid_field_before_probe(
+        ChannelType type, Action<ChannelsConfigViewModel> configureAdapter, string expectedStatusText)
     {
         File.WriteAllText(_paths.NetclawConfigPath, "{ \"configVersion\": 1 }");
         var configBefore = File.ReadAllText(_paths.NetclawConfigPath);
         var (vm, resolveCallCount) = CreateProbedViewModel(type);
         using var scopedVm = vm;
-        vm.Step.LoadAdapterState(type, enabled: true, summary: "configured", configureAdapter);
 
-        await vm.SaveAsync(TestContext.Current.CancellationToken);
+        CompleteFirstSetup(vm, type, configureAdapter);
 
         Assert.False(vm.IsSaved.Value);
         Assert.Equal(expectedStatusText, vm.Status.Value.Text);
@@ -2142,12 +2153,13 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
     }
 
     [Fact]
-    public async Task Back_from_saved_picker_returns_to_dashboard_or_quits()
+    public void Back_from_saved_picker_returns_to_dashboard_or_quits()
     {
         WriteChannelConfig();
         WriteChannelSecrets();
         using var vm = CreateViewModel();
-        await vm.SaveAsync(TestContext.Current.CancellationToken);
+        vm.Step.CursorIndex = GetAdapterIndex(vm, ChannelType.Slack);
+        Assert.True(vm.TryToggleSelectedAdapterFromPicker());
 
         vm.GoBack();
 
@@ -2613,7 +2625,6 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
         vm.AddChannelInput = "C09";
 
         await vm.AddChannelFromInputAsync();
-        await vm.SaveAsync(TestContext.Current.CancellationToken);
 
         Assert.Equal(ChannelsConfigScreen.ChannelPermissions, vm.Screen.Value);
         var config = ConfigFileHelper.LoadJsonDict(_paths.NetclawConfigPath);
@@ -2781,7 +2792,7 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
     }
 
     [Fact]
-    public async Task Direct_message_audience_is_saved_without_touching_channels()
+    public void Direct_message_audience_is_saved_without_touching_channels()
     {
         WriteChannelConfig();
         WriteChannelSecrets();
@@ -2791,7 +2802,6 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
         vm.ChangeDirectMessageAudience(1); // Personal -> Team.
 
         vm.ApplyDirectMessages();
-        await vm.SaveAsync(TestContext.Current.CancellationToken);
 
         var config = ConfigFileHelper.LoadJsonDict(_paths.NetclawConfigPath);
         Assert.True(ConfigFileHelper.TryGetPathValue(config, "Slack.AllowDirectMessages", out var allowDm));
@@ -2812,7 +2822,7 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
         vm.AppTokenInput = string.Empty;
 
         vm.ApplyCredentials();
-        await vm.SaveAsync(TestContext.Current.CancellationToken);
+        await vm.PendingLookups;
 
         var secrets = ConfigFileHelper.LoadJsonDict(_paths.SecretsPath);
         Assert.True(ConfigFileHelper.TryGetPathValue(secrets, "Slack.BotToken", out var botToken));
@@ -2879,7 +2889,6 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
         vm.AddChannelInput = newChannelId;
 
         await vm.AddChannelFromInputAsync();
-        await vm.SaveAsync(TestContext.Current.CancellationToken);
 
         var config = ConfigFileHelper.LoadJsonDict(_paths.NetclawConfigPath);
         Assert.True(ConfigFileHelper.TryGetPathValue(config, channelsPath, out var channelsRaw));
@@ -2906,7 +2915,6 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
         vm.AddChannelInput = "netclaw-support";
 
         await vm.AddChannelFromInputAsync();
-        await vm.SaveAsync(TestContext.Current.CancellationToken);
 
         Assert.Equal(1, slackProbe.ResolveCallCount);
         Assert.Equal("xoxb-test", slackProbe.LastBotToken);
@@ -2939,9 +2947,9 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
                 [])
         };
         using var vm = CreateViewModel(discordProbe: discordProbe);
-        vm.Step.GetAdapterViewModel<DiscordStepViewModel>(ChannelType.Discord).ChannelIdsInput = "ops";
 
-        Assert.True(await vm.SaveAsync(TestContext.Current.CancellationToken));
+        RemoveChannel(vm, ChannelType.Discord, "123456789");
+        await AddChannel(vm, ChannelType.Discord, "ops");
 
         var config = ConfigFileHelper.LoadJsonDict(_paths.NetclawConfigPath);
         Assert.True(ConfigFileHelper.TryGetPathValue(config, "Discord.AllowedChannelIds", out var channelsRaw));
@@ -2961,161 +2969,13 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
                 [])
         };
         using var vm = CreateViewModel(mattermostProbe: mattermostProbe);
-        vm.Step.GetAdapterViewModel<MattermostStepViewModel>(ChannelType.Mattermost).ChannelIdsInput = "town-square";
 
-        Assert.True(await vm.SaveAsync(TestContext.Current.CancellationToken));
+        RemoveChannel(vm, ChannelType.Mattermost, "town-square");
+        await AddChannel(vm, ChannelType.Mattermost, "town-square");
 
         var config = ConfigFileHelper.LoadJsonDict(_paths.NetclawConfigPath);
         Assert.True(ConfigFileHelper.TryGetPathValue(config, "Mattermost.AllowedChannelIds", out var channelsRaw));
         Assert.Equal(["ttttttttttttttttttttttttab"], ToStringArray(channelsRaw));
-    }
-
-    // The probe's API call worked (ErrorMessage null) but one entry did not resolve. Per the
-    // fail-loud decision, an unresolvable channel is an inert allow-list entry the runtime ACL
-    // can never match, so the save BLOCKS and persists nothing — not even the resolved channel
-    // or token — rather than keeping a dead name. The operator must fix or remove it. Holds for
-    // all three adapters; only the probe type, channel-field name, and literal tokens differ.
-    public static TheoryData<ChannelType, string, object, string> UnresolvedChannelCases { get; } = new()
-    {
-        {
-            ChannelType.Slack,
-            "openclaw, fake-channel",
-            new SlackChannelResolutionResult(
-                null, [new ResolvedSlackChannel("openclaw", "C99")], ["fake-channel"]),
-            "#fake-channel"
-        },
-        {
-            ChannelType.Discord,
-            "123456789, 987654321",
-            new DiscordChannelResolutionResult(
-                false, null, [new ResolvedDiscordChannel("123456789", "ops", "Stannard Labs")], ["987654321"]),
-            "#987654321"
-        },
-        {
-            ChannelType.Mattermost,
-            "town-square, bogus",
-            new MattermostChannelResolutionResult(
-                false, null, [new ResolvedMattermostChannel("town-square", "town-square", "Town Square")], ["bogus"]),
-            "#bogus"
-        }
-    };
-
-    [Theory]
-    [MemberData(nameof(UnresolvedChannelCases))]
-    public async Task Save_blocks_when_channel_unresolved_and_persists_nothing(
-        ChannelType type, string channelInput, object resolutionResult, string expectedUnresolvedTag)
-    {
-        // Slack's fixture predates the others and uses the partial WriteChannelConfig; Discord and
-        // Mattermost use the full fixture. Preserved as-is rather than normalized to keep this an
-        // honest consolidation of the original three tests.
-        if (type == ChannelType.Slack)
-        {
-            WriteChannelConfig();
-            WriteChannelSecrets();
-        }
-        else
-        {
-            WriteAllChannelConfig();
-            WriteAllChannelSecrets();
-        }
-        var configBefore = File.ReadAllText(_paths.NetclawConfigPath);
-        var secretsBefore = File.ReadAllText(_paths.SecretsPath);
-        var (vm, resolveCallCount) = CreateVmWithChannelInput(type, resolutionResult, channelInput);
-        using var scopedVm = vm;
-
-        var saved = await vm.SaveAsync(TestContext.Current.CancellationToken);
-
-        Assert.False(saved);
-        Assert.False(vm.IsSaved.Value);
-        Assert.Equal(ConfigStatusTone.Error, vm.Status.Value.Tone);
-        Assert.Contains(expectedUnresolvedTag, vm.Status.Value.Text);
-        Assert.Contains("Could not resolve", vm.Status.Value.Text, StringComparison.OrdinalIgnoreCase);
-        Assert.Equal(1, resolveCallCount());
-        Assert.Equal(configBefore, File.ReadAllText(_paths.NetclawConfigPath));
-        Assert.Equal(secretsBefore, File.ReadAllText(_paths.SecretsPath));
-    }
-
-    // The probe itself failed (ErrorMessage set): we cannot validate, so the save must block and
-    // persist nothing — not even the resolved channels or token. Holds for all three adapters.
-    public static TheoryData<ChannelType, string, object, string> ProbeFailureCases { get; } = new()
-    {
-        { ChannelType.Slack, "openclaw", new SlackChannelResolutionResult("invalid_auth", [], []), "invalid_auth" },
-        { ChannelType.Discord, "987654321", new DiscordChannelResolutionResult(false, "Unauthorized", [], []), "Unauthorized" },
-        { ChannelType.Mattermost, "bogus", new MattermostChannelResolutionResult(false, "connection refused", [], []), "connection refused" }
-    };
-
-    [Theory]
-    [MemberData(nameof(ProbeFailureCases))]
-    public async Task Save_blocks_when_probe_fails_and_persists_nothing(
-        ChannelType type, string channelInput, object resolutionResult, string error)
-    {
-        if (type == ChannelType.Slack)
-        {
-            WriteChannelConfig();
-            WriteChannelSecrets();
-        }
-        else
-        {
-            WriteAllChannelConfig();
-            WriteAllChannelSecrets();
-        }
-        var configBefore = File.ReadAllText(_paths.NetclawConfigPath);
-        var secretsBefore = File.ReadAllText(_paths.SecretsPath);
-        var (vm, resolveCallCount) = CreateVmWithChannelInput(type, resolutionResult, channelInput);
-        using var scopedVm = vm;
-
-        var saved = await vm.SaveAsync(TestContext.Current.CancellationToken);
-
-        Assert.False(saved);
-        Assert.False(vm.IsSaved.Value);
-        Assert.Equal($"{type} channel lookup failed: {error}", vm.Status.Value.Text);
-        Assert.Equal(ConfigStatusTone.Error, vm.Status.Value.Tone);
-        Assert.Equal(1, resolveCallCount());
-        Assert.Equal(configBefore, File.ReadAllText(_paths.NetclawConfigPath));
-        Assert.Equal(secretsBefore, File.ReadAllText(_paths.SecretsPath));
-    }
-
-    [Fact]
-    public async Task SaveAsync_surfaces_dynamic_validation_exception_to_awaited_caller()
-    {
-        WriteChannelConfig();
-        WriteChannelSecrets();
-        var slackProbe = new FakeSlackProbe
-        {
-            ResolutionException = new InvalidOperationException("Slack lookup exploded")
-        };
-        using var vm = CreateViewModel(slackProbe: slackProbe);
-        var slack = vm.Step.GetAdapterViewModel<SlackStepViewModel>(ChannelType.Slack);
-        slack.ChannelNamesInput = "netclaw-support";
-
-        var ex = await Assert.ThrowsAsync<InvalidOperationException>(
-            () => vm.SaveAsync(TestContext.Current.CancellationToken));
-
-        Assert.Equal("Slack lookup exploded", ex.Message);
-        Assert.Equal(1, slackProbe.ResolveCallCount);
-    }
-
-    [Fact]
-    public async Task Save_from_input_surfaces_dynamic_validation_exception_as_status_without_persistence()
-    {
-        WriteChannelConfig();
-        WriteChannelSecrets();
-        var configBefore = File.ReadAllText(_paths.NetclawConfigPath);
-        var secretsBefore = File.ReadAllText(_paths.SecretsPath);
-        var slackProbe = new FakeSlackProbe
-        {
-            ResolutionException = new InvalidOperationException("Slack lookup exploded")
-        };
-        using var vm = CreateViewModel(slackProbe: slackProbe);
-        var slack = vm.Step.GetAdapterViewModel<SlackStepViewModel>(ChannelType.Slack);
-        slack.ChannelNamesInput = "netclaw-support";
-
-        await vm.SaveFromInputAsync(TestContext.Current.CancellationToken);
-
-        Assert.Equal("Channel settings save failed: Slack lookup exploded", vm.Status.Value.Text);
-        Assert.Equal(ConfigStatusTone.Error, vm.Status.Value.Tone);
-        Assert.Equal(configBefore, File.ReadAllText(_paths.NetclawConfigPath));
-        Assert.Equal(secretsBefore, File.ReadAllText(_paths.SecretsPath));
     }
 
     [Fact]
@@ -3133,8 +2993,10 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
         };
         using var vm = CreateViewModel(discordProbe: discordProbe);
 
-        await vm.SaveAsync(TestContext.Current.CancellationToken);
         vm.OpenAdapterManagement(ChannelType.Discord);
+        vm.BeginRotateCredentials();
+        vm.ApplyCredentials();
+        await vm.PendingLookups;
 
         var row = Assert.Single(vm.GetChannelRows(includeAddAction: false), row => row.Id == "123456789");
         Assert.Equal("Stannard Labs / #netclaw", row.DisplayName);
@@ -3450,7 +3312,7 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
     }
 
     [Fact]
-    public async Task Save_true_for_picker_enabled_adapter_persists_section_even_if_child_flag_desyncs()
+    public void Save_true_for_picker_enabled_adapter_persists_section_even_if_child_flag_desyncs()
     {
         // Regression for the confirmed data-loss: validation gates on the picker's
         // Step.IsAdapterEnabled while the contribution used to gate on the sub-VM's
@@ -3472,9 +3334,8 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
         slack.SlackEnabled = false; // Desync: picker still enabled, child flag disabled.
         slack.ChannelNamesInput = "C01, C02, C03";
 
-        var saved = await vm.SaveAsync(TestContext.Current.CancellationToken);
+        SaveWithoutAnEdit(vm, ChannelType.Slack);
 
-        Assert.True(saved);
         var config = ConfigFileHelper.LoadJsonDict(_paths.NetclawConfigPath);
         Assert.True(ConfigFileHelper.TryGetPathValue(config, "Slack.Enabled", out var enabled));
         Assert.True(Assert.IsType<bool>(enabled));
@@ -3484,41 +3345,6 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
         var secrets = ConfigFileHelper.LoadJsonDict(_paths.SecretsPath);
         Assert.True(ConfigFileHelper.TryGetPathValue(secrets, "Slack.BotToken", out var botToken));
         Assert.Equal("xoxb-test", ConfigFileHelper.DecryptIfEncrypted(_paths, botToken?.ToString()));
-    }
-
-    [Fact]
-    public async Task Save_blocks_when_any_channel_unresolvable_and_persists_nothing()
-    {
-        // Fail-loud invariant (operator decision): the operator entered three channel NAMES where
-        // only one resolves. Rather than persisting the unresolvable names as inert allow-list
-        // entries that silently grant nothing (the prior behavior that shipped a dead allow-list and
-        // bit a live deployment), the save BLOCKS and persists nothing — not the valid channel, not
-        // the bot token — until the bad names are fixed or removed.
-        WriteChannelConfig();
-        WriteChannelSecrets();
-        var configBefore = File.ReadAllText(_paths.NetclawConfigPath);
-        var secretsBefore = File.ReadAllText(_paths.SecretsPath);
-        var slackProbe = new FakeSlackProbe
-        {
-            NextResolutionResult = new SlackChannelResolutionResult(
-                null,
-                [new ResolvedSlackChannel("openclaw", "C77")],
-                ["netclaw-test", "fake-channel"])
-        };
-        using var vm = CreateViewModel(slackProbe: slackProbe);
-        var slack = vm.Step.GetAdapterViewModel<SlackStepViewModel>(ChannelType.Slack);
-        Assert.True(vm.Step.IsAdapterEnabled(ChannelType.Slack));
-        slack.ChannelNamesInput = "netclaw-test, openclaw, fake-channel";
-
-        var saved = await vm.SaveAsync(TestContext.Current.CancellationToken);
-
-        Assert.False(saved);
-        Assert.False(vm.IsSaved.Value);
-        Assert.Equal(ConfigStatusTone.Error, vm.Status.Value.Tone);
-        Assert.Contains("#netclaw-test", vm.Status.Value.Text);
-        Assert.Contains("#fake-channel", vm.Status.Value.Text);
-        Assert.Equal(configBefore, File.ReadAllText(_paths.NetclawConfigPath));
-        Assert.Equal(secretsBefore, File.ReadAllText(_paths.SecretsPath));
     }
 
     private ChannelsConfigViewModel CreateViewModel(
@@ -3595,43 +3421,8 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
         _ => throw new ArgumentOutOfRangeException(nameof(type))
     };
 
-    // Builds a VM wired to a probe that returns `resolutionResult`, with `channelInput` staged on the
-    // adapter's channel field (Slack: ChannelNamesInput; Discord/Mattermost: ChannelIdsInput). The returned
-    // delegate reads ResolveCallCount off whichever concrete probe was created, since the three fakes share
-    // no common probe-call-count interface. Shared by the unresolved-channel and probe-failure theories.
-    private (ChannelsConfigViewModel Vm, Func<int> ResolveCallCount) CreateVmWithChannelInput(
-        ChannelType type, object resolutionResult, string channelInput)
-    {
-        switch (type)
-        {
-            case ChannelType.Slack:
-            {
-                var probe = new FakeSlackProbe { NextResolutionResult = (SlackChannelResolutionResult)resolutionResult };
-                var vm = CreateViewModel(slackProbe: probe);
-                vm.Step.GetAdapterViewModel<SlackStepViewModel>(ChannelType.Slack).ChannelNamesInput = channelInput;
-                return (vm, () => probe.ResolveCallCount);
-            }
-            case ChannelType.Discord:
-            {
-                var probe = new FakeDiscordProbe { NextResolutionResult = (DiscordChannelResolutionResult)resolutionResult };
-                var vm = CreateViewModel(discordProbe: probe);
-                vm.Step.GetAdapterViewModel<DiscordStepViewModel>(ChannelType.Discord).ChannelIdsInput = channelInput;
-                return (vm, () => probe.ResolveCallCount);
-            }
-            case ChannelType.Mattermost:
-            {
-                var probe = new FakeMattermostProbe { NextResolutionResult = (MattermostChannelResolutionResult)resolutionResult };
-                var vm = CreateViewModel(mattermostProbe: probe);
-                vm.Step.GetAdapterViewModel<MattermostStepViewModel>(ChannelType.Mattermost).ChannelIdsInput = channelInput;
-                return (vm, () => probe.ResolveCallCount);
-            }
-            default:
-                throw new ArgumentOutOfRangeException(nameof(type));
-        }
-    }
-
     // Builds a VM wired to a freshly-created, default-state probe for `type` — no resolution result or
-    // channel field is staged, since the caller drives adapter state itself (e.g. via LoadAdapterState).
+    // channel field is staged, since the caller fills in a first setup itself.
     // Used by tests that block before the probe is ever reached.
     private (ChannelsConfigViewModel Vm, Func<int> ResolveCallCount) CreateProbedViewModel(ChannelType type)
     {

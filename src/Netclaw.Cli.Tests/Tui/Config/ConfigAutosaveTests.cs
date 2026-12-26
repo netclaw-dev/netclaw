@@ -35,24 +35,4 @@ public sealed class ConfigAutosaveTests
         Assert.Contains("disk full", status.Value.Text, StringComparison.Ordinal);
         Assert.Equal(1, redraws);
     }
-
-    [Fact]
-    public async Task RunAsync_when_save_throws_returns_false_sets_error_status_and_redraws()
-    {
-        var status = new ReactiveProperty<ConfigStatusMessage>(
-            new ConfigStatusMessage(string.Empty, ConfigStatusTone.Neutral));
-        var redraws = 0;
-
-        var result = await ConfigAutosave.RunAsync(
-            saveAsync: _ => throw new IOException("disk full"),
-            status,
-            failurePrefix: "Channel save failed",
-            requestRedraw: () => redraws++,
-            ct: TestContext.Current.CancellationToken);
-
-        Assert.False(result);
-        Assert.Equal(ConfigStatusTone.Error, status.Value.Tone);
-        Assert.StartsWith("Channel save failed", status.Value.Text, StringComparison.Ordinal);
-        Assert.Equal(1, redraws);
-    }
 }

@@ -153,7 +153,13 @@ public sealed class EffectiveConfigReportTests : IDisposable
             vm.ToggleSelectedFeature();
             return Task.CompletedTask;
         }),
-        ["channel editor, no change"] = ("^$", static paths => EditSlack(paths, static vm => vm.SaveAsync(Ct))),
+        ["channel editor, no change"] = ("^$", static paths => EditSlack(paths, static vm =>
+        {
+            vm.BeginDirectMessages();
+            vm.ApplyDirectMessages();
+            Assert.True(vm.IsSaved.Value, vm.Status.Value.Text);
+            return Task.CompletedTask;
+        })),
         ["channel editor, add a channel"] = (
             @"^Slack: (\[C0ADDED0001\] |AllowedChannelIds = |(ChannelAudiences|MentionRequiredInThreadByChannel)\.C0ADDED0001 = |mention necessary = in a channel True, in a direct message False, in a thread of )", static paths => EditSlack(paths, static vm =>
         {

@@ -7,7 +7,6 @@ using System.Text.Json.Nodes;
 using Netclaw.Actors.Channels;
 using Netclaw.Cli.Tests.Tui;
 using Netclaw.Cli.Tui.Config;
-using Netclaw.Cli.Tui.Wizard.Steps;
 using Netclaw.Configuration;
 using Xunit;
 
@@ -85,6 +84,7 @@ public sealed class ChannelAccessWriterMutationTests : IDisposable
     private const string TwoChannels =
         """ "DefaultChannelId": "C999", "AllowedChannelIds": ["C111"], "ChannelAudiences": { "C111": "team", "C222": "public" } """;
 
+    // Changes the list of the editor to the given channels with the actions of the operator.
     private async Task<JsonNode> SaveAsync(string channels, string stored = TwoChannels)
     {
         var paths = new NetclawPaths(_home);
@@ -95,9 +95,39 @@ public sealed class ChannelAccessWriterMutationTests : IDisposable
             """);
 
         using var vm = new ChannelsConfigViewModel(paths, new FakeSlackProbe(), new FakeDiscordProbe(), new FakeMattermostProbe());
-        vm.Step.GetAdapterViewModel<SlackStepViewModel>(ChannelType.Slack).ChannelNamesInput = channels;
-        Assert.True(await vm.SaveAsync(), vm.Status.Value.Text);
+        vm.OpenAdapterManagement(ChannelType.Slack);
+        var wanted = channels.Split(", ");
+        foreach (var removed in Listed(vm).Except(wanted).ToList())
+        {
+            vm.MoveChannelRow(Listed(vm).IndexOf(removed) - vm.ChannelRowIndex);
+            vm.RemoveSelectedChannel();
+            AssertSaved(vm);
+        }
+
+        foreach (var added in wanted.Except(Listed(vm)).ToList())
+        {
+            vm.BeginAddChannel();
+            vm.AddChannelInput = added;
+            await vm.AddChannelFromInputAsync();
+            AssertSaved(vm);
+        }
+
+        // Without an edit of the list, a confirmation of the direct messages saves the setup as it is.
+        if (!vm.IsSaved.Value)
+        {
+            vm.BeginDirectMessages();
+            vm.ApplyDirectMessages();
+            AssertSaved(vm);
+        }
+
+        Assert.Equal(wanted.Order(), Listed(vm).Order());
 
         return JsonNode.Parse(await File.ReadAllTextAsync(paths.NetclawConfigPath))!["Slack"]!;
     }
+
+    private static List<string> Listed(ChannelsConfigViewModel vm)
+        => [.. vm.GetChannelRows().Where(static row => !row.IsAction && !row.IsDirectMessage).Select(static row => row.Id)];
+
+    private static void AssertSaved(ChannelsConfigViewModel vm)
+        => Assert.True(vm.IsSaved.Value && vm.Status.Value.Tone == ConfigStatusTone.Success, vm.Status.Value.Text);
 }
