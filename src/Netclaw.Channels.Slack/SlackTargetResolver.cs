@@ -5,23 +5,18 @@
 // -----------------------------------------------------------------------
 using SlackNet;
 using SlackNet.WebApi;
+using Netclaw.Actors.Reminders;
 using Netclaw.Channels;
 using ChannelType = Netclaw.Actors.Channels.ChannelType;
 
 namespace Netclaw.Channels.Slack;
-
-public sealed record SlackTargetResolutionResult(
-    bool Success,
-    string? ErrorMessage,
-    string? ChannelId,
-    string? UserId);
 
 /// <summary>
 /// Resolves human-friendly Slack targets (e.g. #channel, @user, email) into canonical IDs.
 /// </summary>
 public interface ISlackTargetResolver
 {
-    Task<SlackTargetResolutionResult> ResolveAsync(string target, CancellationToken ct = default);
+    Task<ReminderTargetResolution> ResolveAsync(string target, CancellationToken ct = default);
 }
 
 public sealed record SlackChannelPage(IReadOnlyList<Conversation> Channels, string? NextCursor);
@@ -80,10 +75,10 @@ public sealed class SlackTargetResolver(
 
     public IReadOnlySet<ChannelAddressKind> AddressKinds => SupportedAddressKinds;
 
-    public async Task<SlackTargetResolutionResult> ResolveAsync(string target, CancellationToken ct = default)
+    public async Task<ReminderTargetResolution> ResolveAsync(string target, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(target))
-            return new SlackTargetResolutionResult(false, "Target is required.", null, null);
+            return new ReminderTargetResolution.Unresolved("Target is required.");
 
         var raw = target.Trim();
 
@@ -91,55 +86,52 @@ public sealed class SlackTargetResolver(
         {
             var channelId = new SlackChannelId(raw);
             return SlackAclPolicy.IsAllowedChannel(channelId, options, defaultChannelIdAccessor())
-                ? new SlackTargetResolutionResult(true, null, raw, null)
-                : new SlackTargetResolutionResult(false, $"Slack channel '{raw}' is not in the allowed channels list.", null, null);
+                ? new ReminderTargetResolution.Channel(raw)
+                : new ReminderTargetResolution.Unresolved($"Slack channel '{raw}' is not in the allowed channels list.");
         }
 
         if (IsSlackUserId(raw))
         {
             var userId = new SlackUserId(raw);
             return SlackAclPolicy.IsAllowedUser(userId, options)
-                ? new SlackTargetResolutionResult(true, null, null, raw)
-                : new SlackTargetResolutionResult(false, $"Slack user '{raw}' is not in the allowed users list.", null, null);
+                ? new ReminderTargetResolution.User(raw)
+                : new ReminderTargetResolution.Unresolved($"Slack user '{raw}' is not in the allowed users list.");
         }
 
         if (raw.StartsWith("#", StringComparison.Ordinal))
         {
             var channelName = raw[1..].Trim();
             if (string.IsNullOrWhiteSpace(channelName))
-                return new SlackTargetResolutionResult(false, "Channel name is empty.", null, null);
+                return new ReminderTargetResolution.Unresolved("Channel name is empty.");
 
             var channelId = await ResolveChannelByNameAsync(channelName, ct);
             return channelId is not null
-                ? new SlackTargetResolutionResult(true, null, channelId, null)
-                : new SlackTargetResolutionResult(false, $"Could not resolve Slack channel '{raw}'.", null, null);
+                ? new ReminderTargetResolution.Channel(channelId)
+                : new ReminderTargetResolution.Unresolved($"Could not resolve Slack channel '{raw}'.");
         }
 
         if (raw.StartsWith("@", StringComparison.Ordinal))
         {
             var userQuery = raw[1..].Trim();
             if (string.IsNullOrWhiteSpace(userQuery))
-                return new SlackTargetResolutionResult(false, "User name is empty.", null, null);
+                return new ReminderTargetResolution.Unresolved("User name is empty.");
 
             var userId = await ResolveUserAsync(userQuery, ct);
             return userId is not null
-                ? new SlackTargetResolutionResult(true, null, null, userId)
-                : new SlackTargetResolutionResult(false, $"Could not resolve Slack user '{raw}'.", null, null);
+                ? new ReminderTargetResolution.User(userId)
+                : new ReminderTargetResolution.Unresolved($"Could not resolve Slack user '{raw}'.");
         }
 
         var fallbackChannelId = await ResolveChannelByNameAsync(raw, ct);
         if (fallbackChannelId is not null)
-            return new SlackTargetResolutionResult(true, null, fallbackChannelId, null);
+            return new ReminderTargetResolution.Channel(fallbackChannelId);
 
         var fallbackUserId = await ResolveUserAsync(raw, ct);
         if (fallbackUserId is not null)
-            return new SlackTargetResolutionResult(true, null, null, fallbackUserId);
+            return new ReminderTargetResolution.User(fallbackUserId);
 
-        return new SlackTargetResolutionResult(
-            false,
-            $"Could not resolve Slack target '{target}'. Use #channel, @user, or a Slack ID (C..., G..., U...).",
-            null,
-            null);
+        return new ReminderTargetResolution.Unresolved(
+            $"Could not resolve Slack target '{target}'. Use #channel, @user, or a Slack ID (C..., G..., U...).");
     }
 
     public async ValueTask<ChannelAddressResolutionResult> ResolveAsync(

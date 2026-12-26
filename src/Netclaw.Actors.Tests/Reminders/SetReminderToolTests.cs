@@ -550,20 +550,24 @@ public class SetReminderToolTests : TestKit
     }
 
     [Theory]
-    [InlineData("channel-name-resolve", "Post status", "30m", 30, "#general", "C0123ABC", ReminderTargetKind.Channel, "destination",
+    [InlineData("channel-name-resolve", "Post status", "30m", 30, "#general", "C0123ABC", "destination",
         TestDisplayName = "Resolves_hash_channel_name_to_canonical_id")]
-    [InlineData("user-target", "Send results", "15m", 15, "@aaron", "U0456XYZ", ReminderTargetKind.User, "direct_message",
+    [InlineData("user-target", "Send results", "15m", 15, "@aaron", "U0456XYZ", "direct_message",
         TestDisplayName = "Resolves_user_target_to_direct_message_delivery_target")]
     public async Task Resolves_slack_target_to_delivery_target(
         string id, string prompt, string schedule, int fireInMinutes,
-        string address, string resolvedId, ReminderTargetKind resolvedKind, string destinationKind)
+        string address, string resolvedId, string destinationKind)
     {
         var probe = CreateTestProbe();
         var resolver = new TestResolver
         {
-            ResultFor = (input) => input == address
-                ? new ReminderTargetResolution(true, resolvedId, resolvedKind, null)
-                : new ReminderTargetResolution(false, null, ReminderTargetKind.Unknown, $"unexpected target {input}")
+            ResultFor = (input) =>
+            {
+                Assert.Equal(address, input);
+                return destinationKind == "direct_message"
+                    ? new ReminderTargetResolution.User(resolvedId)
+                    : new ReminderTargetResolution.Channel(resolvedId);
+            }
         };
         var tool = new SetReminderTool(probe, _timeProvider, new SchedulingConfig(), [resolver]);
 
@@ -617,11 +621,7 @@ public class SetReminderToolTests : TestKit
         var probe = CreateTestProbe();
         var resolver = new TestResolver
         {
-            ResultFor = (_) => new ReminderTargetResolution(
-                false,
-                null,
-                ReminderTargetKind.Unknown,
-                "Could not resolve Slack target '#nope'. Use #channel, @user, or a Slack ID (C..., G..., U...).")
+            ResultFor = (_) => new ReminderTargetResolution.Unresolved("Could not resolve Slack target '#nope'. Use #channel, @user, or a Slack ID (C..., G..., U...).")
         };
         var tool = new SetReminderTool(probe, _timeProvider, new SchedulingConfig(), [resolver]);
 
@@ -728,8 +728,8 @@ public class SetReminderToolTests : TestKit
         {
             Transport = "discord",
             ResultFor = (input) => input == "<@129847561203948576>"
-                ? new ReminderTargetResolution(true, "129847561203948576", ReminderTargetKind.User, null)
-                : new ReminderTargetResolution(false, null, ReminderTargetKind.Unknown, $"unexpected target {input}")
+                ? new ReminderTargetResolution.User("129847561203948576")
+                : new ReminderTargetResolution.Unresolved($"unexpected target {input}")
         };
         var tool = new SetReminderTool(probe, _timeProvider, new SchedulingConfig(), [resolver]);
 
@@ -797,7 +797,7 @@ public class SetReminderToolTests : TestKit
         var probe = CreateTestProbe();
         var resolver = new TestResolver
         {
-            ResultFor = (_) => new ReminderTargetResolution(true, null, ReminderTargetKind.Channel, null)
+            ResultFor = (_) => new ReminderTargetResolution.Channel(string.Empty)
         };
         var tool = new SetReminderTool(probe, _timeProvider, new SchedulingConfig(), [resolver]);
 

@@ -28,7 +28,7 @@ public sealed class ReminderTargetResolutionPathTests : IDisposable
         var capture = new CaptureSink();
         var probe = _system.ActorOf(Props.Create(() => new CapturingReminderActor(capture, success: true)));
         var resolver = new StubReminderTargetResolver(
-            _ => new ReminderTargetResolution(false, null, ReminderTargetKind.Unknown, "Could not resolve Slack target '#nope'."));
+            _ => new ReminderTargetResolution.Unresolved("Could not resolve Slack target '#nope'."));
 
         var tool = CreateTool(probe, resolver);
 
@@ -54,8 +54,8 @@ public sealed class ReminderTargetResolutionPathTests : IDisposable
         var probe = _system.ActorOf(Props.Create(() => new CapturingReminderActor(capture, success: true)));
         var resolver = new StubReminderTargetResolver(
             input => input == "#ops"
-                ? new ReminderTargetResolution(true, "C0999OPS", ReminderTargetKind.Channel, null)
-                : new ReminderTargetResolution(false, null, ReminderTargetKind.Unknown, $"unexpected target {input}"));
+                ? new ReminderTargetResolution.Channel("C0999OPS")
+                : new ReminderTargetResolution.Unresolved($"unexpected target {input}"));
 
         var tool = CreateTool(probe, resolver);
 
@@ -85,8 +85,8 @@ public sealed class ReminderTargetResolutionPathTests : IDisposable
         var probe = _system.ActorOf(Props.Create(() => new CapturingReminderActor(capture, success: true)));
         var resolver = new StubReminderTargetResolver(
             input => input == "@aaron"
-                ? new ReminderTargetResolution(true, "U0456XYZ", ReminderTargetKind.User, null)
-                : new ReminderTargetResolution(false, null, ReminderTargetKind.Unknown, $"unexpected target {input}"));
+                ? new ReminderTargetResolution.User("U0456XYZ")
+                : new ReminderTargetResolution.Unresolved($"unexpected target {input}"));
 
         var tool = CreateTool(probe, resolver);
 

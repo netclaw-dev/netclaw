@@ -20,14 +20,12 @@ public sealed class MattermostReminderTargetResolverTests
             "@abcdefghijklmnopqrstuvwxyz",
             TestContext.Current.CancellationToken);
 
-        Assert.True(result.Success);
-        Assert.Equal(ReminderTargetKind.User, result.Kind);
+        var user = Assert.IsType<ReminderTargetResolution.User>(result);
         // The canonical form preserves the "@" prefix — Mattermost user IDs and
         // channel IDs are indistinguishable bare strings, so downstream consumers
         // (reminder prompt builder, send_channel_message dispatcher) need the
         // prefix to know which dispatch path to take.
-        Assert.Equal("@abcdefghijklmnopqrstuvwxyz", result.ResolvedId);
-        Assert.Null(result.ErrorMessage);
+        Assert.Equal("@abcdefghijklmnopqrstuvwxyz", user.Id);
     }
 
     [Fact]
@@ -39,10 +37,8 @@ public sealed class MattermostReminderTargetResolverTests
             "abcdefghijklmnopqrstuvwxyz",
             TestContext.Current.CancellationToken);
 
-        Assert.False(result.Success);
-        Assert.Equal(ReminderTargetKind.Unknown, result.Kind);
-        Assert.Null(result.ResolvedId);
-        Assert.Contains("Ambiguous", result.ErrorMessage);
+        var unresolved = Assert.IsType<ReminderTargetResolution.Unresolved>(result);
+        Assert.Contains("Ambiguous", unresolved.Reason);
     }
 
     [Fact]
@@ -52,10 +48,9 @@ public sealed class MattermostReminderTargetResolverTests
             "channel:abcdefghijklmnopqrstuvwxyz",
             TestContext.Current.CancellationToken);
 
-        Assert.True(result.Success);
-        Assert.Equal(ReminderTargetKind.Channel, result.Kind);
+        var channel = Assert.IsType<ReminderTargetResolution.Channel>(result);
         // Canonical form preserves the "channel:" prefix; see the user-prefix test.
-        Assert.Equal("channel:abcdefghijklmnopqrstuvwxyz", result.ResolvedId);
+        Assert.Equal("channel:abcdefghijklmnopqrstuvwxyz", channel.Id);
     }
 
     [Fact]
@@ -63,10 +58,8 @@ public sealed class MattermostReminderTargetResolverTests
     {
         var result = await _resolver.ResolveAsync("@aaron", TestContext.Current.CancellationToken);
 
-        Assert.False(result.Success);
-        Assert.Equal(ReminderTargetKind.Unknown, result.Kind);
-        Assert.Null(result.ResolvedId);
-        Assert.Contains("Could not resolve Mattermost target", result.ErrorMessage);
+        var unresolved = Assert.IsType<ReminderTargetResolution.Unresolved>(result);
+        Assert.Contains("Could not resolve Mattermost target", unresolved.Reason);
     }
 
     [Fact]
@@ -74,8 +67,8 @@ public sealed class MattermostReminderTargetResolverTests
     {
         var result = await _resolver.ResolveAsync("", TestContext.Current.CancellationToken);
 
-        Assert.False(result.Success);
-        Assert.Contains("required", result.ErrorMessage);
+        var unresolved = Assert.IsType<ReminderTargetResolution.Unresolved>(result);
+        Assert.Contains("required", unresolved.Reason);
     }
 
     [Fact]
@@ -83,8 +76,8 @@ public sealed class MattermostReminderTargetResolverTests
     {
         var result = await _resolver.ResolveAsync("channel:short", TestContext.Current.CancellationToken);
 
-        Assert.False(result.Success);
-        Assert.Contains("Invalid Mattermost channel ID", result.ErrorMessage);
+        var unresolved = Assert.IsType<ReminderTargetResolution.Unresolved>(result);
+        Assert.Contains("Invalid Mattermost channel ID", unresolved.Reason);
     }
 
     [Fact]

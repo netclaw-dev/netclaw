@@ -3,6 +3,7 @@
 //      Copyright (C) 2026 - 2026 Petabridge, LLC <https://petabridge.com>
 // </copyright>
 // -----------------------------------------------------------------------
+using Netclaw.Actors.Reminders;
 using Netclaw.Channels;
 using Netclaw.Channels.Slack;
 using SlackNet;
@@ -31,9 +32,8 @@ public sealed class SlackTargetResolverTests
         var resolver = CreateResolver(lookup, new SlackChannelOptions { AllowedChannelIds = ["C1"] });
         var result = await resolver.ResolveAsync("#openclaw", TestContext.Current.CancellationToken);
 
-        Assert.True(result.Success);
-        Assert.Equal("C1", result.ChannelId);
-        Assert.Null(result.UserId);
+        var channel = Assert.IsType<ReminderTargetResolution.Channel>(result);
+        Assert.Equal("C1", channel.Id);
     }
 
     [Fact]
@@ -64,9 +64,8 @@ public sealed class SlackTargetResolverTests
         var resolver = CreateResolver(lookup);
         var result = await resolver.ResolveAsync("@aaron", TestContext.Current.CancellationToken);
 
-        Assert.True(result.Success);
-        Assert.Equal("U42", result.UserId);
-        Assert.Null(result.ChannelId);
+        var user = Assert.IsType<ReminderTargetResolution.User>(result);
+        Assert.Equal("U42", user.Id);
     }
 
     [Fact]
@@ -88,10 +87,8 @@ public sealed class SlackTargetResolverTests
         var resolver = CreateResolver(lookup);
         var result = await resolver.ResolveAsync("aaron", TestContext.Current.CancellationToken);
 
-        Assert.False(result.Success);
-        Assert.Contains("Could not resolve", result.ErrorMessage);
-        Assert.Null(result.ChannelId);
-        Assert.Null(result.UserId);
+        var unresolved = Assert.IsType<ReminderTargetResolution.Unresolved>(result);
+        Assert.Contains("Could not resolve", unresolved.Reason);
     }
 
     [Fact]
@@ -112,8 +109,8 @@ public sealed class SlackTargetResolverTests
         var resolver = CreateResolver(lookup, new SlackChannelOptions { AllowedChannelIds = ["C777"] });
         var result = await resolver.ResolveAsync("openclaw", TestContext.Current.CancellationToken);
 
-        Assert.True(result.Success);
-        Assert.Equal("C777", result.ChannelId);
+        var channel = Assert.IsType<ReminderTargetResolution.Channel>(result);
+        Assert.Equal("C777", channel.Id);
     }
 
     [Fact]
@@ -124,8 +121,8 @@ public sealed class SlackTargetResolverTests
 
         var result = await resolver.ResolveAsync("C0123ABCDEF", TestContext.Current.CancellationToken);
 
-        Assert.True(result.Success);
-        Assert.Equal("C0123ABCDEF", result.ChannelId);
+        var channel = Assert.IsType<ReminderTargetResolution.Channel>(result);
+        Assert.Equal("C0123ABCDEF", channel.Id);
         Assert.Equal(0, lookup.ChannelListCallCount);
         Assert.Equal(0, lookup.UserListCallCount);
     }
@@ -138,8 +135,8 @@ public sealed class SlackTargetResolverTests
 
         var result = await resolver.ResolveAsync("U0456XYZABC", TestContext.Current.CancellationToken);
 
-        Assert.True(result.Success);
-        Assert.Equal("U0456XYZABC", result.UserId);
+        var user = Assert.IsType<ReminderTargetResolution.User>(result);
+        Assert.Equal("U0456XYZABC", user.Id);
         Assert.Equal(0, lookup.ChannelListCallCount);
         Assert.Equal(0, lookup.UserListCallCount);
     }
