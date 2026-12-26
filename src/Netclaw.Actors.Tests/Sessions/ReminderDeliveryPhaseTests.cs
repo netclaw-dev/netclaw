@@ -91,11 +91,7 @@ public sealed class ReminderCompactionDeliveryTests : ReminderDeliveryTestBase
                 await EventFilter.Error(contains: ReminderSlug).ExpectAsync(1, async () =>
                 {
                     SendDeliveryFailed(sessionId, completed.TurnNumber, DeliveryFailureKind.TransportFailure);
-                    await ActorRegistry.Get<SessionManagerActorKey>().Ask<CommandAck>(new SendUserMessage
-                    {
-                        SessionId = sessionId,
-                        Content = "Buffered while compacting"
-                    }, TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+                    await SendAsync(sessionId, "Buffered while compacting", null);
                 }, cancellationToken: TestContext.Current.CancellationToken);
             }, cancellationToken: TestContext.Current.CancellationToken);
 
@@ -221,12 +217,7 @@ public sealed class ReminderPassivatingDrainDeliveryTests : ReminderDeliveryTest
         var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("drain-reap-subscriber");
         await JoinAsync(sessionManager, subscriber, sessionId);
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Check the open pull requests",
-            Source = ReminderSource(FireKey)
-        }, TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Check the open pull requests", ReminderSource(FireKey));
 
         await jobManagerProbe.ExpectMsgAsync<StartBackgroundJob>(
             TimeSpan.FromSeconds(10), cancellationToken: TestContext.Current.CancellationToken);

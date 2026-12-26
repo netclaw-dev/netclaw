@@ -103,22 +103,12 @@ public class ToolBatchHistoryWedgeTests : LlmSessionTestBase
         _executor.FailInterpretForCallIds.Add("call-B");
 
         var sessionId = new SessionId("test-channel/tool-batch-wedge");
-        var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("wedge-sub");
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(10), ct);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: ct);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
 
         // Act: drive the failed batch and a later user request.
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "run two tools"
-        }, TimeSpan.FromSeconds(3), ct);
+        await SendAsync(sessionId, "run two tools", null);
 
         await subscriber.FishForMessageAsync<object>(
             m => m is TurnCompleted { Outcome: TurnOutcome.Failed }, TimeSpan.FromSeconds(10),
@@ -128,11 +118,7 @@ public class ToolBatchHistoryWedgeTests : LlmSessionTestBase
         // assembled messages ARE the conversation history (the error reply is
         // in-memory only and never persisted, so this is the only way to observe
         // the ordering the provider would see).
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "are you there?"
-        }, TimeSpan.FromSeconds(3), ct);
+        await SendAsync(sessionId, "are you there?", null);
 
         var followUp = await subscriber.FishForMessageAsync<object>(
             m => m is TextOutput, TimeSpan.FromSeconds(10), cancellationToken: ct);

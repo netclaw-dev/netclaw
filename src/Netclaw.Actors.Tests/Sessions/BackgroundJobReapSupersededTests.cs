@@ -86,18 +86,8 @@ public sealed class BackgroundJobReapSupersededTests : LlmSessionTestBase
         var sessionId = new SessionId("test-channel/superseded-reap-passivation");
         var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("superseded-reap-sub");
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Start the dev server",
-            Source = RequesterSource("local-user")
-        }, TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
+        await SendAsync(sessionId, "Start the dev server", RequesterSource("local-user"));
         await jobManagerProbe.ExpectMsgAsync<StartBackgroundJob>(
             TimeSpan.FromSeconds(10), cancellationToken: TestContext.Current.CancellationToken);
         jobManagerProbe.Reply(new BackgroundJobStarted(
@@ -123,12 +113,7 @@ public sealed class BackgroundJobReapSupersededTests : LlmSessionTestBase
 
         _fakeChatClient.ToolCallsOnFirstCall = null;
         var resumed = CreateTestProbe("superseded-reap-resumed");
-        await sessionManager.Ask<SessionJoined>(new JoinSession(resumed)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await resumed.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(resumed, sessionId, OutputFilter.Full);
         var child = await Sys.ActorSelection($"/user/session-manager/{escapedId}")
             .ResolveOne(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
         Watch(child);

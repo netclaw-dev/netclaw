@@ -79,20 +79,10 @@ public sealed class SlashCommandSkillContentTests : LlmSessionTestBase
             _snapshots.Release();
 
         var sessionId = new SessionId($"test-channel/slash-body-{delaySnapshot}-{failSnapshot}");
-        var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("slash-body-sub");
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "/demo-skill run it"
-        }, TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "/demo-skill run it", null);
 
         await _snapshots.Requested.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
         if (delaySnapshot)

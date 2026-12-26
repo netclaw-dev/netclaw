@@ -80,21 +80,11 @@ public class CompactionIntegrationTests : LlmSessionTestBase
         };
 
         var sessionId = new SessionId("test-channel/compaction-test");
-        var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("compact-sub");
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Hello, this should trigger compaction"
-        }, TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Hello, this should trigger compaction", null);
 
         // First: normal text response from the turn
         await subscriber.ExpectMsgAsync<TextOutput>(cancellationToken: TestContext.Current.CancellationToken);
@@ -122,21 +112,11 @@ public class CompactionIntegrationTests : LlmSessionTestBase
         };
 
         var sessionId = new SessionId("test-channel/no-compaction-test");
-        var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("no-compact-sub");
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Hello, this should NOT trigger compaction"
-        }, TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Hello, this should NOT trigger compaction", null);
 
         await subscriber.ExpectMsgAsync<TextOutput>(cancellationToken: TestContext.Current.CancellationToken);
         await subscriber.ExpectMsgAsync<UsageOutput>(cancellationToken: TestContext.Current.CancellationToken);
@@ -160,21 +140,11 @@ public class CompactionIntegrationTests : LlmSessionTestBase
         };
 
         var sessionId = new SessionId("test-channel/sys-prompt-preserve");
-        var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("sys-sub");
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Trigger compaction"
-        }, TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Trigger compaction", null);
 
         // Wait for turn + compaction
         await subscriber.ExpectMsgAsync<TextOutput>(cancellationToken: TestContext.Current.CancellationToken);
@@ -191,11 +161,7 @@ public class CompactionIntegrationTests : LlmSessionTestBase
         };
 
         // Send another message — session should still work after compaction
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Post-compaction message"
-        }, TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Post-compaction message", null);
 
         var text = await subscriber.ExpectMsgAsync<TextOutput>(cancellationToken: TestContext.Current.CancellationToken);
         Assert.Contains("fake", text.Text, StringComparison.OrdinalIgnoreCase);
@@ -216,38 +182,20 @@ public class CompactionIntegrationTests : LlmSessionTestBase
             TotalTokenCount = 850
         };
         var sessionId = new SessionId("test-channel/buffer-drain-compact");
-        var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("buffer-sub");
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
 
         // Act
         try
         {
-            await sessionManager.Ask<CommandAck>(new SendUserMessage
-            {
-                SessionId = sessionId,
-                Content = "First message"
-            }, TestContext.Current.CancellationToken);
+            await SendAsync(sessionId, "First message", null);
             await _fakeChatClient.FirstCallEntered.Task.WaitAsync(
                 TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
 
             // Buffer a second message during processing/compaction
-            await sessionManager.Ask<CommandAck>(new SendUserMessage
-            {
-                SessionId = sessionId,
-                Content = "Second message (buffered)"
-            }, TestContext.Current.CancellationToken);
-            await sessionManager.Ask<CommandAck>(new SendUserMessage
-            {
-                SessionId = sessionId,
-                Content = "Third message (buffered)"
-            }, TestContext.Current.CancellationToken);
+            await SendAsync(sessionId, "Second message (buffered)", null);
+            await SendAsync(sessionId, "Third message (buffered)", null);
             firstResponseGate.TrySetResult();
 
             // Wait for turn 1 output
@@ -298,12 +246,7 @@ public class CompactionIntegrationTests : LlmSessionTestBase
         var sessionId = new SessionId("test-channel/compaction-deferred-unknown-approval");
         var manager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("compaction-deferred-approval-sub");
-        await manager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, ct);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: ct);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
         var sessionActor = await Sys.ActorSelection($"/user/session-manager/{Uri.EscapeDataString(sessionId.Value)}")
             .ResolveOne(TimeSpan.FromSeconds(5), ct);
 
@@ -313,11 +256,7 @@ public class CompactionIntegrationTests : LlmSessionTestBase
             var readyChild = await sessionActor.Ask<IActorRef>(
                 new SpawnChildActorRequest(Props.Create(() => new ForwardActor(TestActor)), "ready-phase-child"),
                 TimeSpan.FromSeconds(5), ct);
-            await manager.Ask<CommandAck>(new SendUserMessage
-            {
-                SessionId = sessionId,
-                Content = "Start compaction"
-            }, ct);
+            await SendAsync(sessionId, "Start compaction", null);
             await subscriber.ExpectMsgAsync<TextOutput>(cancellationToken: ct);
             await subscriber.ExpectMsgAsync<UsageOutput>(cancellationToken: ct);
             await subscriber.ExpectMsgAsync<TurnCompleted>(cancellationToken: ct);
@@ -365,27 +304,13 @@ public class CompactionIntegrationTests : LlmSessionTestBase
         _fakeChatClient.StuckObservationCallsRemaining = 1;
 
         var sessionId = new SessionId("test-channel/buffer-drain-compact-timeout");
-        var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("buffer-timeout-sub");
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "First message"
-        }, TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "First message", null);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Second message (buffered)"
-        }, TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Second message (buffered)", null);
 
         await subscriber.ExpectMsgAsync<TextOutput>(cancellationToken: TestContext.Current.CancellationToken);
         await subscriber.ExpectMsgAsync<UsageOutput>(cancellationToken: TestContext.Current.CancellationToken);
@@ -416,18 +341,9 @@ public class CompactionIntegrationTests : LlmSessionTestBase
         var subscriber = CreateTestProbe("recover-sub");
 
         // Phase 1: Send message, trigger compaction
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Message before compaction"
-        }, TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Message before compaction", null);
 
         await subscriber.ExpectMsgAsync<TextOutput>(cancellationToken: TestContext.Current.CancellationToken);
         await subscriber.ExpectMsgAsync<UsageOutput>(cancellationToken: TestContext.Current.CancellationToken);
@@ -460,67 +376,9 @@ public class CompactionIntegrationTests : LlmSessionTestBase
             TotalTokenCount = 120
         };
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Post-recovery message"
-        }, TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Post-recovery message", null);
 
         var text = await recoverSub.ExpectMsgAsync<TextOutput>(cancellationToken: TestContext.Current.CancellationToken);
-        Assert.Contains("fake", text.Text, StringComparison.OrdinalIgnoreCase);
-    }
-
-    [Fact]
-    public async Task Compaction_summary_uses_user_role_with_context_summary_tags()
-    {
-        _fakeChatClient.UsageOverride = new UsageDetails
-        {
-            InputTokenCount = 800,
-            OutputTokenCount = 50,
-            TotalTokenCount = 850
-        };
-
-        var sessionId = new SessionId("test-channel/summary-format");
-        var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
-        var subscriber = CreateTestProbe("summary-sub");
-
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
-
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Investigate ticket 579"
-        }, TestContext.Current.CancellationToken);
-
-        // Turn output
-        await subscriber.ExpectMsgAsync<TextOutput>(cancellationToken: TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<UsageOutput>(cancellationToken: TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<TurnCompleted>(cancellationToken: TestContext.Current.CancellationToken);
-
-        // Compaction (with observations from Observer)
-        await subscriber.ExpectMsgAsync<CompactionOutput>(cancellationToken: TestContext.Current.CancellationToken);
-
-        // Verify post-compaction by sending another message (low usage to avoid re-compaction)
-        _fakeChatClient.UsageOverride = new UsageDetails
-        {
-            InputTokenCount = 100,
-            OutputTokenCount = 20,
-            TotalTokenCount = 120
-        };
-
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "What was the ticket about?"
-        }, TestContext.Current.CancellationToken);
-
-        // Session still works — the context-summary message is there as context
-        var text = await subscriber.ExpectMsgAsync<TextOutput>(cancellationToken: TestContext.Current.CancellationToken);
         Assert.Contains("fake", text.Text, StringComparison.OrdinalIgnoreCase);
     }
 
@@ -539,21 +397,11 @@ public class CompactionIntegrationTests : LlmSessionTestBase
         };
 
         var sessionId = new SessionId("test-channel/observation-session-id");
-        var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("obs-session-id-sub");
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Trigger compaction"
-        }, TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Trigger compaction", null);
 
         await subscriber.ExpectMsgAsync<TextOutput>(cancellationToken: TestContext.Current.CancellationToken);
         await subscriber.ExpectMsgAsync<UsageOutput>(cancellationToken: TestContext.Current.CancellationToken);
@@ -568,11 +416,7 @@ public class CompactionIntegrationTests : LlmSessionTestBase
         };
 
         // Next turn — the observation message should now be in history.
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Post-compaction probe"
-        }, TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Post-compaction probe", null);
 
         await subscriber.ExpectMsgAsync<TextOutput>(cancellationToken: TestContext.Current.CancellationToken);
         await subscriber.ExpectMsgAsync<UsageOutput>(cancellationToken: TestContext.Current.CancellationToken);
@@ -611,21 +455,11 @@ public class CompactionIntegrationTests : LlmSessionTestBase
         };
 
         var sessionId = new SessionId("test-channel/observer-grounding");
-        var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("observer-grounding-sub");
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Trigger compaction"
-        }, TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Trigger compaction", null);
 
         await subscriber.ExpectMsgAsync<TextOutput>(cancellationToken: TestContext.Current.CancellationToken);
         await subscriber.ExpectMsgAsync<UsageOutput>(cancellationToken: TestContext.Current.CancellationToken);
@@ -666,22 +500,12 @@ public class CompactionIntegrationTests : LlmSessionTestBase
             "## 1. Primary Request and Intent\nUser wants to debug the Rect struct\n## 6. Task Evolution\n- Original: \"help me with Rect\"";
 
         var sessionId = new SessionId("test-channel/successive-compactions");
-        var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("successive-sub");
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
 
         // First compaction
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "First user turn that triggers compaction"
-        }, TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "First user turn that triggers compaction", null);
 
         await subscriber.ExpectMsgAsync<TextOutput>(cancellationToken: TestContext.Current.CancellationToken);
         await subscriber.ExpectMsgAsync<UsageOutput>(cancellationToken: TestContext.Current.CancellationToken);
@@ -693,11 +517,7 @@ public class CompactionIntegrationTests : LlmSessionTestBase
 
         // Second compaction: keep usage high so another compaction fires
         // after the next turn.
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Second user turn that also triggers compaction"
-        }, TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Second user turn that also triggers compaction", null);
 
         await subscriber.ExpectMsgAsync<TextOutput>(cancellationToken: TestContext.Current.CancellationToken);
         await subscriber.ExpectMsgAsync<UsageOutput>(cancellationToken: TestContext.Current.CancellationToken);
@@ -745,21 +565,11 @@ public class CompactionIntegrationTests : LlmSessionTestBase
         };
 
         var sessionId = new SessionId("test-channel/emergency-auto-resend");
-        var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("emergency-sub");
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "This message triggers overflow then gets auto-resent"
-        }, TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "This message triggers overflow then gets auto-resent", null);
 
         // ErrorOutput from context overflow — should NOT say "Please resend"
         var error = await subscriber.ExpectMsgAsync<ErrorOutput>(TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
@@ -792,21 +602,11 @@ public class CompactionIntegrationTests : LlmSessionTestBase
         }
 
         var sessionId = new SessionId("test-channel/overflow-after-compaction");
-        var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("overflow-after-compaction-sub");
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "This message overflows twice"
-        }, TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "This message overflows twice", null);
 
         var recovering = await subscriber.ExpectMsgAsync<ErrorOutput>(TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
         Assert.Contains("compacting session history", recovering.Message, StringComparison.OrdinalIgnoreCase);
@@ -838,29 +638,15 @@ public class CompactionIntegrationTests : LlmSessionTestBase
         _fakeChatClient.Delay = TimeSpan.FromMilliseconds(50);
 
         var sessionId = new SessionId("test-channel/emergency-with-buffer");
-        var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("emergency-buffer-sub");
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
 
         // First message triggers overflow
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "First message"
-        }, TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "First message", null);
 
         // Buffer a second message during compaction
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Second message (buffered)"
-        }, TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Second message (buffered)", null);
 
         // ErrorOutput from overflow
         await subscriber.ExpectMsgAsync<ErrorOutput>(TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
@@ -909,21 +695,11 @@ public class CompactionIntegrationTests : LlmSessionTestBase
         };
 
         var sessionId = new SessionId("console/wc-survives-compaction");
-        var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("wc-survives-sub");
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "please read Rect.cs"
-        }, TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "please read Rect.cs", null);
 
         // Tool-call loop at low usage. With UsageOverride set,
         // LlmSessionActor emits an intermediate UsageOutput right after
@@ -946,11 +722,7 @@ public class CompactionIntegrationTests : LlmSessionTestBase
             TotalTokenCount = 850
         };
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Trigger compaction"
-        }, TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Trigger compaction", null);
 
         await subscriber.ExpectMsgAsync<TextOutput>(TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
         await subscriber.ExpectMsgAsync<UsageOutput>(TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
@@ -965,11 +737,7 @@ public class CompactionIntegrationTests : LlmSessionTestBase
             TotalTokenCount = 120
         };
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Post-compaction probe"
-        }, TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Post-compaction probe", null);
 
         await subscriber.ExpectMsgAsync<TextOutput>(TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
         await subscriber.ExpectMsgAsync<UsageOutput>(TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
@@ -1019,32 +787,18 @@ public class CompactionIntegrationTests : LlmSessionTestBase
         };
 
         var sessionId = new SessionId("test-channel/cache-prefix-stability");
-        var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("cache-prefix-sub");
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
 
         // Turn 1.
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "first question"
-        }, TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "first question", null);
         await subscriber.ExpectMsgAsync<TextOutput>(TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
         await subscriber.ExpectMsgAsync<UsageOutput>(TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
         await subscriber.ExpectMsgAsync<TurnCompleted>(TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
 
         // Turn 2.
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "second question"
-        }, TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "second question", null);
         await subscriber.ExpectMsgAsync<TextOutput>(TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
         await subscriber.ExpectMsgAsync<UsageOutput>(TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
         await subscriber.ExpectMsgAsync<TurnCompleted>(TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);

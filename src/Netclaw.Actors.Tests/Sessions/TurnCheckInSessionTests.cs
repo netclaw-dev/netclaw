@@ -247,11 +247,7 @@ public sealed class TurnCheckInSessionTests(ITestOutputHelper output) : LlmSessi
     private async Task<TestProbe> JoinAsync(SessionId sessionId)
     {
         var subscriber = CreateTestProbe();
-        await ActorRegistry.Get<SessionManagerActorKey>().Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId, Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
         return subscriber;
     }
 

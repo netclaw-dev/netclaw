@@ -151,14 +151,8 @@ public sealed class RecoveredApprovalAbandonmentTests : LlmSessionTestBase
                 new Dictionary<string, object?> { ["command"] = "git status" })
         ];
 
-        var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var first = CreateTestProbe("first-subscriber");
-        await sessionManager.Ask<SessionJoined>(new JoinSession(first)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await first.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(first, sessionId, OutputFilter.Full);
         await SendAsync(sessionId, "Run git status", RequesterSource(Requester));
         await first.ExpectMsgAsync<ToolCallOutput>(
             TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
@@ -172,12 +166,7 @@ public sealed class RecoveredApprovalAbandonmentTests : LlmSessionTestBase
         await ExpectTerminatedAsync(session, cancellationToken: TestContext.Current.CancellationToken);
 
         var recovered = CreateTestProbe("recovered-subscriber");
-        await sessionManager.Ask<SessionJoined>(new JoinSession(recovered)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await recovered.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(recovered, sessionId, OutputFilter.Full);
         return recovered;
     }
 

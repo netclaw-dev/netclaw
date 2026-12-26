@@ -72,21 +72,11 @@ public class MaxToolIterationTests : LlmSessionTestBase
             Task.FromResult($"result:{call.Arguments!["query"]}");
 
         var sessionId = new SessionId("test-channel/max-iter-test");
-        var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("max-iter-sub");
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken); // Drain subscriber notification
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full); // Drain subscriber notification
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Use each distinct search result to complete the task"
-        }, TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Use each distinct search result to complete the task", null);
 
         var results = new List<ToolResultOutput>();
         for (var i = 0; i < UsefulRounds; i++)

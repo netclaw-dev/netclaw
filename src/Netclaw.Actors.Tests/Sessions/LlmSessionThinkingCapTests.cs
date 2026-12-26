@@ -158,21 +158,12 @@ public sealed class LlmSessionThinkingCapTests(ITestOutputHelper output) : LlmSe
     private async Task StartTurnAsync(string sessionIdValue)
     {
         var sessionId = new SessionId(sessionIdValue);
-        var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         _subscriber = CreateTestProbe("thinking-cap-sub");
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(_subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Text | OutputFilter.TextStreaming | OutputFilter.Thinking | OutputFilter.ToolCalls
-        }, TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
-        await _subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(
+            _subscriber, sessionId, OutputFilter.Text | OutputFilter.TextStreaming | OutputFilter.Thinking | OutputFilter.ToolCalls);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Plan the scene"
-        }, TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Plan the scene", null);
 
         // The watchdog is armed before the stream is invoked, so the first step is safe.
         await _chatClient.WaitForStreamInvocationAsync(TestContext.Current.CancellationToken);

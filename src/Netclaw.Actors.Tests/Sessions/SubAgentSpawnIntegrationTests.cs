@@ -255,22 +255,11 @@ public class SubAgentSpawnIntegrationTests : LlmSessionTestBase
         try
         {
         var sessionId = new SessionId("console/subagent-integration");
-        var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("subagent-events");
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Use a subagent to summarize the file",
-            Source = BuildPersonalSource()
-        }, TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Use a subagent to summarize the file", BuildPersonalSource());
 
         var toolCall = await subscriber.ExpectMsgAsync<ToolCallOutput>(TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
         Assert.Equal("spawn_agent", toolCall.ToolName.Value);
@@ -419,21 +408,10 @@ public class SubAgentSpawnIntegrationTests : LlmSessionTestBase
         try
         {
             var sessionId = new SessionId("console/child-mid-loop-count");
-            var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
             var subscriber = CreateTestProbe("child-mid-loop-events");
-            await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-            {
-                SessionId = sessionId,
-                Filter = OutputFilter.Full
-            }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-            await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+            await JoinAsync(subscriber, sessionId, OutputFilter.Full);
 
-            await sessionManager.Ask<CommandAck>(new SendUserMessage
-            {
-                SessionId = sessionId,
-                Content = "Start a helper and repeat the search.",
-                Source = BuildPersonalSource()
-            }, TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
+            await SendAsync(sessionId, "Start a helper and repeat the search.", BuildPersonalSource());
 
             var outputs = new List<object>();
             await AwaitAssertAsync(
@@ -554,24 +532,13 @@ public class SubAgentSpawnIntegrationTests : LlmSessionTestBase
         ];
 
         var sessionId = new SessionId("console/tool-footprint-baseline");
-        var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("tool-footprint-events");
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
 
         var parentCallCountBeforeSend = _clientProvider.Main.CallCount;
         var parentResumeMarker = PrepareParentResumeMarker();
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Use the summarizer.",
-            Source = BuildPersonalSource()
-        }, TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Use the summarizer.", BuildPersonalSource());
         await ExpectChildTerminalAndParentResumeAsync(
             subscriber,
             "summarizer",
@@ -632,25 +599,13 @@ public class SubAgentSpawnIntegrationTests : LlmSessionTestBase
         ]);
 
         var sessionId = new SessionId("console/subagent-progressive-disclosure");
-        var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("subagent-progressive-disclosure-events");
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(
-            cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
 
         var parentCallCountBeforeSend = _clientProvider.Main.CallCount;
         var parentResumeMarker = PrepareParentResumeMarker();
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Use one deferred child tool.",
-            Source = BuildPersonalSource()
-        }, TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Use one deferred child tool.", BuildPersonalSource());
         await ExpectChildTerminalAndParentResumeAsync(
             subscriber,
             "summarizer",
@@ -755,25 +710,13 @@ public class SubAgentSpawnIntegrationTests : LlmSessionTestBase
         ]);
 
         var sessionId = new SessionId("console/subagent-policy-boundaries");
-        var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("subagent-policy-boundary-events");
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(
-            cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
 
         var parentCallCountBeforeSend = _clientProvider.Main.CallCount;
         var parentResumeMarker = PrepareParentResumeMarker();
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Use a child to check unavailable tools.",
-            Source = BuildPersonalSource()
-        }, TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Use a child to check unavailable tools.", BuildPersonalSource());
         await ExpectChildTerminalAndParentResumeAsync(
             subscriber,
             "summarizer",
@@ -865,23 +808,12 @@ public class SubAgentSpawnIntegrationTests : LlmSessionTestBase
         var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("subagent-denied-native-correction-events");
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(
-            cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
 
         var source = BuildPersonalSource();
         var parentCallCountBeforeSend = _clientProvider.Main.CallCount;
         var parentResumeMarker = PrepareParentResumeMarker();
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Use a child to check denied native tool names.",
-            Source = source
-        }, TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Use a child to check denied native tool names.", source);
         await subscriber.ExpectMsgAsync<ToolCallOutput>(
             TimeSpan.FromSeconds(3),
             cancellationToken: TestContext.Current.CancellationToken);
@@ -967,28 +899,16 @@ public class SubAgentSpawnIntegrationTests : LlmSessionTestBase
         _clientProvider.Compaction.PlannedResponses.Enqueue([new TextContent("Fresh child completed.")]);
 
         var sessionId = new SessionId("console/subagent-tool-isolation");
-        var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("subagent-tool-isolation-events");
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(
-            cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
 
         var completedChildren = 0;
         foreach (var (content, _) in parentSpawns)
         {
             var parentCallCountBeforeSend = _clientProvider.Main.CallCount;
             var parentResumeMarker = PrepareParentSpawnReplies(parentSpawns);
-            await sessionManager.Ask<CommandAck>(new SendUserMessage
-            {
-                SessionId = sessionId,
-                Content = content,
-                Source = BuildPersonalSource()
-            }, TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
+            await SendAsync(sessionId, content, BuildPersonalSource());
             await ExpectChildTerminalAndParentResumeAsync(
                 subscriber,
                 "summarizer",
@@ -1062,23 +982,12 @@ public class SubAgentSpawnIntegrationTests : LlmSessionTestBase
         var sessionId = new SessionId("console/subagent-native-correction-isolation");
         var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("subagent-native-correction-events");
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(
-            cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
 
         var source = BuildPersonalSource();
         var parentCallCountBeforeSend = _clientProvider.Main.CallCount;
         var parentResumeMarker = PrepareParentSpawnReplies(parentSpawns);
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = parentSpawns[0].Prompt,
-            Source = source
-        }, TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, parentSpawns[0].Prompt, source);
         await subscriber.ExpectMsgAsync<ToolCallOutput>(
             TimeSpan.FromSeconds(3),
             cancellationToken: TestContext.Current.CancellationToken);
@@ -1108,12 +1017,7 @@ public class SubAgentSpawnIntegrationTests : LlmSessionTestBase
 
         parentCallCountBeforeSend = _clientProvider.Main.CallCount;
         parentResumeMarker = PrepareParentSpawnReplies(parentSpawns);
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = parentSpawns[1].Prompt,
-            Source = source
-        }, TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, parentSpawns[1].Prompt, source);
         await ExpectChildTerminalAndParentResumeAsync(
             subscriber,
             "summarizer",
@@ -1188,28 +1092,16 @@ public class SubAgentSpawnIntegrationTests : LlmSessionTestBase
         _clientProvider.Compaction.PlannedResponses.Enqueue([new TextContent("Fresh child completed.")]);
 
         var sessionId = new SessionId("console/subagent-failure-isolation");
-        var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("subagent-failure-isolation-events");
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(
-            cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
 
         var completedChildren = 0;
         foreach (var (content, _) in parentSpawns)
         {
             var parentCallCountBeforeSend = _clientProvider.Main.CallCount;
             var parentResumeMarker = PrepareParentSpawnReplies(parentSpawns);
-            await sessionManager.Ask<CommandAck>(new SendUserMessage
-            {
-                SessionId = sessionId,
-                Content = content,
-                Source = BuildPersonalSource()
-            }, TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
+            await SendAsync(sessionId, content, BuildPersonalSource());
 
             var (terminal, _) = await ExpectChildTerminalAndParentResumeWithOutputsAsync(
                 subscriber,
@@ -1298,21 +1190,11 @@ public class SubAgentSpawnIntegrationTests : LlmSessionTestBase
         var subscriber = CreateTestProbe("subagent-approval-events");
         var source = BuildPersonalSource();
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
 
         var parentCallCountBeforeSend = _clientProvider.Main.CallCount;
         var parentResumeMarker = PrepareParentResumeMarker();
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Use a subagent to run the approval probe",
-            Source = source
-        }, TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Use a subagent to run the approval probe", source);
 
         var toolCall = await subscriber.ExpectMsgAsync<ToolCallOutput>(TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
         Assert.Equal("spawn_agent", toolCall.ToolName.Value);
@@ -1387,21 +1269,11 @@ public class SubAgentSpawnIntegrationTests : LlmSessionTestBase
     public async Task Routed_slash_command_with_unknown_subagent_fails_loud_without_inline_fallback()
     {
         var sessionId = new SessionId("test-channel/routed-slash-missing");
-        var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("routed-slash-missing-events");
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "/missing-route check health"
-        }, TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "/missing-route check health", null);
 
         var text = await subscriber.ExpectMsgAsync<TextOutput>(TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
         Assert.Contains("not registered", text.Text, StringComparison.OrdinalIgnoreCase);
@@ -1417,26 +1289,15 @@ public class SubAgentSpawnIntegrationTests : LlmSessionTestBase
     {
         // Arrange
         var sessionId = new SessionId("test-channel/routed-slash-success");
-        var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("routed-slash-success-events");
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
 
         var parentCallCountBeforeSend = _clientProvider.Main.CallCount;
         var parentResumeMarker = PrepareParentResumeMarker();
 
         // Act
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "/ops-route check daemon health",
-            Source = BuildPersonalSource()
-        }, TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "/ops-route check daemon health", BuildPersonalSource());
 
         var completed = await ExpectChildTerminalAndParentResumeAsync(
             subscriber,
@@ -1490,24 +1351,13 @@ public class SubAgentSpawnIntegrationTests : LlmSessionTestBase
         const string failure = "synthetic routed model failure";
         _clientProvider.Compaction.PlannedExceptions.Enqueue(new InvalidOperationException(failure));
         var sessionId = new SessionId("test-channel/routed-slash-child-failure");
-        var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("routed-slash-child-failure-events");
         var parentCallCountBeforeSend = _clientProvider.Main.CallCount;
         var parentResumeMarker = PrepareParentResumeMarker();
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
 
         // Act
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "/ops-route check daemon health",
-            Source = BuildPersonalSource()
-        }, TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "/ops-route check daemon health", BuildPersonalSource());
         var completed = await ExpectChildTerminalAndParentResumeAsync(
             subscriber,
             "summarizer",
@@ -1537,24 +1387,13 @@ public class SubAgentSpawnIntegrationTests : LlmSessionTestBase
     public async Task Reminder_sourced_slash_command_routes_like_normal_slash_dispatch()
     {
         var sessionId = new SessionId("test-channel/routed-slash-reminder");
-        var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("routed-slash-reminder-events");
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
 
         var parentCallCountBeforeSend = _clientProvider.Main.CallCount;
         var parentResumeMarker = PrepareParentResumeMarker();
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "/ops-route check scheduled health",
-            Source = BuildReminderSource()
-        }, TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "/ops-route check scheduled health", BuildReminderSource());
 
         var (completed, outputs) = await ExpectChildTerminalAndParentResumeWithOutputsAsync(
             subscriber,
@@ -1579,26 +1418,15 @@ public class SubAgentSpawnIntegrationTests : LlmSessionTestBase
     public async Task Reminder_sourced_routed_slash_duplicate_is_deduped()
     {
         var sessionId = new SessionId("test-channel/routed-slash-reminder-dedup");
-        var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("routed-slash-reminder-dedup-events");
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
 
         var reminderSource = BuildReminderSource("ops-route:1712000000000");
         var parentCallCountBeforeSend = _clientProvider.Main.CallCount;
         var parentResumeMarker = PrepareParentResumeMarker();
 
-        var firstAck = await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "/ops-route check scheduled health",
-            Source = reminderSource
-        }, TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
+        var firstAck = await SendAsync(sessionId, "/ops-route check scheduled health", reminderSource);
         Assert.Equal(sessionId, firstAck.SessionId);
 
         var (completed, outputs) = await ExpectChildTerminalAndParentResumeWithOutputsAsync(
@@ -1614,12 +1442,7 @@ public class SubAgentSpawnIntegrationTests : LlmSessionTestBase
         var callsAfterFirst = _clientProvider.Compaction.CallCount;
         var parentCallsAfterFirst = _clientProvider.Main.CallCount;
 
-        var duplicateAck = await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "/ops-route check scheduled health",
-            Source = reminderSource
-        }, TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
+        var duplicateAck = await SendAsync(sessionId, "/ops-route check scheduled health", reminderSource);
         Assert.Equal(sessionId, duplicateAck.SessionId);
 
         await AwaitAssertAsync(() =>
@@ -1634,15 +1457,9 @@ public class SubAgentSpawnIntegrationTests : LlmSessionTestBase
     public async Task Reminder_sourced_routed_slash_duplicate_is_deduped_while_first_execution_in_flight()
     {
         var sessionId = new SessionId("test-channel/routed-slash-reminder-dedup-inflight");
-        var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("routed-slash-reminder-dedup-inflight-events");
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
 
         var reminderSource = BuildReminderSource("ops-route:1712000000001");
         var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -1650,12 +1467,7 @@ public class SubAgentSpawnIntegrationTests : LlmSessionTestBase
         var parentCallCountBeforeSend = _clientProvider.Main.CallCount;
         var parentResumeMarker = PrepareParentResumeMarker();
 
-        var firstAck = await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "/ops-route check scheduled health",
-            Source = reminderSource
-        }, TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
+        var firstAck = await SendAsync(sessionId, "/ops-route check scheduled health", reminderSource);
         Assert.Equal(sessionId, firstAck.SessionId);
 
         await AwaitAssertAsync(() =>
@@ -1666,12 +1478,7 @@ public class SubAgentSpawnIntegrationTests : LlmSessionTestBase
 
         var callsWhileBlocked = _clientProvider.Compaction.CallCount;
 
-        var duplicateAck = await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "/ops-route check scheduled health",
-            Source = reminderSource
-        }, TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
+        var duplicateAck = await SendAsync(sessionId, "/ops-route check scheduled health", reminderSource);
         Assert.Equal(sessionId, duplicateAck.SessionId);
 
         await AwaitAssertAsync(() =>
@@ -1713,26 +1520,15 @@ public class SubAgentSpawnIntegrationTests : LlmSessionTestBase
         ];
 
         var sessionId = new SessionId("test-channel/routed-slash-restrictive");
-        var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("routed-slash-restrictive-events");
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
 
         var source = BuildReminderSource();
         var parentCallCountBeforeSend = _clientProvider.Main.CallCount;
         var parentResumeMarker = PrepareParentResumeMarker();
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "/ops-route-restrictive run health check",
-            Source = source
-        }, TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "/ops-route-restrictive run health check", source);
 
         var (completed, outputs) = await ExpectChildTerminalAndParentResumeWithOutputsAsync(
             subscriber,

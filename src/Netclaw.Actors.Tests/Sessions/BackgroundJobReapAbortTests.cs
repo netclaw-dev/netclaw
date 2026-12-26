@@ -88,19 +88,9 @@ public sealed class BackgroundJobReapAbortTests : LlmSessionTestBase
         var sessionId = new SessionId("test-channel/abort-reap-passivation");
         var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("abort-reap-sub");
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Start the dev server",
-            Source = RequesterSource("local-user")
-        }, TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Start the dev server", RequesterSource("local-user"));
         await jobManagerProbe.ExpectMsgAsync<StartBackgroundJob>(
             TimeSpan.FromSeconds(10), cancellationToken: TestContext.Current.CancellationToken);
         jobManagerProbe.Reply(new BackgroundJobStarted(
@@ -127,12 +117,7 @@ public sealed class BackgroundJobReapAbortTests : LlmSessionTestBase
 
         _fakeChatClient.ToolCallsOnFirstCall = null;
         var resumed = CreateTestProbe("abort-reap-resumed");
-        await sessionManager.Ask<SessionJoined>(new JoinSession(resumed)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await resumed.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(resumed, sessionId, OutputFilter.Full);
         var child = await Sys.ActorSelection($"/user/session-manager/{escapedId}")
             .ResolveOne(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
         Watch(child);
@@ -219,19 +204,9 @@ public sealed class BackgroundJobReapAbortTests : LlmSessionTestBase
             cancellationToken: TestContext.Current.CancellationToken);
 
         var recovered = CreateTestProbe("abort-reap-recovered");
-        await sessionManager.Ask<SessionJoined>(new JoinSession(recovered)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await recovered.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(recovered, sessionId, OutputFilter.Full);
         var callsBeforeRecovery = _fakeChatClient.ReceivedMessages.Count;
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Report the job status",
-            Source = RequesterSource("local-user")
-        }, TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Report the job status", RequesterSource("local-user"));
         await recovered.FishForMessageAsync(
             m => m is TurnCompleted,
             TimeSpan.FromSeconds(10),

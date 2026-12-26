@@ -70,18 +70,10 @@ public sealed class InputFlowJournalIntegrationTests(ITestOutputHelper output) :
         // Act
         try
         {
-            await manager.Ask<CommandAck>(new SendUserMessage
-            {
-                SessionId = sessionId,
-                Content = "First tool request"
-            }, TimeSpan.FromSeconds(5), ct);
+            await SendAsync(sessionId, "First tool request", null);
             var committedBeforeResponse = await ReadCommittedAdmissionsAsync(sessionId);
             await _client.FirstCallEntered.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
-            await manager.Ask<CommandAck>(new SendUserMessage
-            {
-                SessionId = sessionId,
-                Content = "Later buffered request"
-            }, TimeSpan.FromSeconds(5), ct);
+            await SendAsync(sessionId, "Later buffered request", null);
             firstResponseGate.TrySetResult();
             await subscriber.FishForMessageAsync<TurnCompleted>(
                 _ => true, TimeSpan.FromSeconds(10), cancellationToken: ct);
@@ -125,23 +117,18 @@ public sealed class InputFlowJournalIntegrationTests(ITestOutputHelper output) :
         // Act
         try
         {
-            await manager.Ask<CommandAck>(new SendUserMessage
+            await SendAsync(sessionId, "Inspect this turn", new MessageSource
             {
-                SessionId = sessionId,
-                Content = "Inspect this turn",
-                Source = new MessageSource
-                {
-                    ChannelType = ChannelType.SignalR,
-                    SenderId = new SenderId("operator-1"),
-                    ChannelId = "identity-test-channel",
-                    MessageId = "identity-message-1",
-                    Audience = TrustAudience.Personal,
-                    Boundary = TrustBoundary.Personal,
-                    Principal = PrincipalClassification.Operator,
-                    Provenance = new SourceProvenance(TransportAuthenticity.Verified, PayloadTaint.Trusted),
-                    ReceivedAt = TimeProvider.System.GetUtcNow()
-                }
-            }, TimeSpan.FromSeconds(5), ct);
+                ChannelType = ChannelType.SignalR,
+                SenderId = new SenderId("operator-1"),
+                ChannelId = "identity-test-channel",
+                MessageId = "identity-message-1",
+                Audience = TrustAudience.Personal,
+                Boundary = TrustBoundary.Personal,
+                Principal = PrincipalClassification.Operator,
+                Provenance = new SourceProvenance(TransportAuthenticity.Verified, PayloadTaint.Trusted),
+                ReceivedAt = TimeProvider.System.GetUtcNow()
+            });
             await _client.FirstCallEntered.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
             var live = await diagnostics.FishForMessageAsync<Info>(
                 evt => evt.ToString().Contains("turn_received", StringComparison.Ordinal)

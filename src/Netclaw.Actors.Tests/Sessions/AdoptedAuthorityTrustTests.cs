@@ -80,12 +80,7 @@ public sealed class AdoptedAuthorityTrustTests : LlmSessionTestBase
         _fakeChatClient.NextResponseGate = gate;
         var sessionId = new SessionId("channel-C/adopted-authority-trust");
         var subscriber = CreateTestProbe("adopted-authority-subscriber");
-        await SessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.TextOnly
-        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.TextOnly);
 
         // Act
         try
@@ -127,28 +122,23 @@ public sealed class AdoptedAuthorityTrustTests : LlmSessionTestBase
     }
 
     private async Task SendAsync(SessionId sessionId, string content, TrustAudience audience)
-        => await SessionManager.Ask<CommandAck>(new SendUserMessage
+        => await SendAsync(sessionId, content, new MessageSource
         {
-            SessionId = sessionId,
-            Content = content,
-            Source = new MessageSource
-            {
-                ChannelType = audience == TrustAudience.Public ? ChannelType.Webhook : ChannelType.SignalR,
-                SenderId = new SenderId(audience == TrustAudience.Public ? "webhook:test" : "operator-1"),
-                ChannelId = audience == TrustAudience.Public ? "webhook-channel" : "operator-channel",
-                MessageId = content.Replace(' ', '-'),
-                TurnId = new TurnId("turn-" + content.Replace(' ', '-')),
-                Audience = audience,
-                Boundary = SecurityPolicyDefaults.ResolveBoundaryFromAudience(audience),
-                Principal = audience == TrustAudience.Public
-                    ? PrincipalClassification.VerifiedAutomation
-                    : PrincipalClassification.Operator,
-                Provenance = new SourceProvenance(
-                    TransportAuthenticity.Verified,
-                    audience == TrustAudience.Public ? PayloadTaint.Public : PayloadTaint.Trusted),
-                ReceivedAt = new DateTimeOffset(2026, 5, 17, 12, 0, 0, TimeSpan.Zero)
-            }
-        }, TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+            ChannelType = audience == TrustAudience.Public ? ChannelType.Webhook : ChannelType.SignalR,
+            SenderId = new SenderId(audience == TrustAudience.Public ? "webhook:test" : "operator-1"),
+            ChannelId = audience == TrustAudience.Public ? "webhook-channel" : "operator-channel",
+            MessageId = content.Replace(' ', '-'),
+            TurnId = new TurnId("turn-" + content.Replace(' ', '-')),
+            Audience = audience,
+            Boundary = SecurityPolicyDefaults.ResolveBoundaryFromAudience(audience),
+            Principal = audience == TrustAudience.Public
+                ? PrincipalClassification.VerifiedAutomation
+                : PrincipalClassification.Operator,
+            Provenance = new SourceProvenance(
+                TransportAuthenticity.Verified,
+                audience == TrustAudience.Public ? PayloadTaint.Public : PayloadTaint.Trusted),
+            ReceivedAt = new DateTimeOffset(2026, 5, 17, 12, 0, 0, TimeSpan.Zero)
+        });
 
     private sealed class AudienceNamingPromptProvider : ISystemPromptProvider
     {

@@ -60,21 +60,11 @@ public sealed class LlmSessionWatchdogTests(ITestOutputHelper output) : LlmSessi
     public async Task Watchdog_times_out_stuck_streaming_call_and_session_recovers_for_follow_up_turn()
     {
         var sessionId = new SessionId("watchdog/session-1");
-        var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("watchdog-subscriber");
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.TextOnly
-        }, TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.TextOnly);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "first"
-        }, TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "first", null);
 
         await _chatClient.WaitForStreamInvocationAsync(TestContext.Current.CancellationToken);
         AdvanceScheduler(FirstTokenTimeout);
@@ -83,11 +73,7 @@ public sealed class LlmSessionWatchdogTests(ITestOutputHelper output) : LlmSessi
         Assert.Contains("timed out", firstError.Message, StringComparison.OrdinalIgnoreCase);
         await subscriber.ExpectMsgAsync<TurnCompleted>(TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "second"
-        }, TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "second", null);
 
         await _chatClient.WaitForStreamInvocationAsync(TestContext.Current.CancellationToken);
         AdvanceScheduler(FirstTokenTimeout);
@@ -105,27 +91,13 @@ public sealed class LlmSessionWatchdogTests(ITestOutputHelper output) : LlmSessi
         _chatClient.SucceedAfterFirstTimeout = true;
 
         var sessionId = new SessionId("watchdog/session-buffered-retry");
-        var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("watchdog-buffered-retry-subscriber");
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.TextOnly
-        }, TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.TextOnly);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "first"
-        }, TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "first", null);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "second"
-        }, TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "second", null);
 
         // Fire only the first turn's watchdog. The buffered second turn succeeds and
         // is never advanced, so its (correct) recovery cannot be spuriously timed out.

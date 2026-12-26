@@ -63,21 +63,11 @@ public sealed class LlmSessionStreamingTimeoutTests(ITestOutputHelper output) : 
         _chatClient.Mode = StreamMode.HangForever;
 
         var sessionId = new SessionId("streaming-timeout/no-deltas");
-        var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("no-delta-sub");
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.TextOnly
-        }, TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.TextOnly);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "hello"
-        }, TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "hello", null);
 
         // The watchdog is armed before the stream is invoked; advance only after.
         await _chatClient.WaitForStreamInvocationAsync(TestContext.Current.CancellationToken);
@@ -97,7 +87,6 @@ public sealed class LlmSessionStreamingTimeoutTests(ITestOutputHelper output) : 
         _chatClient.Mode = StreamMode.EmitThenHang;
 
         var sessionId = new SessionId("streaming-timeout/delta-then-silence");
-        var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("delta-silence-sub");
 
         // Subscribe to streaming deltas so we can observe delta PROCESSING. The
@@ -106,18 +95,9 @@ public sealed class LlmSessionStreamingTimeoutTests(ITestOutputHelper output) : 
         // advance (a delta processed after the advance would re-arm the liveness
         // timer past it, and the timeout would never fire). ErrorOutput/TurnCompleted
         // are emitted with no required flag, so they arrive regardless of filter.
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.TextStreaming
-        }, TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.TextStreaming);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "hello"
-        }, TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "hello", null);
 
         await _chatClient.WaitForStreamInvocationAsync(TestContext.Current.CancellationToken);
         await subscriber.FishForMessageAsync<object>(
@@ -141,21 +121,11 @@ public sealed class LlmSessionStreamingTimeoutTests(ITestOutputHelper output) : 
         _chatClient.Mode = StreamMode.SucceedImmediately;
 
         var sessionId = new SessionId("streaming-timeout/success");
-        var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("success-sub");
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.TextOnly
-        }, TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.TextOnly);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "hello"
-        }, TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "hello", null);
 
         // Virtual time never advances, so the watchdog cannot fire — a correct stream
         // completes regardless of how slowly the box schedules it.

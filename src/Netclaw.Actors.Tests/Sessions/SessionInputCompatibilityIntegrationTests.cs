@@ -79,11 +79,7 @@ public sealed class SessionInputCompatibilityIntegrationTests : LlmSessionTestBa
         await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
         Assert.Equal(1, joined.TurnCount);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Continue."
-        }, TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Continue.", null);
 
         // The session should proceed normally — the historical image is stripped
         // at assembly time, not rejected. The model is called with text-only content.
@@ -164,11 +160,7 @@ public sealed class SessionInputCompatibilityIntegrationTests : LlmSessionTestBa
         await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
 
         // Act
-        await manager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "replay-followup-064"
-        }, TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "replay-followup-064", null);
         var completed = await subscriber.FishForMessageAsync<TurnCompleted>(
             _ => true, TimeSpan.FromSeconds(10), cancellationToken: TestContext.Current.CancellationToken);
         var relevant = _chatClient.ReceivedMessages.Single()
@@ -202,18 +194,9 @@ public sealed class SessionInputCompatibilityIntegrationTests : LlmSessionTestBa
         var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("buffered-image-compatibility-sub");
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "First message."
-        }, TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "First message.", null);
 
         await sessionManager.Ask<CommandAck>(new SendUserMessage
         {

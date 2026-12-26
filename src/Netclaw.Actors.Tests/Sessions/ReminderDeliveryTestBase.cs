@@ -78,12 +78,7 @@ public abstract class ReminderDeliveryTestBase : LlmSessionTestBase
         var subscriber = CreateTestProbe("subscriber-" + Guid.NewGuid().ToString("N"));
         await JoinAsync(sessionManager, subscriber, sessionId);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = content,
-            Source = source
-        }, TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, content, source);
 
         await subscriber.ExpectMsgAsync<TextOutput>(TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
         var completed = await subscriber.ExpectMsgAsync<TurnCompleted>(TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
@@ -94,12 +89,7 @@ public abstract class ReminderDeliveryTestBase : LlmSessionTestBase
     protected async Task<TurnCompleted> RunFollowUpTurnAsync(
         SessionId sessionId, Akka.TestKit.TestProbe subscriber, MessageSource? source, string content)
     {
-        await ActorRegistry.Get<SessionManagerActorKey>().Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = content,
-            Source = source
-        }, TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, content, source);
 
         await subscriber.ExpectMsgAsync<TextOutput>(TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
         return await subscriber.ExpectMsgAsync<TurnCompleted>(TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
@@ -135,11 +125,7 @@ public abstract class ReminderDeliveryTestBase : LlmSessionTestBase
     // the mailbox keeps their order. When the new turn completes, the session handled the earlier feedback.
     protected async Task AwaitSessionHandledEarlierMessagesAsync(SessionId sessionId, Akka.TestKit.TestProbe subscriber)
     {
-        await ActorRegistry.Get<SessionManagerActorKey>().Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Barrier message"
-        }, TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Barrier message", null);
         await subscriber.FishForMessageAsync<TurnCompleted>(
             _ => true, TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
     }
@@ -154,11 +140,7 @@ public abstract class ReminderDeliveryTestBase : LlmSessionTestBase
         var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var callsBefore = ChatClient.CallCount;
         ChatClient.NextResponseGate = gate;
-        await ActorRegistry.Get<SessionManagerActorKey>().Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Hold the session in Processing"
-        }, TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Hold the session in Processing", null);
         await AwaitAssertAsync(() =>
         {
             Assert.True(ChatClient.CallCount > callsBefore, "The model call did not start.");

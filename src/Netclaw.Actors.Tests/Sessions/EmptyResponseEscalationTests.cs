@@ -71,21 +71,11 @@ public class EmptyResponseEscalationTests : LlmSessionTestBase
                 [new TextReasoningContent($"[fake thinking] still pondering #{i}...")]);
 
         var sessionId = new SessionId("test-channel/empty-escalation");
-        var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
 
         var subscriber = CreateTestProbe("empty-escalation-sub");
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.None
-        }, TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.None);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Please answer"
-        }, TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Please answer", null);
 
         var error = await subscriber.ExpectMsgAsync<ErrorOutput>(TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
         // The model broke a rule the runtime enforces. A provider outage uses ProviderFailure.
@@ -189,20 +179,10 @@ public class EmptyResponseEscalationTests : LlmSessionTestBase
     private async Task<IReadOnlyList<SessionOutput>> RunTurnAsync(string sessionIdValue, string userText)
     {
         var sessionId = new SessionId(sessionIdValue);
-        var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("turn-sub");
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = userText
-        }, TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, userText, null);
 
         var outputs = new List<SessionOutput>();
         while (true)

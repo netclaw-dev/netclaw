@@ -88,19 +88,9 @@ public sealed class BackgroundJobReapOnPassivationTests : LlmSessionTestBase
         var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("reap-sub");
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Start the dev server",
-            Source = RequesterSource("local-user")
-        }, TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Start the dev server", RequesterSource("local-user"));
 
         // The pipeline routes the background call to the (probe) manager.
         var startCmd = await jobManagerProbe.ExpectMsgAsync<StartBackgroundJob>(
@@ -162,12 +152,7 @@ public sealed class BackgroundJobReapOnPassivationTests : LlmSessionTestBase
 
         // Rehydrate with a reaped record. That record must not block idle stop.
         var subscriberB = CreateTestProbe("reap-sub-b");
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriberB)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await subscriberB.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriberB, sessionId, OutputFilter.Full);
         var rehydratedChild = await Sys.ActorSelection($"/user/session-manager/{escapedId}")
             .ResolveOne(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
         Watch(rehydratedChild);
@@ -188,19 +173,9 @@ public sealed class BackgroundJobReapOnPassivationTests : LlmSessionTestBase
         // The next turn must surface the reaped job exactly once.
         _fakeChatClient.ToolCallsOnFirstCall = null;
         var llmCallsBefore = _fakeChatClient.ReceivedMessages.Count;
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriberB)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await subscriberB.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriberB, sessionId, OutputFilter.Full);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "How is the server doing?",
-            Source = RequesterSource("local-user")
-        }, TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "How is the server doing?", RequesterSource("local-user"));
         await subscriberB.FishForMessageAsync(
             m => m is TurnCompleted,
             TimeSpan.FromSeconds(10),
@@ -214,12 +189,7 @@ public sealed class BackgroundJobReapOnPassivationTests : LlmSessionTestBase
         // The reaped entry is pruned after that turn — the next turn's prompt
         // must not regenerate the block.
         var callsBeforeSecondTurn = _fakeChatClient.ReceivedMessages.Count;
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Anything else?",
-            Source = RequesterSource("local-user")
-        }, TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Anything else?", RequesterSource("local-user"));
         await subscriberB.FishForMessageAsync(
             m => m is TurnCompleted,
             TimeSpan.FromSeconds(10),
@@ -253,19 +223,9 @@ public sealed class BackgroundJobReapOnPassivationTests : LlmSessionTestBase
         var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("timeout-sub");
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Start the dev server",
-            Source = RequesterSource("local-user")
-        }, TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Start the dev server", RequesterSource("local-user"));
 
         await jobManagerProbe.ExpectMsgAsync<StartBackgroundJob>(
             TimeSpan.FromSeconds(10), cancellationToken: TestContext.Current.CancellationToken);

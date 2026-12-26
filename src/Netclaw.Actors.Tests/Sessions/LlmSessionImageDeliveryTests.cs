@@ -95,21 +95,11 @@ public class LlmSessionImageDeliveryTests : LlmSessionTestBase
             ];
 
             var sessionId = new SessionId("test-channel/image-delivery");
-            var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
             var subscriber = CreateTestProbe("img-sub");
 
-            await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-            {
-                SessionId = sessionId,
-                Filter = OutputFilter.Full
-            }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-            await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+            await JoinAsync(subscriber, sessionId, OutputFilter.Full);
 
-            await sessionManager.Ask<CommandAck>(new SendUserMessage
-            {
-                SessionId = sessionId,
-                Content = "Describe the image."
-            }, TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+            await SendAsync(sessionId, "Describe the image.", null);
 
             // Wait until the post-tool-result (second) LLM call has been issued.
             await AwaitAssertAsync(
