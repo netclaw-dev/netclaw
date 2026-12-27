@@ -235,6 +235,145 @@ public sealed class ConfigWatcherActorTests(ITestOutputHelper output) : TestKit(
         Assert.Equal(0, _restart.Count);
     }
 
+    // A write to the target of a link gives no event in the config folder. An event covers a file that is not a link.
+    [Theory]
+    [InlineData(true, 1)]
+    [InlineData(false, 0)]
+    public async Task A_change_without_an_event_is_found_for_a_linked_file_only(bool linked, int expectedRestarts)
+    {
+        var hash = WriteCandidate("{}", null);
+        var target = linked ? MoveConfigFileBehindALink() : Paths.NetclawConfigPath;
+        var actor = CreateActor(hash);
+        actor.Tell(HostStarted.Instance);
+        await AdvanceAsync(actor, LinkedFileCheckInterval + Debounce);
+        Assert.Equal(0, _restart.Count);
+
+        File.WriteAllText(target, """{ "configVersion": 1 }""");
+        await AdvanceAsync(actor, LinkedFileCheckInterval);
+        await AdvanceAsync(actor, Debounce);
+
+        Assert.Equal(expectedRestarts, _restart.Count);
+    }
+
+    // After a read error, the host already runs the content that returns, so it does not restart.
+    [Theory]
+    [InlineData("{ broken json", """{ "configVersion": 1 }""", 1)]
+    [InlineData("{ broken json", "{}", 1)]
+    [InlineData(null, "{}", 0)]
+    public async Task A_linked_file_with_an_error_warns_once_and_recovers(
+        string? bad, string repaired, int expectedRestarts)
+    {
+        var hash = WriteCandidate("{}", null);
+        var target = MoveConfigFileBehindALink();
+        var actor = CreateActor(hash);
+        actor.Tell(HostStarted.Instance);
+        await SettleAsync(actor);
+
+        WriteOrBlock(target, bad);
+        await EventFilter.Warning(contains: "Config validation failed.").ExpectAsync(1, async () =>
+        {
+            for (var i = 0; i < 3; i++)
+                await AdvanceAsync(actor, LinkedFileCheckInterval);
+        }, TestContext.Current.CancellationToken);
+        Assert.Contains("netclaw.json", _rejected.Reason);
+        Assert.Equal(0, _restart.Count);
+
+        WriteOrBlock(target, repaired);
+        await AdvanceAsync(actor, LinkedFileCheckInterval);
+        await AdvanceAsync(actor, Debounce);
+
+        Assert.Null(_rejected.Reason);
+        Assert.Equal(expectedRestarts, _restart.Count);
+
+        if (expectedRestarts == 0)
+        {
+            WriteOrBlock(target, bad);
+            await EventFilter.Warning(contains: "Config validation failed.").ExpectOneAsync(
+                () => AdvanceAsync(actor, LinkedFileCheckInterval), TestContext.Current.CancellationToken);
+        }
+    }
+
+    [Fact]
+    public async Task A_linked_file_that_returns_to_the_loaded_content_keeps_the_rejection_of_the_secrets()
+    {
+        var hash = WriteCandidate("{}", "{ broken json");
+        var target = MoveConfigFileBehindALink();
+        var actor = CreateActor(hash);
+        actor.Tell(HostStarted.Instance);
+        await SettleAsync(actor);
+
+        foreach (var content in new[] { """{ "configVersion": 1 }""", "{}" })
+        {
+            File.WriteAllText(target, content);
+            await AdvanceAsync(actor, LinkedFileCheckInterval);
+            await AdvanceAsync(actor, Debounce);
+            Assert.Contains("secrets.json", _rejected.Reason);
+        }
+
+        Assert.Equal(0, _restart.Count);
+    }
+
+    [Fact]
+    public async Task A_change_of_a_linked_file_survives_a_read_error_before_its_validation()
+    {
+        const string edit = """{ "configVersion": 1 }""";
+        var hash = WriteCandidate("{}", null);
+        var target = MoveConfigFileBehindALink();
+        var actor = CreateActor(hash);
+        actor.Tell(HostStarted.Instance);
+        await SettleAsync(actor);
+
+        File.WriteAllText(target, edit);
+        await AdvanceAsync(actor, LinkedFileCheckInterval);
+        WriteOrBlock(target, null);
+        await AdvanceAsync(actor, Debounce);
+        Assert.Equal(0, _restart.Count);
+
+        WriteOrBlock(target, edit);
+        await AdvanceAsync(actor, LinkedFileCheckInterval);
+        await AdvanceAsync(actor, Debounce);
+
+        Assert.Equal(1, _restart.Count);
+    }
+
+    [Fact]
+    public async Task A_failed_restart_for_a_linked_file_is_not_repeated_by_the_check()
+    {
+        var hash = WriteCandidate("{}", null);
+        var target = MoveConfigFileBehindALink();
+        _restart.Response = Task.FromException(new InvalidOperationException("The test restart failed."));
+        var actor = CreateActor(hash);
+        actor.Tell(HostStarted.Instance);
+        await SettleAsync(actor);
+
+        File.WriteAllText(target, """{ "configVersion": 1 }""");
+        for (var i = 0; i < 3; i++)
+        {
+            await AdvanceAsync(actor, LinkedFileCheckInterval);
+            await AdvanceAsync(actor, Debounce);
+        }
+
+        Assert.Equal(1, _restart.Count);
+    }
+
+    // A folder in the place of the file makes each read fail.
+    private static void WriteOrBlock(string path, string? content)
+    {
+        if (Directory.Exists(path)) Directory.Delete(path);
+        else File.Delete(path);
+        if (content is null) Directory.CreateDirectory(path);
+        else File.WriteAllText(path, content);
+    }
+
+    private string MoveConfigFileBehindALink()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "a symbolic link needs a privilege on Windows");
+        var target = Path.Combine(_directory.Path, "dotfiles.json");
+        File.Move(Paths.NetclawConfigPath, target);
+        File.CreateSymbolicLink(Paths.NetclawConfigPath, target);
+        return target;
+    }
+
     public enum RestartEnd { Complete, Stop, FailThenRetry }
 
     [Theory]

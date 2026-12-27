@@ -53,7 +53,9 @@ internal sealed record ConfigReloadBaseline(
 /// <summary>Owns config events, debounce, validation, and restart admission for one host generation.</summary>
 internal sealed class ConfigWatcherActor : ReceiveActor, IWithTimers
 {
+    internal static readonly TimeSpan LinkedFileCheckInterval = TimeSpan.FromSeconds(5);
     private const string ReloadTimerKey = "config-reload";
+    private const string LinkedFileTimerKey = "linked-config-check";
     private readonly ILoggingAdapter _log = Context.GetLogger();
     private readonly NetclawPaths _paths;
     private readonly ConfigReloadBaseline _baseline;
@@ -97,6 +99,7 @@ internal sealed class ConfigWatcherActor : ReceiveActor, IWithTimers
         _subscribeFileEvents = subscribeFileEvents;
 
         Receive<ConfigChanged>(OnConfigChanged);
+        Receive<LinkedFileCheckDue>(_ => CheckLinkedFile());
         Receive<Status.Failure>(failure => StopHost(failure.Cause));
         ReceiveAsync<HostStarted>(_ =>
         {
@@ -128,19 +131,46 @@ internal sealed class ConfigWatcherActor : ReceiveActor, IWithTimers
             return;
         }
 
+        ReloadChangedContent();
+        Timers.StartPeriodicTimer(LinkedFileTimerKey, LinkedFileCheckDue.Instance, LinkedFileCheckInterval);
+
+        _applicationStartedRegistration = _applicationLifetime.ApplicationStarted.Register(
+            () => self.Tell(HostStarted.Instance));
+    }
+
+    // The watcher reports the events of the config folder. When netclaw.json is a link, a write goes to the target in
+    // another folder and gives no event there. A second watcher is not safe: a watcher that fails stops the daemon,
+    // and the daemon may not have the permission to list that folder.
+    private void CheckLinkedFile()
+    {
+        if (!_restartRequested && new FileInfo(_paths.NetclawConfigPath).LinkTarget is not null)
+            ReloadChangedContent();
+    }
+
+    private void ReloadChangedContent()
+    {
         try
         {
             var currentHash = ConfigReloadBaseline.HashNetclawJson(ConfigReloadBaseline.ReadNetclawJson(_paths));
-            if (NeedsStartupReload(_baseline.NetclawJsonHash, currentHash))
-                ScheduleReload();
+            var checkedHash = _lastRejection is { } rejection ? rejection.Content : _baseline.NetclawJsonHash;
+            if (!NeedsStartupReload(checkedHash, currentHash))
+                return;
+
+            // After a read error, the content of the running host needs no restart. A rejected content is always
+            // checked again: the cause can be another file, such as secrets.json.
+            if (_lastRejection is { Content: null } && currentHash == _baseline.NetclawJsonHash)
+            {
+                _rejectedConfig.Clear();
+                _lastRejection = null;
+                return;
+            }
+
+            ScheduleReload();
         }
         catch (InvalidDataException ex)
         {
             Reject(DaemonConfigurationSources.DescribeLoadFailure(ex), null);
         }
-
-        _applicationStartedRegistration = _applicationLifetime.ApplicationStarted.Register(
-            () => self.Tell(HostStarted.Instance));
     }
 
     internal static bool NeedsStartupReload(string? loadedHash, string? currentHash)
@@ -222,6 +252,8 @@ internal sealed class ConfigWatcherActor : ReceiveActor, IWithTimers
         catch (Exception ex)
         {
             _restartRequested = false;
+            // The check of a linked file does not repeat this restart. An event or a new edit does.
+            _lastRejection = (ex.Message, contentHash);
             _log.Error(ex, "Config reload failed. Keeping previous config.");
         }
     }
@@ -277,6 +309,12 @@ internal sealed class ConfigWatcherActor : ReceiveActor, IWithTimers
     {
         public static HostStarted Instance { get; } = new();
         private HostStarted() { }
+    }
+
+    private sealed class LinkedFileCheckDue : INoSerializationVerificationNeeded
+    {
+        public static LinkedFileCheckDue Instance { get; } = new();
+        private LinkedFileCheckDue() { }
     }
 
     private sealed class ReloadDue : INoSerializationVerificationNeeded
