@@ -228,6 +228,31 @@ public class BackgroundJobManagerActorTests : TestKit, IAsyncDisposable
         }, duration: TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
     }
 
+    [Theory]
+    [InlineData(ChannelType.Discord)]
+    [InlineData(ChannelType.Mattermost)]
+    public async Task Completion_DeliversResultToGatewayOfOriginChannel(ChannelType originChannelType)
+    {
+        var manager = await GetReadyManagerAsync();
+        var gatewayProbe = CreateTestProbe("origin-gateway");
+        if (originChannelType == ChannelType.Discord)
+            ActorRegistry.For(Sys).Register<DiscordGatewayActorKey>(gatewayProbe.Ref);
+        else
+            ActorRegistry.For(Sys).Register<MattermostGatewayActorKey>(gatewayProbe.Ref);
+        var sessionId = new SessionId("origin/thread");
+
+        var started = await manager.Ask<BackgroundJobStarted>(
+            MakeStartCommand(sessionId: sessionId.Value) with { OriginChannelType = originChannelType },
+            TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        var delivery = await gatewayProbe.ExpectMsgAsync<DeliverTrustedSessionTurn>(
+            TimeSpan.FromSeconds(10), cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal(sessionId, delivery.SessionId);
+        Assert.Equal(originChannelType, delivery.Source.ChannelType);
+        Assert.Equal(new BackgroundJobId($"bg-job:{started.JobId.Value}"), delivery.Source.BackgroundJobId);
+    }
+
     [Fact]
     public async Task KillJobsForSession_ReapsOwnedJobs_LeavesOtherSessionsAlone()
     {
