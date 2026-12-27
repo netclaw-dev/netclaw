@@ -105,6 +105,11 @@ The coordination observer requires a fifth argument: a private log path under `$
 It writes the canonical session header and completion records from actual session events.
 The existing collector and verdict reader consume that log.
 The observer emits JSON before timeout exit `124`; its wrapper allows 15 seconds for output and disposal.
+Exit `124` aborts the suite.
+The observer also ends at a `TurnCompleted` that leaves no child run open and no final outcome.
+It then sets `coordination.endedIdleWithoutOutcome` and exits `0`.
+The assertion judges this trial, and the suite continues with the next trial.
+A coordination response can hold text before its JSON object. The object must end the response.
 A valid JSON answer alone cannot replace missing session evidence.
 
 ### Trial independence

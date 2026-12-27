@@ -2597,8 +2597,31 @@ coordination_child_completion_count() {
     grep -acF 'SubAgent completed:' "$parent_log" || true
 }
 
+## Prints the JSON object that ends the response of the last envelope. The response holds all
+## text of the turn, so text can come before the object. Text after the object, a fence, an
+## array, or a scalar fails.
 coordination_response_json() {
-    jq -ser '.[-1].response | fromjson' "$STDOUT_FILE" 2>/dev/null
+    jq -se '.[-1].response | strings' "$STDOUT_FILE" 2>/dev/null \
+        | python3 -I -c '
+import json, sys
+
+text = json.load(sys.stdin).rstrip()
+decoder = json.JSONDecoder()
+start = text.find("{")
+while start >= 0:
+    try:
+        value, end = decoder.raw_decode(text, start)
+    except json.JSONDecodeError as error:
+        if error.pos == len(text):
+            sys.exit(1)  # This object stays open, so a later object is only a part of it.
+        start = text.find("{", start + 1)
+        continue
+    if end == len(text):
+        print(json.dumps(value))
+        sys.exit(0)
+    start = text.find("{", end)  # Skip the objects inside this complete object.
+sys.exit(1)
+' 2>/dev/null
 }
 
 coordination_envelopes_valid() {
@@ -4049,8 +4072,14 @@ run_case() {
         rendered_prompt="${rendered_prompt//\{\{CYCLE_PROMPT\}\}/${CYCLE_PROMPT:-}}"
         rendered_prompt="${rendered_prompt//\{\{EVAL_REMINDER_TARGET\}\}/${EVAL_REMINDER_TARGET:-}}"
         snapshot_trial_baseline
+        local fail_details="fail"
         if [[ "$observer_children" -gt 0 ]]; then
             run_coordination_observer_prompt "$rendered_prompt" "$observer_children"
+            # The observer saw an idle session with no final outcome. The assertion still judges
+            # the trial. A failed trial stores this cause.
+            if jq -e '.coordination.endedIdleWithoutOutcome == true' "$STDOUT_FILE" >/dev/null 2>&1; then
+                fail_details="fail: the session was idle without the final outcome"
+            fi
         else
             run_prompt "$rendered_prompt" "$output_format"
         fi
@@ -4061,7 +4090,7 @@ run_case() {
         $assert_fn 2> "$TRIAL_RAW/assert-stderr.txt" || assert_rc=$?
         finish_assertion_evidence "$assert_rc"
 
-        record_trial "$case_name" "$run" "$prompt" fail
+        record_trial "$case_name" "$run" "$prompt" "$fail_details"
         store_metrics "$case_name" "$run"
     done
 

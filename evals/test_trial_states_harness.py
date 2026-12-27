@@ -167,6 +167,7 @@ case "$DRIVER_KIND" in
     text) run_case demo "demo case" "$@" ;;
     json) run_case --json demo "demo case" "$@" ;;
     multi) run_multi_turn_case demo "demo case" "$@" ;;
+    observer) run_case --json --coordination-observer demo "demo case" "$@" ;;
     cycle)
         source "$REPO_ROOT/evals/cycle_evals.sh"
         CYCLE_CASE=correction
@@ -185,6 +186,24 @@ case "$DRIVER_KIND" in
 esac
 finalize_db
 echo DRIVER_DONE
+"""
+
+
+FAKE_OBSERVER = r"""#!/usr/bin/env bash
+# Stands for `dotnet run ... -- <endpoint> <timeout> <children> <prompt> <log>`.
+log="${@: -1}"
+n=$(( $(cat "$FAKE_STATE/count" 2>/dev/null || echo 0) + 1 ))
+echo "$n" > "$FAKE_STATE/count"
+entry=$(printf '%s' "$FAKE_PLAN" | cut -d, -f"$n")
+[[ -n "$entry" ]] || entry="idle:fail"
+printf '%s' "$entry" > "$FAKE_STATE/last_entry"
+printf '[2026-10-15T10:00:00+00:00] Headless session started: signalr/observer-%s\n' "$n" >> "$log"
+printf '[2026-10-15T10:00:07+00:00] TURN_COMPLETED: turn=1\n' >> "$log"
+idle=false
+[[ "${entry%%:*}" == idle ]] && idle=true
+printf '{"sessionId":"signalr/observer-%s","response":"reply","coordination":{"endedIdleWithoutOutcome":%s}}\n' "$n" "$idle"
+[[ "${entry%%:*}" == limit ]] && exit 124
+exit 0
 """
 
 
@@ -316,6 +335,31 @@ record_trial demo "$POSTMORTEM_NUMBER" p fail
 
     def case_lines(self, completed):
         return [m for m in self.CASE_LINE.finditer(completed.stdout)]
+
+
+class CoordinationObserverResultTests(StatesCase):
+    def drive_observer(self, plan, runs, **env):
+        tools = self.root / "observer-tools"
+        tools.mkdir(exist_ok=True)
+        (tools / "dotnet").write_text(FAKE_OBSERVER)
+        (tools / "dotnet").chmod(0o755)
+        return self.drive("observer", ["p"], plan, runs=runs, PATH=f"{tools}:{os.environ['PATH']}", **env)
+
+    def test_idle_end_is_one_failed_trial_and_the_run_continues(self):
+        self.drive_observer("idle:fail,done:pass,done:fail", runs=3)
+
+        self.assertEqual("3", (self.state / "count").read_text().strip())
+        self.assertEqual(
+            [(1, "fail", "fail: the session was idle without the final outcome"),
+             (2, "pass", "pass"), (3, "fail", "fail")],
+            [(number, status, details) for number, status, _, details in self.result_rows()])
+
+    def test_observer_time_limit_still_stops_the_run(self):
+        completed = self.drive_observer("limit:pass,done:pass", runs=2, expect_done=False)
+
+        self.assertEqual(2, completed.returncode, completed.stderr)
+        self.assertEqual("1", (self.state / "count").read_text().strip())
+        self.assertFalse(self.trial_dir(2).exists())
 
 
 class TrialVerdictFileTests(StatesCase):
