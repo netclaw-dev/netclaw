@@ -314,6 +314,20 @@ public sealed class HealthCheckStepViewModelTests : IDisposable
     }
 
     [Fact]
+    public async Task PrepareDaemon_WaitsForReadiness_WhenADaemonAppearsBeforeTheStart()
+    {
+        // The daemon was down before the write, and the start then finds a daemon that holds the lock. That is
+        // no start failure: the step goes on to the readiness check, which has no API client here.
+        using var holder = new FileStream(_paths.LockFilePath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        using var step = new HealthCheckStepViewModel(new DaemonManager(_paths, TimeProvider.System), daemonApi: null);
+
+        var item = await step.PrepareDaemonAsync((WasRunning: false, GenerationBefore: null), TestContext.Current.CancellationToken);
+
+        Assert.False(item.Passed);
+        Assert.Contains("Daemon did not become ready", item.Label, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task RunWithOrchestrator_StartsTheDaemonThroughTheUnit_WhenAUnitIsInstalled()
     {
         // After a unit-routed reset the unit is inactive but enabled; a detached start would run

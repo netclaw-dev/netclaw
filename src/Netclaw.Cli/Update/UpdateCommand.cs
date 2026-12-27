@@ -404,9 +404,7 @@ internal static class UpdateCommand
             var processStop = await manager.StopAsync(reason, cancellationToken);
             if (unitStop is null)
             {
-                return processStop.Success
-                    ? UpdateDaemonStopResult.Succeeded(UpdateDaemonOwner.DetachedProcess, processStop.Message)
-                    : UpdateDaemonStopResult.Failed(UpdateDaemonOwner.DetachedProcess, processStop.Message, processStop.IsRefusal);
+                return new UpdateDaemonStopResult(UpdateDaemonOwner.DetachedProcess, processStop);
             }
 
             return processStop.Success
@@ -437,7 +435,7 @@ internal static class UpdateCommand
         var systemdOwnership = await systemdService.GetStartOwnershipAsync();
         return systemdOwnership.Kind switch
         {
-            SystemdUserServiceOwnershipKind.Unknown => new DaemonResult(false,
+            SystemdUserServiceOwnershipKind.Unknown => new DaemonResult.Failed(
                 $"Could not determine whether systemd owns the daemon lifecycle: {systemdOwnership.Message}"),
             SystemdUserServiceOwnershipKind.Managed => await systemdService.StartAsync(),
             _ => manager.Start()
@@ -451,10 +449,10 @@ internal static class UpdateCommand
     {
         return owner switch
         {
-            UpdateDaemonOwner.None => new DaemonResult(true, "Daemon was not running."),
+            UpdateDaemonOwner.None => new DaemonResult.Succeeded("Daemon was not running."),
             UpdateDaemonOwner.SystemdUserService => await systemdService.StartAsync(),
             UpdateDaemonOwner.DetachedProcess => manager.Start(),
-            _ => new DaemonResult(false, $"Unknown daemon lifecycle owner: {owner}.")
+            _ => new DaemonResult.Failed($"Unknown daemon lifecycle owner: {owner}.")
         };
     }
 
@@ -764,19 +762,18 @@ internal enum UpdateDaemonOwner
     SystemdUserService
 }
 
-internal sealed record UpdateDaemonStopResult(
-    bool Success,
-    UpdateDaemonOwner Owner,
-    string Message,
-    bool IsRefusal = false)
+/// <summary>How the stop ended, and which owner must start the daemon again after an update.</summary>
+internal sealed record UpdateDaemonStopResult(UpdateDaemonOwner Owner, DaemonResult Outcome)
 {
+    public bool Success => Outcome.Success;
+
+    public string Message => Outcome.Message;
+
     public bool ShouldRestart => Success && Owner is not UpdateDaemonOwner.None;
 
     public static UpdateDaemonStopResult Succeeded(UpdateDaemonOwner owner, string message) =>
-        new(true, owner, message);
+        new(owner, new DaemonResult.Succeeded(message));
 
-    public static UpdateDaemonStopResult Failed(UpdateDaemonOwner owner, string message, bool isRefusal = false) =>
-        new(false, owner, message, isRefusal);
-
-    public DaemonResult ToDaemonResult() => new(Success, Message, IsRefusal: IsRefusal);
+    public static UpdateDaemonStopResult Failed(UpdateDaemonOwner owner, string message) =>
+        new(owner, new DaemonResult.Failed(message));
 }

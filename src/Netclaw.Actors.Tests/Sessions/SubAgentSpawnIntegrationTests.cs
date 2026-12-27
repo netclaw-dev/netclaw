@@ -12,12 +12,14 @@ using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 using Netclaw.Actors.Channels;
 using Netclaw.Actors.Hosting;
+using Netclaw.Actors.Jobs;
 using Netclaw.Actors.Protocol;
 using Netclaw.Actors.Reminders;
 using Netclaw.Actors.Skills;
 using Netclaw.Actors.SubAgents;
 using Netclaw.Actors.Sessions;
 using Netclaw.Actors.Tools;
+using Netclaw.Actors.Tests.Channels;
 using Netclaw.Actors.Tests.SubAgents;
 using Netclaw.Configuration;
 using Netclaw.Security;
@@ -1786,18 +1788,20 @@ public class SubAgentSpawnIntegrationTests : LlmSessionTestBase
         }
     }
 
+    // The probe tool offers only short option keys, and the test requester has a short sender ID. With those, a value
+    // stays below 100 characters and a cut call ID does not show. So the check puts every option key and the longest
+    // built-in sender ID on the real call ID of the child prompt.
     private static void AssertApprovalButtonValuesRoundTrip(ToolInteractionRequest request)
     {
-        foreach (var option in request.Options)
+        var longest = request with
         {
-            var encoded = ApprovalButtonValueCodec.Encode(request, option);
-            Assert.True(
-                encoded.Length <= ApprovalButtonValueCodec.MaxEncodedLength,
-                $"Approval button value exceeded {ApprovalButtonValueCodec.MaxEncodedLength} chars: {encoded.Length}");
-            Assert.True(ApprovalButtonValueCodec.TryDecode(encoded, out var callId, out var selectedKey, out var requesterSenderId));
-            Assert.Equal(request.CallId.Value, callId);
-            Assert.Equal(option.Key.Value, selectedKey);
-            Assert.Equal(request.RequesterSenderId?.Value, requesterSenderId);
+            Options = ApprovalButtonValueTests.AllOptions,
+            RequesterSenderId = new SenderId(BackgroundJobManagerActor.SystemSenderId)
+        };
+        foreach (var prompt in new[] { request, longest })
+        {
+            ApprovalButtonValueTests.AssertSlackButtonsNameTheirPrompt(prompt);
+            ApprovalButtonValueTests.AssertDiscordButtonsNameTheirPrompt(prompt);
         }
     }
 

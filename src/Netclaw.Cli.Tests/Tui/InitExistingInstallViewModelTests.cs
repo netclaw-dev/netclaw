@@ -242,7 +242,7 @@ public sealed class InitExistingInstallViewModelTests : IDisposable
             var dispose = Task.Run(() => vm.Dispose(), TestContext.Current.CancellationToken);
             await stopCancellationObserved.Task.WaitAsync(TestContext.Current.CancellationToken);
 
-            releaseStop.TrySetResult(new DaemonResult(true, "Daemon stopped."));
+            releaseStop.TrySetResult(new DaemonResult.Succeeded("Daemon stopped."));
             await dispose.WaitAsync(TestContext.Current.CancellationToken);
             await vm.ResetTask!.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
 
@@ -277,7 +277,7 @@ public sealed class InitExistingInstallViewModelTests : IDisposable
         await stopStarted.Task.WaitAsync(TestContext.Current.CancellationToken);
 
         vm.RequestQuit();
-        releaseStop.TrySetResult(new DaemonResult(true, "Daemon stopped."));
+        releaseStop.TrySetResult(new DaemonResult.Succeeded("Daemon stopped."));
         await vm.ResetTask!.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
 
         Assert.False(deleteCalled, "Ctrl+Q during daemon stop must cancel before deletion starts.");
@@ -385,7 +385,7 @@ public sealed class InitExistingInstallViewModelTests : IDisposable
     public async Task DaemonStopFailureResult_ShowsStatusAndContinuesReset()
     {
         var vm = Create(
-            (_, _) => Task.FromResult(new DaemonResult(false, "daemon still running")),
+            (_, _) => Task.FromResult<DaemonResult>(new DaemonResult.Failed("daemon still running")),
             DeleteDirectoryIfExists);
 
         StartFullReset(vm);
@@ -393,6 +393,20 @@ public sealed class InitExistingInstallViewModelTests : IDisposable
         await WaitForProgressAsync(vm, 3);
 
         Assert.Contains("daemon still running", vm.StatusMessage.Value, StringComparison.Ordinal);
+        await CompleteResetAsync(vm);
+    }
+
+    [Fact]
+    public async Task DaemonNotRunningResult_ContinuesResetWithoutAStopStatus()
+    {
+        var vm = Create(
+            (_, _) => Task.FromResult<DaemonResult>(new DaemonResult.NotRunning("Daemon is not running.")),
+            DeleteDirectoryIfExists);
+
+        StartFullReset(vm);
+        await WaitForProgressAsync(vm, 3);
+
+        Assert.DoesNotContain("Daemon stop did not complete", vm.StatusMessage.Value, StringComparison.Ordinal);
         await CompleteResetAsync(vm);
     }
 
@@ -407,7 +421,7 @@ public sealed class InitExistingInstallViewModelTests : IDisposable
         var vm = new InitExistingInstallViewModel(
             _paths,
             _nav,
-            (_, _) => Task.FromResult(new DaemonResult(false, "Could not determine whether systemd owns the daemon lifecycle: bus")),
+            (_, _) => Task.FromResult<DaemonResult>(new DaemonResult.Failed("Could not determine whether systemd owns the daemon lifecycle: bus")),
             deleted.Add,
             _time,
             isDaemonRunning: () => true);
@@ -662,5 +676,5 @@ public sealed class InitExistingInstallViewModelTests : IDisposable
     }
 
     private static Task<DaemonResult> DaemonStopped(string reason, CancellationToken ct)
-        => Task.FromResult(new DaemonResult(true, $"Daemon stopped for {reason}."));
+        => Task.FromResult<DaemonResult>(new DaemonResult.Succeeded($"Daemon stopped for {reason}."));
 }

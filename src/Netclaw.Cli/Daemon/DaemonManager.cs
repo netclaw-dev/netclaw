@@ -65,8 +65,8 @@ public sealed partial class DaemonManager
             // NETCLAW_CONTAINER_SUPERVISOR but replaced the entrypoint), nothing will
             // start the daemon and the operator needs to know to check the container.
             return TryGetRunningPid(out var supervisedPid)
-                ? new DaemonResult(true, $"Daemon managed by container supervisor (PID {supervisedPid}).")
-                : new DaemonResult(false,
+                ? new DaemonResult.Succeeded($"Daemon managed by container supervisor (PID {supervisedPid}).")
+                : new DaemonResult.StartDeferred(
                     "Daemon is not running and its startup is managed by the container supervisor "
                     + "(NETCLAW_CONTAINER_SUPERVISOR is set); this command does not start it. If it is "
                     + "not coming up, check the container/entrypoint logs — the marker may be set without "
@@ -76,17 +76,14 @@ public sealed partial class DaemonManager
         if (TryGetRunningPid(out var existingPid))
         {
             if (existingPid != 0 && !PidServesThisHome(existingPid))
-                return new DaemonResult(
-                    false,
-                    $"Daemon was not started. {NotShownWithoutNotice(existingPid)}",
-                    IsRefusal: true);
+                return new DaemonResult.Refused($"Daemon was not started. {NotShownWithoutNotice(existingPid)}");
 
-            return new DaemonResult(false, $"Daemon already running (PID {existingPid}).");
+            return new DaemonResult.AlreadyRunning($"Daemon already running (PID {existingPid}).");
         }
 
         var binaryPath = FindDaemonBinary();
         if (binaryPath is null)
-            return new DaemonResult(false,
+            return new DaemonResult.Failed(
                 "Cannot find netclawd binary. Set NETCLAW_DAEMON_PATH or ensure it is " +
                 "in the same directory as the CLI.");
 
@@ -118,13 +115,16 @@ public sealed partial class DaemonManager
         }
         catch (Exception ex)
         {
-            return new DaemonResult(false, $"Failed to start daemon: {ex.Message}");
+            return new DaemonResult.Failed($"Failed to start daemon: {ex.Message}");
         }
 
         if (process.WaitForExit(1500))
         {
             var startupFailure = TryReadStartupFailureFromCrashLog(startedAt, out var crashLogPath);
-            return new DaemonResult(false, startupFailure ?? $"Failed to start daemon: process exited with code {process.ExitCode}.", crashLogPath);
+            var failure = startupFailure ?? $"Failed to start daemon: process exited with code {process.ExitCode}.";
+            return crashLogPath is null
+                ? new DaemonResult.Failed(failure)
+                : new DaemonResult.Crashed(failure, crashLogPath);
         }
 
         // Preliminary PID file for immediate status checks. The daemon's PidFileService
@@ -132,7 +132,7 @@ public sealed partial class DaemonManager
         // the daemon in Program.cs) is the actual singleton guard.
         File.WriteAllText(_paths.PidFilePath, process.Id.ToString());
 
-        return new DaemonResult(true, $"Daemon started (PID {process.Id}).");
+        return new DaemonResult.Succeeded($"Daemon started (PID {process.Id}).");
     }
 
     /// <summary>
@@ -150,10 +150,10 @@ public sealed partial class DaemonManager
         cancellationToken.ThrowIfCancellationRequested();
 
         if (!TryGetRunningPid(out var pid))
-            return new DaemonResult(false, "Daemon is not running.");
+            return new DaemonResult.NotRunning("Daemon is not running.");
 
         if (pid == 0)
-            return new DaemonResult(false,
+            return new DaemonResult.Failed(
                 "Daemon appears running (lock file held) but PID file is missing. " +
                 "The daemon will self-terminate shortly. If it does not, find the process that holds " +
                 $"the lock file {_paths.LockFilePath} and stop that process with 'kill <pid>'.");
@@ -167,13 +167,13 @@ public sealed partial class DaemonManager
         {
             // Process already gone — clean up stale PID file
             CleanupPidFile();
-            return new DaemonResult(true, "Daemon was not running (stale PID file cleaned up).");
+            return new DaemonResult.Succeeded("Daemon was not running (stale PID file cleaned up).");
         }
 
         if (!IsDaemonProcess(process))
         {
             CleanupPidFile();
-            return new DaemonResult(false,
+            return new DaemonResult.Failed(
                 $"PID {pid} is not a netclawd process (was '{process.ProcessName}'). " +
                 "Stale PID file cleaned up.");
         }
@@ -188,10 +188,8 @@ public sealed partial class DaemonManager
             || (outcome == NoticeOutcome.Unconfirmed && HomeIdentity.ProcessServesHome(pid, home));
         if (!proven)
         {
-            return new DaemonResult(
-                false,
-                $"Nothing was stopped. {NotShownToServe(pid, endpoint, answered: outcome == NoticeOutcome.Refused)}",
-                IsRefusal: true);
+            return new DaemonResult.Refused(
+                $"Nothing was stopped. {NotShownToServe(pid, endpoint, answered: outcome == NoticeOutcome.Refused)}");
         }
         // stop-proof:end
 
@@ -203,7 +201,7 @@ public sealed partial class DaemonManager
             if (!SendSignal(pid, Signal.SIGTERM))
             {
                 CleanupPidFile();
-                return new DaemonResult(false, $"Failed to send SIGTERM to PID {pid}.");
+                return new DaemonResult.Failed($"Failed to send SIGTERM to PID {pid}.");
             }
         }
         else
@@ -251,7 +249,7 @@ public sealed partial class DaemonManager
                     ? string.Empty
                     : $" Kill error: {killError}";
 
-                return new DaemonResult(false,
+                return new DaemonResult.Failed(
                     $"Timed out waiting for daemon PID {pid} to exit.{details}");
             }
         }
@@ -259,21 +257,21 @@ public sealed partial class DaemonManager
         CleanupPidFile();
 
         if (exitedWithinBudget)
-            return new DaemonResult(true, $"Daemon stopped (was PID {pid}).");
+            return new DaemonResult.Succeeded($"Daemon stopped (was PID {pid}).");
 
         if (exitedDuringGraceWindow)
         {
             // Clean exit — no kill needed — but worth surfacing: the daemon used its full
             // graceful-shutdown budget, which can mean that a session task did not stop
             // after cancellation.
-            return new DaemonResult(true,
+            return new DaemonResult.Succeeded(
                 $"Daemon stopped (was PID {pid}); exited during the " +
                 $"{DaemonConfig.CliForceKillGraceWindow.TotalSeconds:F0}s grace window after the " +
                 $"{DaemonConfig.GracefulShutdownBudget.TotalSeconds:F0}s graceful-wait budget elapsed " +
                 "(no kill needed).");
         }
 
-        return new DaemonResult(true,
+        return new DaemonResult.Succeeded(
             $"Daemon stopped (was PID {pid}), but did not exit gracefully within " +
             $"{DaemonConfig.CliForceKillBudget.TotalSeconds:F0}s (budget + grace window) and had to be " +
             "force-killed. A session task or teardown step may have stalled; if it " +
@@ -473,7 +471,7 @@ public sealed partial class DaemonManager
     public async Task<DaemonResult> InstallAsync()
     {
         if (!OperatingSystem.IsLinux())
-            return new DaemonResult(false,
+            return new DaemonResult.Failed(
                 OperatingSystem.IsMacOS()
                     ? "Service installation is not yet supported on macOS — run the daemon " +
                       "manually with `netclaw daemon start`. Tracking: " +
@@ -483,14 +481,14 @@ public sealed partial class DaemonManager
 
         // There is one unit per user. Repointing it would silently take the daemon away from the home it serves.
         if (UnitServingAnotherHome(out var otherHome, out var unitProblem))
-            return new DaemonResult(false, unitProblem ??
+            return new DaemonResult.Failed(unitProblem ??
                 $"netclaw.service already serves {otherHome}, and there is one unit per user. " +
                 $"Run `NETCLAW_HOME=\"{otherHome}\" netclaw daemon uninstall` first, " +
                 $"then run `netclaw daemon install` for {_paths.BasePath}.");
 
         var binaryPath = FindDaemonBinary();
         if (binaryPath is null)
-            return new DaemonResult(false,
+            return new DaemonResult.Failed(
                 "Cannot find netclawd binary. Set NETCLAW_DAEMON_PATH or ensure it is " +
                 "in the same directory as the CLI.");
 
@@ -498,16 +496,16 @@ public sealed partial class DaemonManager
         var cliBinary = Path.Combine(Path.GetDirectoryName(binaryPath)!, "netclaw");
         var unitPaths = new[] { binaryPath, cliBinary, _paths.DaemonEnvironmentFilePath, Path.GetFullPath(_paths.BasePath) };
         if (unitPaths.FirstOrDefault(p => p.AsSpan().IndexOfAny(UnitUnsafeChars) >= 0) is { } unsafePath)
-            return new DaemonResult(false,
+            return new DaemonResult.Failed(
                 $"Cannot install the service: {unsafePath} contains whitespace, a quote, a backslash or '%', " +
                 "which a systemd unit cannot hold in these paths. Use a home and an install directory without them.");
 
         // Probe before writing anything: a host without a reachable user systemd (a plain
         // container, WSL1, a minimal VM) would otherwise fail at daemon-reload and leave
         // the generated unit and env file behind.
-        var userManager = await RunCommandAsync("systemctl", "--user show-environment");
+        var userManager = await _commandRunner.RunAsync("systemctl", "--user show-environment");
         if (!userManager.Success)
-            return new DaemonResult(false,
+            return new DaemonResult.Failed(
                 "Cannot install the service: systemd user services are not available on this host " +
                 $"({userManager.Message}). Run the daemon under a container supervisor, or start it " +
                 "with `netclaw daemon start` (it will not restart after a crash or reboot).");
@@ -541,18 +539,18 @@ public sealed partial class DaemonManager
 
         await File.WriteAllTextAsync(unitPath, unitContent);
 
-        var reload = await RunCommandAsync("systemctl", "--user daemon-reload");
+        var reload = await _commandRunner.RunAsync("systemctl", "--user daemon-reload");
         if (!reload.Success)
-            return new DaemonResult(false, $"Failed to reload systemd: {reload.Message}");
+            return new DaemonResult.Failed($"Failed to reload systemd: {reload.Message}");
 
-        var enable = await RunCommandAsync("systemctl", "--user enable netclaw.service");
+        var enable = await _commandRunner.RunAsync("systemctl", "--user enable netclaw.service");
         if (!enable.Success)
-            return new DaemonResult(false, $"Failed to enable service: {enable.Message}");
+            return new DaemonResult.Failed($"Failed to enable service: {enable.Message}");
 
         // Enable lingering so user services survive logout
-        var linger = await RunCommandAsync("loginctl", $"enable-linger {Environment.UserName}");
+        var linger = await _commandRunner.RunAsync("loginctl", $"enable-linger {Environment.UserName}");
         if (!linger.Success)
-            return new DaemonResult(false, $"Service installed but linger failed: {linger.Message}");
+            return new DaemonResult.Failed($"Service installed but linger failed: {linger.Message}");
 
         var startMessage = $"Service installed at {unitPath}. Start with: systemctl --user start netclaw";
         if (isUpgrade)
@@ -561,7 +559,7 @@ public sealed partial class DaemonManager
                 "restart to pick up the change: systemctl --user restart netclaw.";
         }
 
-        return new DaemonResult(true, startMessage);
+        return new DaemonResult.Succeeded(startMessage);
     }
 
     // File.Exists is true for a link to a missing file or a link loop, and the read then throws.
@@ -675,7 +673,7 @@ public sealed partial class DaemonManager
     public async Task<DaemonResult> UninstallAsync()
     {
         if (!OperatingSystem.IsLinux())
-            return new DaemonResult(false,
+            return new DaemonResult.Failed(
                 OperatingSystem.IsMacOS()
                     ? "Service uninstallation is not yet supported on macOS — stop the daemon " +
                       "with `netclaw daemon stop`. Tracking: " +
@@ -685,12 +683,12 @@ public sealed partial class DaemonManager
 
         // The unit and its start/stop belong to the home it serves. Another home's uninstall must not remove them.
         if (UnitServingAnotherHome(out var otherHome, out var unitProblem))
-            return new DaemonResult(false, unitProblem ??
+            return new DaemonResult.Failed(unitProblem ??
                 $"netclaw.service serves {otherHome}, not {_paths.BasePath}. " +
                 $"Run `NETCLAW_HOME=\"{otherHome}\" netclaw daemon uninstall` to remove it.");
 
-        await RunCommandAsync("systemctl", "--user stop netclaw.service");
-        await RunCommandAsync("systemctl", "--user disable netclaw.service");
+        await _commandRunner.RunAsync("systemctl", "--user stop netclaw.service");
+        await _commandRunner.RunAsync("systemctl", "--user disable netclaw.service");
 
         var unitPath = SystemdUserUnitFilePath;
         if (File.Exists(unitPath))
@@ -698,9 +696,9 @@ public sealed partial class DaemonManager
 
         RemoveDaemonEnvironmentFile();
 
-        await RunCommandAsync("systemctl", "--user daemon-reload");
+        await _commandRunner.RunAsync("systemctl", "--user daemon-reload");
 
-        return new DaemonResult(true, "Service uninstalled.");
+        return new DaemonResult.Succeeded("Service uninstalled.");
     }
 
     // ═══════════════════════════════════════════════════════════════════════
@@ -916,14 +914,6 @@ public sealed partial class DaemonManager
         return $"{uptime.Minutes}m {uptime.Seconds}s";
     }
 
-    private async Task<DaemonResult> RunCommandAsync(string command, string arguments)
-    {
-        var result = await _commandRunner.RunAsync(command, arguments);
-        return result.Success
-            ? new DaemonResult(true, "OK")
-            : new DaemonResult(false, result.Message);
-    }
-
     // POSIX signals via P/Invoke
     private enum Signal
     {
@@ -1025,6 +1015,47 @@ public sealed partial class DaemonManager
     }
 }
 
-public sealed record DaemonResult(bool Success, string Message, string? CrashLogPath = null, bool IsRefusal = false);
+/// <summary>
+/// How a daemon command ended. A consumer selects its behavior from the case. <see cref="Message"/> is text for
+/// a person only.
+/// </summary>
+public closed record DaemonResult(string Message)
+{
+    /// <summary>
+    /// Whether the command succeeded. The switch has no discard arm, so a new case must state its answer here.
+    /// </summary>
+    public bool Success => this switch
+    {
+        Succeeded => true,
+        AlreadyRunning or StartDeferred or NotRunning or Refused or Failed or Crashed => false,
+    };
+
+    /// <summary>The command succeeded. It is the only case that ends with exit code 0.</summary>
+    public sealed record Succeeded(string Message) : DaemonResult(Message);
+
+    /// <summary>A start found a daemon that runs for this home. It started nothing.</summary>
+    public sealed record AlreadyRunning(string Message) : DaemonResult(Message);
+
+    /// <summary>
+    /// A start found no daemon, and an external supervisor owns the start. The supervisor can still bring the
+    /// daemon up, so a caller that waits for the daemon continues to wait.
+    /// </summary>
+    public sealed record StartDeferred(string Message) : DaemonResult(Message);
+
+    /// <summary>A stop found no daemon.</summary>
+    public sealed record NotRunning(string Message) : DaemonResult(Message);
+
+    /// <summary>
+    /// The PID is not shown to serve this home, so the command did nothing to it. The message names the recovery,
+    /// so a caller adds no advice of its own. The CLI writes it to stderr only.
+    /// </summary>
+    public sealed record Refused(string Message) : DaemonResult(Message);
+
+    /// <summary>The command failed.</summary>
+    public sealed record Failed(string Message) : DaemonResult(Message);
+
+    /// <summary>The daemon process exited during the start and left a crash log.</summary>
+    public sealed record Crashed(string Message, string CrashLogPath) : DaemonResult(Message);
+}
 
 public sealed record DaemonStatus(bool IsRunning, int? Pid, string Message, bool ServesThisHome = true, string? Uptime = null);

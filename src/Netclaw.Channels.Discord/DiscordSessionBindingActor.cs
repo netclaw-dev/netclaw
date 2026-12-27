@@ -342,10 +342,12 @@ internal sealed class DiscordSessionBindingActor : ChannelSessionBindingActor<Di
 
     protected override async Task<DiscordMessageId?> PostApprovalPromptAsync(ToolInteractionRequest request)
     {
-        var (promptText, buttons) = DiscordApprovalPromptBuilder.BuildButtonPrompt(request);
         var startedAt = _dependencies.TimeProvider.GetTimestamp();
         try
         {
+            // The builder throws when a button cannot name its prompt within the custom_id limit. The catch blocks
+            // below then refuse the call or post the text prompt, and the binding stays alive.
+            var (promptText, buttons) = DiscordApprovalPromptBuilder.BuildButtonPrompt(request);
             var postMessage = BuildPostMessage(promptText, buttons: buttons);
             var result = await _dependencies.ReplyClient.PostReplyAsync(postMessage);
             ApplyThreadPromotion(result);

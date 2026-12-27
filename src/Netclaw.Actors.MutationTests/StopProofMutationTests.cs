@@ -605,7 +605,7 @@ public sealed class StopProofMutationTests : IDisposable
     private static void AssertRefused(DaemonResult result, StandInDaemon daemon, string home, int endpointPort, string cause)
     {
         Assert.False(result.Success, result.Message);
-        Assert.True(result.IsRefusal, "The refusal is not marked, so a caller may print it twice or not at all.");
+        Assert.True(result is DaemonResult.Refused, "The refusal is not marked, so a caller may print it twice or not at all.");
         Assert.False(daemon.HasExited, "The daemon got a signal.");
         Assert.True(File.Exists(Path.Combine(home, "netclaw.pid")), "The refusal removed the PID file.");
         var lines = result.Message.ReplaceLineEndings("\n").Split('\n');
