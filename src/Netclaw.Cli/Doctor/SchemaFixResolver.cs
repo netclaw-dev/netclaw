@@ -17,17 +17,15 @@ namespace Netclaw.Cli.Doctor;
 /// </summary>
 public static class SchemaFixResolver
 {
-    internal const string RemovedPropertyPrefix = "Removed disallowed property";
-
     /// <summary>
     /// Validates config against schema and applies safe fixes for known error patterns.
-    /// Returns true if any fixes were applied; <paramref name="appliedFixes"/> lists descriptions.
+    /// Returns true if any fixes were applied; <paramref name="appliedFixes"/> lists the steps.
     /// </summary>
     public static bool TryApplySchemaFixes(
         JsonSchema schema,
         JsonObject schemaJson,
         JsonObject config,
-        out List<string> appliedFixes)
+        out List<ConfigFixStep> appliedFixes)
     {
         appliedFixes = [];
 
@@ -147,7 +145,7 @@ public static class SchemaFixResolver
         JsonObject schemaJson,
         JsonObject config,
         List<EvaluationResults> failingDetails,
-        List<string> appliedFixes)
+        List<ConfigFixStep> appliedFixes)
     {
         var changed = false;
 
@@ -193,7 +191,7 @@ public static class SchemaFixResolver
 
             if (SetConfigValue(config, segments, JsonValue.Create(enumStr)))
             {
-                appliedFixes.Add($"{instancePath}: {intValue} → \"{enumStr}\"");
+                appliedFixes.Add(new ConfigFixStep.Edit($"{instancePath}: {intValue} → \"{enumStr}\""));
                 changed = true;
             }
         }
@@ -217,7 +215,7 @@ public static class SchemaFixResolver
         JsonObject schemaJson,
         JsonObject config,
         List<EvaluationResults> failingDetails,
-        List<string> appliedFixes)
+        List<ConfigFixStep> appliedFixes)
     {
         var changed = false;
 
@@ -259,7 +257,7 @@ public static class SchemaFixResolver
                 && !HoldsCredential(propertyName, parent[propertyName]))
             {
                 parent.Remove(propertyName);
-                appliedFixes.Add($"{RemovedPropertyPrefix} {instancePath}");
+                appliedFixes.Add(new ConfigFixStep.RemovedProperty(instancePath));
                 changed = true;
             }
         }
@@ -312,7 +310,7 @@ public static class SchemaFixResolver
         JsonObject schemaJson,
         JsonObject config,
         List<EvaluationResults> failingDetails,
-        List<string> appliedFixes)
+        List<ConfigFixStep> appliedFixes)
     {
         var changed = false;
 
@@ -364,7 +362,7 @@ public static class SchemaFixResolver
                 var fullPath = parentSegments.Length == 0
                     ? $"/{propName}"
                     : $"{instancePath}/{propName}";
-                appliedFixes.Add($"Inserted default for {fullPath}");
+                appliedFixes.Add(new ConfigFixStep.Edit($"Inserted default for {fullPath}"));
                 changed = true;
             }
         }

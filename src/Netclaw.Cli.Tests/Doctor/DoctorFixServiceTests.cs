@@ -671,6 +671,77 @@ public sealed class DoctorFixServiceTests : IDisposable
         Assert.False(File.Exists(paths.NetclawConfigPath + ".legacy-tool-defaults.3.bak"));
     }
 
+    // Each step that deletes or moves user data selects one backup, and the plan prints the same paths.
+    [Fact]
+    public async Task Steps_that_apply_together_write_each_backup_once_in_the_order_of_the_steps()
+    {
+        var paths = NewPaths();
+        await File.WriteAllTextAsync(paths.NetclawConfigPath, AllBackupStepsConfig(), TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(paths.SecretsPath, """{ "Providers": { "codex": {} } }""", TestContext.Current.CancellationToken);
+        var service = ConfigOnlyService(paths);
+
+        var plan = await service.BuildPlanAsync();
+        var fix = Assert.Single(plan.Fixes);
+        var planned = DoctorFixService.PlannedBackups(fix);
+        var written = await service.ApplyAsync(plan, TestContext.Current.CancellationToken);
+
+        Assert.Equal(
+            "Apply safe configuration autofixes (standard letter case of setting names, named model definitions, "
+            + "remove copied default audience tool lists, move retired OAuthTokenExpiry keys to secrets.json, "
+            + "move notification webhook URLs and headers to secrets.json, "
+            + "Removed disallowed property /Slack/CommentA, Removed disallowed property /Slack/CommentB).",
+            fix.Description);
+        Assert.Equal(
+            [
+                paths.NetclawConfigPath + ".legacy-models.bak",
+                paths.NetclawConfigPath + ".legacy-tool-defaults.bak",
+                paths.NetclawConfigPath + ".retired-oauth-expiry.bak",
+                paths.NetclawConfigPath + ".notification-webhook-secrets.bak",
+                paths.SecretsPath + ".notification-webhook-secrets.bak",
+                paths.NetclawConfigPath + ".removed-keys.bak",
+            ],
+            planned);
+        Assert.Equal(planned, written);
+
+        var secrets = JsonNode.Parse(await File.ReadAllTextAsync(paths.SecretsPath, TestContext.Current.CancellationToken))!;
+        Assert.NotNull(secrets["Providers"]!["codex"]!["OAuthTokenExpiry"]);
+        Assert.NotNull(secrets["Notifications"]!["Webhooks"]!["ops"]!["Url"]);
+    }
+
+    // secrets.json can change between the plan and the apply. A backup or a partial write must not remain.
+    [Fact]
+    public async Task Apply_refuses_before_any_backup_when_secrets_json_cannot_take_the_webhook_secrets()
+    {
+        var paths = NewPaths();
+        var original = AllBackupStepsConfig();
+        await File.WriteAllTextAsync(paths.NetclawConfigPath, original, TestContext.Current.CancellationToken);
+        var service = ConfigOnlyService(paths);
+        var plan = await service.BuildPlanAsync();
+        const string listShape = """{ "Notifications": { "Webhooks": [ { "Url": "https://hand.example.test/hook" } ] } }""";
+        await File.WriteAllTextAsync(paths.SecretsPath, listShape, TestContext.Current.CancellationToken);
+
+        await Assert.ThrowsAsync<ConfigWriteRefusedException>(() => service.ApplyAsync(plan, TestContext.Current.CancellationToken));
+
+        Assert.Empty(Directory.GetFiles(paths.ConfigDirectory, "*.bak"));
+        Assert.Equal(original, await File.ReadAllTextAsync(paths.NetclawConfigPath, TestContext.Current.CancellationToken));
+        Assert.Equal(listShape, await File.ReadAllTextAsync(paths.SecretsPath, TestContext.Current.CancellationToken));
+    }
+
+    private static string AllBackupStepsConfig()
+    {
+        var tools = ToolAudienceProfileDefaults.CurrentDefaultAllowedTools(TrustAudience.Team).Select(static tool => $"\"{tool}\"");
+        return $$"""
+            {
+              "configVersion": 1,
+              "Models": { "Main": { "Provider": "codex", "ModelId": "a" } },
+              "Providers": { "codex": { "Type": "openai", "OAuthTokenExpiry": "2026-06-01T00:00:00+00:00" } },
+              "Tools": { "AudienceProfiles": { "Team": { "ToolsMode": "Allowlist", "AllowedTools": [{{string.Join(", ", tools)}}] } } },
+              "Slack": { "enabled": false, "CommentA": "one", "CommentB": "two" },
+              "Notifications": { "Webhooks": [ { "Name": "ops", "Url": "https://alerts.example.test/hook", "Format": "Generic" } ] }
+            }
+            """;
+    }
+
     [Fact]
     public async Task Failed_backup_blocks_the_allowlist_deletion()
     {
