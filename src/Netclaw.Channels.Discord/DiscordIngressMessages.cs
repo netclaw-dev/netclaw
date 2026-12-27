@@ -35,7 +35,6 @@ public sealed record DiscordApprovalResponse(
     ToolCallId CallId,
     string SelectedKey,
     DiscordUserId SenderId,
-    DiscordUserId? RequesterSenderId = null,
     DiscordMessageId? PromptMessageId = null);
 
 /// <summary>

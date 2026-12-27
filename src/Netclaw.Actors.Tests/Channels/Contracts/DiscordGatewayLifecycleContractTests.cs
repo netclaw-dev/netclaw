@@ -3,10 +3,9 @@
 //      Copyright (C) 2026 - 2026 Petabridge, LLC <https://petabridge.com>
 // </copyright>
 // -----------------------------------------------------------------------
-using System.Runtime.CompilerServices;
+using System.Collections.Concurrent;
 using Akka.Actor;
 using Discord;
-using Discord.WebSocket;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using Netclaw.Channels.Discord;
@@ -74,18 +73,10 @@ public sealed class DiscordGatewayLifecycleContractTests(ITestOutputHelper outpu
         return _transport.RaiseReadyAsync();
     }
 
-    protected override Task RaiseIngressEventAsync()
-    {
-        // Discord.Net's SocketUserMessage has no reachable constructor, so an
-        // uninitialized instance stands in. The not-ready drop path only reads
-        // message.Id (default 0) and never dereferences nested entities, which
-        // is all this contract needs — forwarding a fully-formed message is
-        // not constructible for Discord and is covered by Mattermost's fixture.
-        var message = (SocketUserMessage)RuntimeHelpers.GetUninitializedObject(typeof(SocketUserMessage));
-        return _transport.RaiseMessageReceivedAsync(message);
-    }
+    protected override Task RaiseIngressEventAsync() =>
+        _transport.RaiseMessageReceivedAsync(CreateThreadMessage("hello", isUserMessage: true));
 
-    protected override int ForwardedIngressCount => _sink.MessageCount;
+    protected override int ForwardedIngressCount => _sink.Messages.Count;
 
     protected override int CleanReconnectCount => _sink.CleanReconnectCount;
 
@@ -140,12 +131,98 @@ public sealed class DiscordGatewayLifecycleContractTests(ITestOutputHelper outpu
         }, cancellationToken: TestContext.Current.CancellationToken);
     }
 
+    [Fact]
+    public async Task A_ready_gateway_publishes_a_user_message_and_ignores_a_system_message()
+    {
+        var actor = CreateLifecycleActor();
+        await ConnectAsync(actor);
+
+        await _transport.RaiseMessageReceivedAsync(CreateThreadMessage("a person joined", isUserMessage: false));
+        await _transport.RaiseMessageReceivedAsync(CreateThreadMessage("<@42> hello", isUserMessage: true));
+        await GetSnapshotAsync(actor); // barrier: the actor handled both messages
+
+        Assert.Equal(
+            new DiscordGatewayMessage(
+                EventId: new DiscordEventId("900"),
+                ChannelId: new DiscordChannelId("444"),
+                ReplyChannelId: new DiscordReplyChannelId("333"),
+                MessageId: new DiscordMessageId("900"),
+                ThreadOrMessageId: new DiscordThreadOrMessageId("333"),
+                RootMessageId: null,
+                SenderId: new DiscordUserId("700"),
+                IsBotMessage: false,
+                IsDirectMessage: false,
+                ContainsBotMention: true,
+                Text: "<@42> hello",
+                ReceivedAt: _timeProvider.GetUtcNow(),
+                Attachments: null,
+                IsInThread: true),
+            Assert.Single(_sink.Messages));
+    }
+
+    [Fact]
+    public async Task A_click_reaches_the_channel_only_after_discord_accepts_the_defer()
+    {
+        var actor = CreateLifecycleActor();
+        await ConnectAsync(actor);
+        var defer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        await _transport.RaiseButtonExecutedAsync(CreateClick("call-1", () => defer.Task));
+        await GetSnapshotAsync(actor); // barrier: the actor started the defer
+        Assert.Empty(_sink.Interactions);
+
+        defer.SetResult();
+        await AwaitAssertAsync(
+            () => Assert.Equal("call-1", Assert.Single(_sink.Interactions).CallId),
+            cancellationToken: TestContext.Current.CancellationToken);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_click_with_a_failed_defer_does_not_reach_the_channel(bool throwsBeforeTheTask)
+    {
+        var actor = CreateLifecycleActor();
+        await ConnectAsync(actor);
+        var failure = new TimeoutException("Cannot defer an interaction after 3 seconds.");
+
+        await _transport.RaiseButtonExecutedAsync(CreateClick(
+            "call-failed", throwsBeforeTheTask ? () => throw failure : () => Task.FromException(failure)));
+        await _transport.RaiseButtonExecutedAsync(CreateClick("call-accepted", static () => Task.CompletedTask));
+
+        // The actor handles the clicks in order, so the second answer proves the end of the first click.
+        await AwaitAssertAsync(() => Assert.NotEmpty(_sink.Interactions), cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Equal("call-accepted", Assert.Single(_sink.Interactions).CallId);
+    }
+
+    private static DiscordChannelFacts Thread { get; } =
+        new(new DiscordReplyChannelId("333"), new DiscordChannelId("444"), IsDirectMessage: false);
+
+    private static DiscordReceivedMessage CreateThreadMessage(string text, bool isUserMessage) => new(
+        MessageId: new DiscordMessageId("900"),
+        Channel: Thread,
+        SenderId: new DiscordUserId("700"),
+        IsUserMessage: isUserMessage,
+        IsBotMessage: false,
+        Text: text,
+        Attachments: []);
+
+    private static DiscordButtonClick CreateClick(string callId, Func<Task> deferAsync) => new(
+        InteractionId: 1,
+        CustomId: $"{callId}|deny|",
+        SenderId: new DiscordUserId("700"),
+        PromptMessageId: new DiscordMessageId("900"),
+        Channel: Thread,
+        DeferAsync: deferAsync);
+
     private static LifecycleSnapshotView ToView(DiscordGatewaySnapshot snapshot) =>
         new(snapshot.IsConnected, snapshot.IsReady, snapshot.HealthDetail);
 
     private sealed class RecordingGatewayEventSink : IDiscordGatewayEventSink
     {
-        public int MessageCount { get; private set; }
+        public ConcurrentQueue<DiscordGatewayMessage> Messages { get; } = new();
+
+        public ConcurrentQueue<DiscordGatewayInteraction> Interactions { get; } = new();
 
         public int CleanReconnectCount { get; private set; }
 
@@ -153,11 +230,15 @@ public sealed class DiscordGatewayLifecycleContractTests(ITestOutputHelper outpu
 
         public Task PublishMessageAsync(DiscordGatewayMessage message)
         {
-            MessageCount++;
+            Messages.Enqueue(message);
             return Task.CompletedTask;
         }
 
-        public Task PublishInteractionAsync(DiscordGatewayInteraction interaction) => Task.CompletedTask;
+        public Task PublishInteractionAsync(DiscordGatewayInteraction interaction)
+        {
+            Interactions.Enqueue(interaction);
+            return Task.CompletedTask;
+        }
 
         public Task PublishCleanReconnectRequiredAsync(string reason)
         {
@@ -178,8 +259,8 @@ public sealed class DiscordGatewayLifecycleContractTests(ITestOutputHelper outpu
         private Func<Task>? _ready;
         private Func<Exception, Task>? _disconnected;
         private Func<LogMessage, Task>? _log;
-        private Func<SocketMessage, Task>? _messageReceived;
-        private Func<SocketMessageComponent, Task>? _buttonExecuted;
+        private Func<DiscordReceivedMessage, Task>? _messageReceived;
+        private Func<DiscordButtonClick, Task>? _buttonExecuted;
         private TaskCompletionSource? _pendingStop;
 
         public event Func<LogMessage, Task> Log
@@ -238,7 +319,7 @@ public sealed class DiscordGatewayLifecycleContractTests(ITestOutputHelper outpu
             }
         }
 
-        public event Func<SocketMessage, Task> MessageReceived
+        public event Func<DiscordReceivedMessage, Task>? MessageReceived
         {
             add
             {
@@ -252,7 +333,7 @@ public sealed class DiscordGatewayLifecycleContractTests(ITestOutputHelper outpu
             }
         }
 
-        public event Func<SocketMessageComponent, Task> ButtonExecuted
+        public event Func<DiscordButtonClick, Task>? ButtonExecuted
         {
             add
             {
@@ -327,7 +408,10 @@ public sealed class DiscordGatewayLifecycleContractTests(ITestOutputHelper outpu
             return _disconnected?.Invoke(exception) ?? Task.CompletedTask;
         }
 
-        public Task RaiseMessageReceivedAsync(SocketMessage message) =>
+        public Task RaiseMessageReceivedAsync(DiscordReceivedMessage message) =>
             _messageReceived?.Invoke(message) ?? Task.CompletedTask;
+
+        public Task RaiseButtonExecutedAsync(DiscordButtonClick click) =>
+            _buttonExecuted?.Invoke(click) ?? Task.CompletedTask;
     }
 }

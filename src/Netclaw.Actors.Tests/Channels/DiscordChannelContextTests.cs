@@ -3,6 +3,7 @@
 //      Copyright (C) 2026 - 2026 Petabridge, LLC <https://petabridge.com>
 // </copyright>
 // -----------------------------------------------------------------------
+using Netclaw.Channels.Discord;
 using Netclaw.Channels.Discord.Transport;
 using static Netclaw.Channels.Discord.Transport.DiscordNetGatewayLifecycleActor;
 using Xunit;
@@ -14,28 +15,22 @@ public sealed class DiscordChannelContextTests
     [Fact]
     public void DM_messages_with_different_ids_produce_same_session_key()
     {
-        ulong dmChannelId = 111;
+        var dm = new DiscordChannelFacts(new DiscordReplyChannelId("111"), ThreadParentChannelId: null, IsDirectMessage: true);
 
-        var (_, _, threadOrMsg1) = ResolveChannelContext(
-            dmChannelId, messageId: 1001, DiscordChannelKind.DirectMessage, parentChannelId: null);
-
-        var (_, _, threadOrMsg2) = ResolveChannelContext(
-            dmChannelId, messageId: 1002, DiscordChannelKind.DirectMessage, parentChannelId: null);
+        var (_, _, threadOrMsg1) = ResolveChannelContext(dm, new DiscordMessageId("1001"));
+        var (_, _, threadOrMsg2) = ResolveChannelContext(dm, new DiscordMessageId("1002"));
 
         Assert.Equal(threadOrMsg1, threadOrMsg2);
-        Assert.Equal(dmChannelId.ToString(), threadOrMsg1);
+        Assert.Equal("111", threadOrMsg1.Value);
     }
 
     [Fact]
     public void Channel_messages_with_different_ids_produce_different_session_keys()
     {
-        ulong channelId = 222;
+        var guildChannel = new DiscordChannelFacts(new DiscordReplyChannelId("222"), ThreadParentChannelId: null, IsDirectMessage: false);
 
-        var (_, _, threadOrMsg1) = ResolveChannelContext(
-            channelId, messageId: 2001, DiscordChannelKind.GuildChannel, parentChannelId: null);
-
-        var (_, _, threadOrMsg2) = ResolveChannelContext(
-            channelId, messageId: 2002, DiscordChannelKind.GuildChannel, parentChannelId: null);
+        var (_, _, threadOrMsg1) = ResolveChannelContext(guildChannel, new DiscordMessageId("2001"));
+        var (_, _, threadOrMsg2) = ResolveChannelContext(guildChannel, new DiscordMessageId("2002"));
 
         Assert.NotEqual(threadOrMsg1, threadOrMsg2);
     }
@@ -43,13 +38,11 @@ public sealed class DiscordChannelContextTests
     [Fact]
     public void Thread_messages_use_thread_channel_id_as_session_key()
     {
-        ulong threadChannelId = 333;
-        ulong parentChannelId = 444;
+        var thread = new DiscordChannelFacts(new DiscordReplyChannelId("333"), new DiscordChannelId("444"), IsDirectMessage: false);
 
-        var (channelId, _, threadOrMsg) = ResolveChannelContext(
-            threadChannelId, messageId: 3001, DiscordChannelKind.Thread, parentChannelId: parentChannelId);
+        var (channelId, _, threadOrMsg) = ResolveChannelContext(thread, new DiscordMessageId("3001"));
 
-        Assert.Equal(parentChannelId.ToString(), channelId);
-        Assert.Equal(threadChannelId.ToString(), threadOrMsg);
+        Assert.Equal("444", channelId.Value);
+        Assert.Equal("333", threadOrMsg.Value);
     }
 }

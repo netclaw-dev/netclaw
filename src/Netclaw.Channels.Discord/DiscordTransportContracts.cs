@@ -50,7 +50,6 @@ public sealed record DiscordGatewayInteraction(
     string CallId,
     string SelectedKey,
     DiscordUserId SenderId,
-    DiscordUserId? RequesterSenderId,
     DiscordMessageId? PromptMessageId = null,
     DiscordReplyChannelId? ReplyChannelId = null);
 

@@ -22,6 +22,10 @@ internal interface IDiscordGatewayEventSink
     Task PublishConnectionRestoredAsync(DiscordGatewaySnapshot snapshot);
 }
 
+/// <summary>
+/// The Discord socket. A message and a click cross this interface as plain records, so the lifecycle actor and its
+/// tests need no Discord.Net socket entity.
+/// </summary>
 internal interface IDiscordGatewayTransport
 {
     event Func<LogMessage, Task> Log;
@@ -32,9 +36,9 @@ internal interface IDiscordGatewayTransport
 
     event Func<Exception, Task> Disconnected;
 
-    event Func<SocketMessage, Task> MessageReceived;
+    event Func<DiscordReceivedMessage, Task>? MessageReceived;
 
-    event Func<SocketMessageComponent, Task> ButtonExecuted;
+    event Func<DiscordButtonClick, Task>? ButtonExecuted;
 
     ConnectionState ConnectionState { get; }
 
@@ -49,55 +53,92 @@ internal interface IDiscordGatewayTransport
     Task LogoutAsync();
 }
 
-internal sealed class DiscordSocketGatewayTransport(DiscordSocketClient client) : IDiscordGatewayTransport
+internal sealed class DiscordSocketGatewayTransport : IDiscordGatewayTransport
 {
+    private readonly DiscordSocketClient _client;
+
+    public DiscordSocketGatewayTransport(DiscordSocketClient client)
+    {
+        _client = client;
+        _client.MessageReceived += message =>
+            MessageReceived?.Invoke(ToReceivedMessage(message)) ?? Task.CompletedTask;
+        _client.ButtonExecuted += component =>
+            ButtonExecuted?.Invoke(ToButtonClick(component)) ?? Task.CompletedTask;
+    }
+
     public event Func<LogMessage, Task> Log
     {
-        add => client.Log += value;
-        remove => client.Log -= value;
+        add => _client.Log += value;
+        remove => _client.Log -= value;
     }
 
     public event Func<Task> Connected
     {
-        add => client.Connected += value;
-        remove => client.Connected -= value;
+        add => _client.Connected += value;
+        remove => _client.Connected -= value;
     }
 
     public event Func<Task> Ready
     {
-        add => client.Ready += value;
-        remove => client.Ready -= value;
+        add => _client.Ready += value;
+        remove => _client.Ready -= value;
     }
 
     public event Func<Exception, Task> Disconnected
     {
-        add => client.Disconnected += value;
-        remove => client.Disconnected -= value;
+        add => _client.Disconnected += value;
+        remove => _client.Disconnected -= value;
     }
 
-    public event Func<SocketMessage, Task> MessageReceived
-    {
-        add => client.MessageReceived += value;
-        remove => client.MessageReceived -= value;
-    }
+    public event Func<DiscordReceivedMessage, Task>? MessageReceived;
 
-    public event Func<SocketMessageComponent, Task> ButtonExecuted
-    {
-        add => client.ButtonExecuted += value;
-        remove => client.ButtonExecuted -= value;
-    }
+    public event Func<DiscordButtonClick, Task>? ButtonExecuted;
 
-    public ConnectionState ConnectionState => client.ConnectionState;
+    public ConnectionState ConnectionState => _client.ConnectionState;
 
-    public ulong? CurrentUserId => client.CurrentUser?.Id;
+    public ulong? CurrentUserId => _client.CurrentUser?.Id;
 
-    public Task LoginAsync(string botToken) => client.LoginAsync(TokenType.Bot, botToken);
+    public Task LoginAsync(string botToken) => _client.LoginAsync(TokenType.Bot, botToken);
 
-    public Task StartAsync() => client.StartAsync();
+    public Task StartAsync() => _client.StartAsync();
 
-    public Task StopAsync() => client.StopAsync();
+    public Task StopAsync() => _client.StopAsync();
 
-    public Task LogoutAsync() => client.LogoutAsync();
+    public Task LogoutAsync() => _client.LogoutAsync();
+
+    // Discord.Net gives no public constructor for a socket entity, so no unit test covers the three functions below.
+    // Do not put a decision here. Return the raw facts, and decide in the lifecycle actor.
+
+    private static DiscordReceivedMessage ToReceivedMessage(SocketMessage message) => new(
+        MessageId: new DiscordMessageId(message.Id.ToString()),
+        Channel: ToChannelFacts(message.Channel),
+        SenderId: new DiscordUserId(message.Author.Id.ToString()),
+        IsUserMessage: message is SocketUserMessage,
+        IsBotMessage: message.Author.IsBot,
+        Text: message.Content,
+        Attachments: [.. message.Attachments.Select(static attachment => new DiscordFileReference(
+            Name: attachment.Filename,
+            MimeType: attachment.ContentType ?? "application/octet-stream",
+            Size: attachment.Size,
+            Url: attachment.Url))]);
+
+    private static DiscordButtonClick ToButtonClick(SocketMessageComponent component) => new(
+        InteractionId: component.Id,
+        CustomId: component.Data.CustomId,
+        SenderId: new DiscordUserId(component.User.Id.ToString()),
+        PromptMessageId: new DiscordMessageId(component.Message.Id.ToString()),
+        Channel: ToChannelFacts(component.Channel),
+        DeferAsync: () => component.DeferAsync());
+
+    // Discord.Net can give a null channel, or a thread with a null parent, when its cache does not hold the channel.
+    // This function then throws, and Discord.Net logs the exception. A thread without its parent must not look like a
+    // guild channel: the access check and the session address use the parent.
+    private static DiscordChannelFacts ToChannelFacts(ISocketMessageChannel channel) => new(
+        ChannelId: new DiscordReplyChannelId(channel.Id.ToString()),
+        ThreadParentChannelId: channel is SocketThreadChannel thread
+            ? new DiscordChannelId(thread.ParentChannel.Id.ToString())
+            : null,
+        IsDirectMessage: channel is IDMChannel);
 }
 
 /// <summary>
@@ -235,15 +276,15 @@ internal sealed class DiscordNetGatewayLifecycleActor :
         return Task.CompletedTask;
     }
 
-    private Task OnMessageReceivedAsync(SocketMessage message)
+    private Task OnMessageReceivedAsync(DiscordReceivedMessage message)
     {
         SelfRef.Tell(new DiscordMessageReceived(message));
         return Task.CompletedTask;
     }
 
-    private Task OnButtonExecutedAsync(SocketMessageComponent component)
+    private Task OnButtonExecutedAsync(DiscordButtonClick click)
     {
-        SelfRef.Tell(new DiscordButtonExecuted(component));
+        SelfRef.Tell(new DiscordButtonExecuted(click));
         return Task.CompletedTask;
     }
 
@@ -434,7 +475,7 @@ internal sealed class DiscordNetGatewayLifecycleActor :
     private void HandleMessageReceived(DiscordMessageReceived received)
     {
         var message = received.Message;
-        if (message is not SocketUserMessage userMessage)
+        if (!message.IsUserMessage)
             return;
 
         if (!IsReadyCore())
@@ -443,45 +484,31 @@ internal sealed class DiscordNetGatewayLifecycleActor :
             return;
         }
 
-        var (channelId, replyChannelId, threadOrMessageId) = ResolveChannelContext(
-            message.Channel, message.Id);
+        var (channelId, replyChannelId, threadOrMessageId) = ResolveChannelContext(message.Channel, message.MessageId);
 
-        var isThread = message.Channel is SocketThreadChannel;
-        var isDm = message.Channel is IDMChannel;
-        var messageIdStr = message.Id.ToString();
+        var isThread = message.Channel.ThreadParentChannelId is not null;
+        var isDm = message.Channel.IsDirectMessage;
 
         var containsMention = _botMentionTag is not null
-            && userMessage.Content.Contains(_botMentionTag, StringComparison.Ordinal);
-
-        IReadOnlyList<DiscordFileReference>? attachments = null;
-        if (message.Attachments.Count > 0)
-        {
-            attachments = message.Attachments
-                .Select(a => new DiscordFileReference(
-                    Name: a.Filename,
-                    MimeType: a.ContentType ?? "application/octet-stream",
-                    Size: (long)a.Size,
-                    Url: a.Url))
-                .ToList();
-        }
+            && message.Text.Contains(_botMentionTag, StringComparison.Ordinal);
 
         var gatewayMessage = new DiscordGatewayMessage(
-            EventId: new DiscordEventId(messageIdStr),
-            ChannelId: new DiscordChannelId(channelId),
-            ReplyChannelId: new DiscordReplyChannelId(replyChannelId),
-            MessageId: new DiscordMessageId(messageIdStr),
-            ThreadOrMessageId: new DiscordThreadOrMessageId(threadOrMessageId),
-            RootMessageId: isThread || isDm ? null : new DiscordMessageId(messageIdStr),
-            SenderId: new DiscordUserId(message.Author.Id.ToString()),
-            IsBotMessage: message.Author.IsBot,
+            EventId: new DiscordEventId(message.MessageId.Value),
+            ChannelId: channelId,
+            ReplyChannelId: replyChannelId,
+            MessageId: message.MessageId,
+            ThreadOrMessageId: threadOrMessageId,
+            RootMessageId: isThread || isDm ? null : message.MessageId,
+            SenderId: message.SenderId,
+            IsBotMessage: message.IsBotMessage,
             IsDirectMessage: isDm,
             ContainsBotMention: containsMention,
-            Text: message.Content,
+            Text: message.Text,
             ReceivedAt: TimeProvider.GetUtcNow(),
-            Attachments: attachments,
+            Attachments: message.Attachments.Count > 0 ? message.Attachments : null,
             IsInThread: isThread);
 
-        Dispatch("Discord message " + message.Id, () => _eventSink.PublishMessageAsync(gatewayMessage));
+        Dispatch("Discord message " + message.MessageId.Value, () => _eventSink.PublishMessageAsync(gatewayMessage));
     }
 
     private void HandleButtonExecuted(DiscordButtonExecuted executed)
@@ -492,33 +519,33 @@ internal sealed class DiscordNetGatewayLifecycleActor :
             return;
         }
 
-        BeginButtonDefer(executed.Component);
+        BeginButtonDefer(executed.Click);
     }
 
-    private void BeginButtonDefer(SocketMessageComponent component)
+    private void BeginButtonDefer(DiscordButtonClick click)
     {
         Task deferTask;
         try
         {
-            deferTask = component.DeferAsync();
+            deferTask = click.DeferAsync();
         }
         catch (Exception ex)
         {
-            Self.Tell(new DiscordButtonDeferFailed(component.Id, ex));
+            Self.Tell(new DiscordButtonDeferFailed(click.InteractionId, ex));
             return;
         }
 
         if (deferTask.IsCompletedSuccessfully)
         {
-            Self.Tell(new DiscordButtonDeferred(component));
+            Self.Tell(new DiscordButtonDeferred(click));
             return;
         }
 
         var self = Self;
         deferTask.ContinueWith(
             task => self.Tell(task.IsCompletedSuccessfully
-                ? new DiscordButtonDeferred(component)
-                : new DiscordButtonDeferFailed(component.Id, UnwrapTaskException(task))),
+                ? new DiscordButtonDeferred(click)
+                : new DiscordButtonDeferFailed(click.InteractionId, UnwrapTaskException(task))),
             CancellationToken.None,
             TaskContinuationOptions.ExecuteSynchronously,
             TaskScheduler.Default);
@@ -526,48 +553,48 @@ internal sealed class DiscordNetGatewayLifecycleActor :
 
     private void HandleButtonDeferred(DiscordButtonDeferred deferred)
     {
-        var component = deferred.Component;
         if (!IsReadyCore())
         {
             DropDeferredButton(deferred);
             return;
         }
 
-        if (!ApprovalButtonValueCodec.TryDecode(
-                component.Data.CustomId,
-                out var callId,
-                out var selectedKey,
-                out var requesterSenderId))
+        var click = deferred.Click;
+        Action handle = DecodeButton(click) switch
         {
-            Logger.LogWarning("Failed to parse button custom ID: {CustomId}", component.Data.CustomId);
-            return;
-        }
+            DiscordButtonDecode.ApprovalAnswer answer => () => Dispatch(
+                "Discord button interaction " + click.InteractionId,
+                () => _eventSink.PublishInteractionAsync(answer.Interaction)),
+            DiscordButtonDecode.UnreadableCustomId => () =>
+                Logger.LogWarning("Failed to parse button custom ID: {CustomId}", click.CustomId)
+        };
+        handle();
+    }
 
-        var (channelId, replyChannelId, threadOrMessageId) = ResolveChannelContext(
-            component.Channel, component.Message.Id);
+    internal static DiscordButtonDecode DecodeButton(DiscordButtonClick click)
+    {
+        // The value of an older daemon also holds the requester ID. That ID is information only: the binding and the
+        // session check the click against the requester that they stored with the prompt.
+        if (!ApprovalButtonValueCodec.TryDecode(click.CustomId, out var callId, out var selectedKey, out _))
+            return new DiscordButtonDecode.UnreadableCustomId();
 
-        var promptMessageId = new DiscordMessageId(component.Message.Id.ToString());
+        var (channelId, replyChannelId, threadOrMessageId) = ResolveChannelContext(click.Channel, click.PromptMessageId);
 
-        var interaction = new DiscordGatewayInteraction(
-            ChannelId: new DiscordChannelId(channelId),
-            ThreadOrMessageId: new DiscordThreadOrMessageId(threadOrMessageId),
+        return new DiscordButtonDecode.ApprovalAnswer(new DiscordGatewayInteraction(
+            ChannelId: channelId,
+            ThreadOrMessageId: threadOrMessageId,
             CallId: callId!,
             SelectedKey: selectedKey!,
-            SenderId: new DiscordUserId(component.User.Id.ToString()),
-            RequesterSenderId: requesterSenderId is not null
-                ? new DiscordUserId(requesterSenderId)
-                : null,
-            PromptMessageId: promptMessageId,
-            ReplyChannelId: new DiscordReplyChannelId(replyChannelId));
-
-        Dispatch("Discord button interaction " + component.Id, () => _eventSink.PublishInteractionAsync(interaction));
+            SenderId: click.SenderId,
+            PromptMessageId: click.PromptMessageId,
+            ReplyChannelId: replyChannelId));
     }
 
     private void DropMessageReceived(DiscordMessageReceived received)
     {
         Logger.LogWarning(
             "Dropping Discord message {MessageId} while gateway is not ready: {Reason}",
-            received.Message.Id,
+            received.Message.MessageId.Value,
             CurrentSnapshot().HealthDetail);
     }
 
@@ -575,7 +602,7 @@ internal sealed class DiscordNetGatewayLifecycleActor :
     {
         Logger.LogWarning(
             "Dropping Discord interaction {InteractionId} while gateway is not ready: {Reason}",
-            executed.Component.Id,
+            executed.Click.InteractionId,
             CurrentSnapshot().HealthDetail);
     }
 
@@ -583,7 +610,7 @@ internal sealed class DiscordNetGatewayLifecycleActor :
     {
         Logger.LogWarning(
             "Dropping deferred Discord interaction {InteractionId} while gateway is not ready: {Reason}",
-            deferred.Component.Id,
+            deferred.Click.InteractionId,
             CurrentSnapshot().HealthDetail);
     }
 
@@ -641,39 +668,20 @@ internal sealed class DiscordNetGatewayLifecycleActor :
         return true;
     }
 
-    private static (string ChannelId, string ReplyChannelId, string ThreadOrMessageId) ResolveChannelContext(
-        ISocketMessageChannel channel, ulong fallbackMessageId)
+    internal static (DiscordChannelId ChannelId, DiscordReplyChannelId ReplyChannelId, DiscordThreadOrMessageId ThreadOrMessageId)
+        ResolveChannelContext(DiscordChannelFacts channel, DiscordMessageId messageId)
     {
-        if (channel is SocketThreadChannel thread)
-            return ResolveChannelContext(channel.Id, fallbackMessageId, DiscordChannelKind.Thread, thread.ParentChannel.Id);
+        var id = channel.ChannelId.Value;
 
-        var kind = channel is IDMChannel ? DiscordChannelKind.DirectMessage : DiscordChannelKind.GuildChannel;
-        return ResolveChannelContext(channel.Id, fallbackMessageId, kind, parentChannelId: null);
-    }
-
-    internal static (string ChannelId, string ReplyChannelId, string ThreadOrMessageId) ResolveChannelContext(
-        ulong channelId, ulong messageId,
-        DiscordChannelKind kind,
-        ulong? parentChannelId)
-    {
-        var channelIdStr = channelId.ToString();
-
-        return kind switch
+        return channel switch
         {
-            DiscordChannelKind.Thread when parentChannelId is not null =>
-                (parentChannelId.Value.ToString(), channelIdStr, channelIdStr),
-            DiscordChannelKind.DirectMessage =>
-                (channelIdStr, channelIdStr, channelIdStr),
+            { ThreadParentChannelId: { } parentChannelId } =>
+                (parentChannelId, channel.ChannelId, new DiscordThreadOrMessageId(id)),
+            { IsDirectMessage: true } =>
+                (new DiscordChannelId(id), channel.ChannelId, new DiscordThreadOrMessageId(id)),
             _ =>
-                (channelIdStr, channelIdStr, messageId.ToString()),
+                (new DiscordChannelId(id), channel.ChannelId, new DiscordThreadOrMessageId(messageId.Value)),
         };
-    }
-
-    internal enum DiscordChannelKind
-    {
-        GuildChannel,
-        Thread,
-        DirectMessage,
     }
 
     internal sealed record Connect(string BotToken);
@@ -692,11 +700,11 @@ internal sealed class DiscordNetGatewayLifecycleActor :
 
     private sealed record DiscordLogReceived(LogMessage LogMessage) : IGatewayInternalMessage;
 
-    private sealed record DiscordMessageReceived(SocketMessage Message) : IGatewayIngressMessage;
+    private sealed record DiscordMessageReceived(DiscordReceivedMessage Message) : IGatewayIngressMessage;
 
-    private sealed record DiscordButtonExecuted(SocketMessageComponent Component) : IGatewayIngressMessage;
+    private sealed record DiscordButtonExecuted(DiscordButtonClick Click) : IGatewayIngressMessage;
 
-    private sealed record DiscordButtonDeferred(SocketMessageComponent Component) : IGatewayIngressMessage;
+    private sealed record DiscordButtonDeferred(DiscordButtonClick Click) : IGatewayIngressMessage;
 
     private sealed record DiscordButtonDeferFailed(ulong InteractionId, Exception Exception) : IGatewayInternalMessage;
 }

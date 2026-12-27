@@ -175,7 +175,6 @@ internal sealed class DiscordConversationActor : ChannelConversationActor<Discor
                 CallId: new Netclaw.Tools.ToolCallId(interaction.CallId),
                 SelectedKey: interaction.SelectedKey,
                 SenderId: interaction.SenderId,
-                RequesterSenderId: interaction.RequesterSenderId,
                 PromptMessageId: interaction.PromptMessageId));
     }
 
