@@ -1008,20 +1008,19 @@ public sealed class ProviderCommandTests : IDisposable
         Assert.Equal(DateTimeOffset.Parse("2026-01-01T00:00:00+00:00"), providers["has-none"].OAuthTokenExpiry);
     }
 
-    // The daemon starts with each of these values, so a command must read them too.
+    // The daemon starts with a number in each of these fields, so a command must read it too. A command shows the
+    // endpoint, and the provider page writes it back to netclaw.json, so a secret in it must stay in secrets.json.
     [Theory]
-    [InlineData("""{ "Type": "openai-compatible" }""", """{ "ApiKey": 12345 }""", "openai-compatible 12345")]
-    [InlineData("""{ "Type": "openai-compatible" }""", "null", "openai-compatible ")]
-    [InlineData("""{ "Type": "openai-compatible" }""", "\"\"", "openai-compatible ")]
-    [InlineData("""{ "Type": "openai-compatible", "Endpoint": 5 }""", "{}", "openai-compatible ")]
-    public void LoadProviders_reads_the_values_that_the_daemon_accepts(string entry, string secrets, string expected)
+    [InlineData("5", """{ "ApiKey": 12345 }""", "5 12345")]
+    [InlineData("\"http://host/v1\"", """{ "Endpoint": "https://user:secret@proxy/v1" }""", "http://host/v1 ")]
+    public void LoadProviders_reads_only_the_secret_fields_from_the_secrets_file(string endpoint, string secrets, string expected)
     {
-        File.WriteAllText(_paths.NetclawConfigPath, $$"""{ "Providers": { "local": {{entry}} } }""");
+        File.WriteAllText(_paths.NetclawConfigPath, $$"""{ "Providers": { "local": { "Type": "openai-compatible", "Endpoint": {{endpoint}} } } }""");
         File.WriteAllText(_paths.SecretsPath, $$"""{ "Providers": { "local": {{secrets}} } }""");
 
         var provider = ProviderCommand.LoadProviders(_paths)["local"];
 
-        Assert.Equal(expected, $"{provider.Type} {provider.ApiKey?.Value}");
+        Assert.Equal(expected, $"{provider.Endpoint} {provider.ApiKey?.Value}");
     }
 
     [Fact]

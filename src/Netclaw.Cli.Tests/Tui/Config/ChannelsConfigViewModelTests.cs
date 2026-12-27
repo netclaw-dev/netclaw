@@ -819,7 +819,19 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
         Assert.True(after.Discord.Enabled);
         Assert.True(after.Allows(ChannelType.Discord, "11111111111111111"));
         Assert.True(after.Allows(ChannelType.Discord, "22222222222222222"));
-        Assert.Equal(before.MentionRequiredInThreadByChannel.ContainsKey("11111111111111111"), after.Discord.MentionRequiredInThreadByChannel.ContainsKey("11111111111111111"));
+        Assert.Equal(before.MentionRequiredInThreadFor("11111111111111111"), after.Discord.MentionRequiredInThreadFor("11111111111111111"));
+    }
+
+    [Theory]
+    [InlineData("\"\"")]
+    [InlineData("[]")]
+    public void Editor_opens_when_the_section_of_another_type_has_no_settings(string discord)
+    {
+        File.WriteAllText(_paths.NetclawConfigPath, $$"""{ "configVersion": 1, "Discord": {{discord}}, "Slack": { "Enabled": true, "AllowedChannelIds": ["C111"] } }""");
+        WriteAllChannelSecrets();
+        using var vm = CreateViewModel();
+
+        Assert.Equal(["C111"], RowsOf(vm, ChannelType.Slack));
     }
 
     // Another process can turn a type on or off while the editor is open.

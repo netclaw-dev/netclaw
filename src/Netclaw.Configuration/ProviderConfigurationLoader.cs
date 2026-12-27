@@ -15,20 +15,17 @@ namespace Netclaw.Configuration;
 /// </summary>
 public static class ProviderConfigurationLoader
 {
-    public static Dictionary<string, ProviderEntry> Load(IConfigurationSection section) => Load(section.GetChildren());
-
-    /// <summary>Loads the given provider entries. The key of each one is the provider name.</summary>
-    public static Dictionary<string, ProviderEntry> Load(IEnumerable<IConfigurationSection> entries)
+    public static Dictionary<string, ProviderEntry> Load(IConfigurationSection section)
     {
         var providers = new Dictionary<string, ProviderEntry>(StringComparer.OrdinalIgnoreCase);
 
-        foreach (var providerSection in entries)
+        foreach (var providerSection in section.GetChildren())
             providers[providerSection.Key] = LoadEntry(providerSection);
 
         return providers;
     }
 
-    private static ProviderEntry LoadEntry(IConfigurationSection providerSection)
+    public static ProviderEntry LoadEntry(IConfigurationSection providerSection)
     {
         try
         {
@@ -55,7 +52,7 @@ public static class ProviderConfigurationLoader
     /// <summary>
     /// Maps the old OpenAI-compatible key-presence contract to an explicit authentication method.
     /// </summary>
-    public static void ApplyLegacyAuthentication(ProviderEntry entry, bool authMethodConfigured)
+    private static void ApplyLegacyAuthentication(ProviderEntry entry, bool authMethodConfigured)
     {
         if (!authMethodConfigured
             && string.Equals(entry.Type, "openai-compatible", StringComparison.OrdinalIgnoreCase)

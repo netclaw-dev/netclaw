@@ -922,17 +922,17 @@ internal static class McpCommand
         if (entry.OAuthScope is not null)
             writer.WriteLine($"Scope:      {entry.OAuthScope}");
 
-        if (entry.EnvironmentVariables is { Count: > 0 })
+        if (entry.EnvironmentVariables.ToRawValues() is { Count: > 0 } variables)
         {
             writer.WriteLine("Env vars:");
-            foreach (var (k, _) in entry.EnvironmentVariables)
+            foreach (var k in variables.Keys)
                 writer.WriteLine($"  {k}=***REDACTED***");
         }
 
-        if (entry.Headers is { Count: > 0 })
+        if (entry.Headers.ToRawValues() is { Count: > 0 } headers)
         {
             writer.WriteLine("Headers:");
-            foreach (var (k, _) in entry.Headers)
+            foreach (var k in headers.Keys)
                 writer.WriteLine($"  {k}: ***REDACTED***");
         }
 

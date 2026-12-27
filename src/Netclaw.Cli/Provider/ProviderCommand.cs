@@ -508,7 +508,8 @@ internal static class ProviderCommand
     /// </summary>
     internal static Dictionary<string, ProviderEntry> LoadProviders(NetclawPaths paths)
     {
-        return ProviderConfigurationLoader.Load(ConfigFileHelper.LoadEntriesWithSecrets(paths, "Providers"));
+        return ConfigFileHelper.LoadEntriesWithSecrets(paths, "Providers")
+            .ToDictionary(static provider => provider.Key, ProviderConfigurationLoader.LoadEntry, StringComparer.OrdinalIgnoreCase);
     }
 
     /// <summary>

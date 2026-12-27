@@ -203,10 +203,8 @@ public static class ConfigJson
         }
     }
 
-    // An empty object, an empty array, an empty text and a null hold no setting, so the provider accepts them beside a section.
-    private static bool IsEmpty(JsonNode? node)
-        => node is null or JsonObject { Count: 0 } or JsonArray { Count: 0 }
-           || (node.GetValueKind() is JsonValueKind.String && node.GetValue<string>().Length == 0);
+    // An empty object, an empty array and a null hold no setting, so the provider accepts them beside a section.
+    private static bool IsEmpty(JsonNode? node) => node is null or JsonObject { Count: 0 } or JsonArray { Count: 0 };
 
     private static bool IsSection(JsonNode? node) => node is null or JsonObject or JsonArray;
 }

@@ -7,7 +7,6 @@ using System.Text.Json;
 using System.Net;
 using Netclaw.Cli.Config;
 using Netclaw.Cli.Daemon;
-using Netclaw.Cli.Json;
 using Netclaw.Cli.Mcp;
 using Netclaw.Configuration;
 
@@ -48,11 +47,6 @@ public sealed class McpServersDoctorCheck : IDoctorCheck
         Dictionary<string, McpServerEntry> servers;
         try
         {
-            var config = ConfigJson.Parse(File.ReadAllText(_paths.NetclawConfigPath), JsonDefaults.ConfigDocument);
-            if (!config.ContainsKey("McpServers"))
-                return DoctorCheckResult.Pass("mcp-servers",
-                    "No MCP servers configured (use `netclaw mcp add` to add one)");
-
             servers = McpCommand.LoadMcpServers(_paths);
         }
         catch (Exception ex)
@@ -62,7 +56,7 @@ public sealed class McpServersDoctorCheck : IDoctorCheck
         }
 
         if (servers.Count == 0)
-            return DoctorCheckResult.Pass("mcp-servers", "No MCP servers configured");
+            return DoctorCheckResult.Pass("mcp-servers", "No MCP servers configured (use `netclaw mcp add` to add one)");
 
         var configErrors = new List<string>();
         var validServers = new Dictionary<string, McpServerEntry>();

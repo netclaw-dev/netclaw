@@ -13,8 +13,6 @@ namespace Netclaw.Configuration.Tests;
 public sealed class ConfigJsonTests
 {
     [Theory]
-    [InlineData("""{ "Slack": "", "slack": { "Enabled": true } }""")]
-    [InlineData("""{ "slack": { "Enabled": true }, "Slack": "" }""")]
     [InlineData("""{ "McpServers": { "a": { "Url": "u" } }, "mcpServers": { "b": { "Url": "v" }, "A": { "Enabled": false } } }""")]
     [InlineData("""{ "Slack": null, "slack": { "Enabled": true } }""")]
     [InlineData("""{ "slack": { "Enabled": true }, "Slack": null }""")]

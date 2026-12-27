@@ -40,9 +40,9 @@ internal static class ConfigFileHelper
     /// <summary>
     /// Loads secrets.json with each provider and webhook in the nested form. See <see cref="ConfigJson.ParseSecrets"/>.
     /// </summary>
-    internal static Dictionary<string, object> LoadSecrets(Configuration.NetclawPaths paths, bool readOnly = false)
+    internal static Dictionary<string, object> LoadSecrets(Configuration.NetclawPaths paths)
         => File.Exists(paths.SecretsPath)
-            ? ToDictionary(ConfigJson.ParseSecrets(File.ReadAllText(paths.SecretsPath), readOnly ? JsonDefaults.ConfigDocument : default))
+            ? ToDictionary(ConfigJson.ParseSecrets(File.ReadAllText(paths.SecretsPath)))
             : LoadJsonDict(paths.SecretsPath);
 
     /// <summary>
@@ -66,28 +66,31 @@ internal static class ConfigFileHelper
         return PolicyConfiguration.Bind(configuration);
     }
 
+    // The commands show the other fields, and the provider page writes them back to netclaw.json. A value that
+    // secrets.json has for one of those is not read, so that it stays there.
+    private static readonly HashSet<string> SecretFields = new(StringComparer.OrdinalIgnoreCase)
+    {
+        nameof(ProviderEntry.ApiKey), nameof(ProviderEntry.OAuthAccessToken), nameof(ProviderEntry.OAuthRefreshToken),
+        nameof(ProviderEntry.OAuthAccountId), nameof(ProviderEntry.OAuthTokenExpiry),
+        nameof(McpServerEntry.EnvironmentVariables), nameof(McpServerEntry.Headers), nameof(McpServerEntry.OAuthClientSecret),
+    };
+
     /// <summary>
-    /// Loads the entries of one netclaw.json section as the daemon does, with their decrypted secrets on top. Use
-    /// it to read typed settings: a JSON deserializer refuses values that the daemon accepts, such as
-    /// <c>"Enabled": "false"</c>. The <c>NETCLAW_*</c> variables of the daemon are not in it.
+    /// Loads the entries of one netclaw.json section with the reader of the daemon, and puts their decrypted
+    /// secret fields on top. Use it to read typed settings: a JSON deserializer refuses values that the daemon
+    /// accepts, such as <c>"Enabled": "false"</c>. The <c>NETCLAW_*</c> variables of the daemon are not in it.
     /// </summary>
     internal static List<IConfigurationSection> LoadEntriesWithSecrets(Configuration.NetclawPaths paths, string section)
     {
-        // Secrets without an entry in netclaw.json are a leftover. They are not read, so a leftover that cannot
-        // be decrypted does not stop the command.
-        var configured = new ConfigurationBuilder().AddNetclawJsonFile(paths.NetclawConfigPath).Build()
-            .GetSection(section).GetChildren().Select(static entry => entry.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var entries = new ConfigurationBuilder()
-            .AddNetclawJsonFile(paths.NetclawConfigPath)
-            .AddNetclawJsonFile(paths.SecretsPath)
-            .Build()
-            .GetSection(section).GetChildren().Where(entry => configured.Contains(entry.Key)).ToList();
+        var entries = new ConfigurationBuilder().AddNetclawJsonFile(paths.NetclawConfigPath).Build()
+            .GetSection(section).GetChildren().ToList();
+        var secrets = new ConfigurationBuilder().AddNetclawJsonFile(paths.SecretsPath).Build().GetSection(section);
         foreach (var entry in entries)
         {
-            foreach (var (key, value) in entry.AsEnumerable(makePathsRelative: true).ToList())
+            foreach (var (key, value) in secrets.GetSection(entry.Key).AsEnumerable(makePathsRelative: true))
             {
-                if (value is not null && ISecretsProtector.IsEncrypted(value))
-                    entry[key] = DecryptIfEncrypted(paths, value);
+                if (SecretFields.Contains(key.Split(':')[0]))
+                    entry[key] = value is null ? null : DecryptIfEncrypted(paths, value);
             }
         }
 

@@ -2186,7 +2186,7 @@ internal sealed class ChannelsConfigPersistenceMapper
     {
         var hasBotToken = HasSecret(paths, secrets, "Slack.BotToken");
         var hasAppToken = HasSecret(paths, secrets, "Slack.AppToken");
-        var sectionPresent = SectionPresent(config, "Slack");
+        var sectionPresent = GetSection(config, "Slack") is not null;
         var allowDirectMessages = GetBool(config, "Slack.AllowDirectMessages", defaultValue: false);
         var (channels, rules) = ReadConversations(config, ChannelType.Slack, allowDirectMessages);
         return new SlackChannelDraft
@@ -2208,7 +2208,7 @@ internal sealed class ChannelsConfigPersistenceMapper
         Dictionary<string, object> secrets)
     {
         var hasBotToken = HasSecret(paths, secrets, "Discord.BotToken");
-        var sectionPresent = SectionPresent(config, "Discord");
+        var sectionPresent = GetSection(config, "Discord") is not null;
         var allowDirectMessages = GetBool(config, "Discord.AllowDirectMessages", defaultValue: false);
         var (channels, rules) = ReadConversations(config, ChannelType.Discord, allowDirectMessages);
         return new DiscordChannelDraft
@@ -2229,7 +2229,7 @@ internal sealed class ChannelsConfigPersistenceMapper
         Dictionary<string, object> secrets)
     {
         var hasBotToken = HasSecret(paths, secrets, "Mattermost.BotToken");
-        var sectionPresent = SectionPresent(config, "Mattermost");
+        var sectionPresent = GetSection(config, "Mattermost") is not null;
         var allowDirectMessages = GetBool(config, "Mattermost.AllowDirectMessages", defaultValue: false);
         var (channels, rules) = ReadConversations(config, ChannelType.Mattermost, allowDirectMessages);
         return new MattermostChannelDraft
@@ -2345,15 +2345,14 @@ internal sealed class ChannelsConfigPersistenceMapper
             : new SectionFieldAction(path, SectionFieldActionKind.Delete));
     }
 
-    private static bool SectionPresent(Dictionary<string, object> config, string sectionName)
+    // The daemon reads null, an empty text, and an empty list as a section with no settings.
+    private static Dictionary<string, object>? GetSection(Dictionary<string, object> config, string path)
     {
-        if (!ConfigFileHelper.TryGetPathValue(config, sectionName, out var value) || value is null)
-            return false;
+        if (!ConfigFileHelper.TryGetPathValue(config, path, out var value) || value is null or "" or object[] { Length: 0 })
+            return null;
 
-        if (value is Dictionary<string, object>)
-            return true;
-
-        throw new InvalidOperationException($"Configuration section '{sectionName}' must be an object.");
+        return value as Dictionary<string, object>
+            ?? throw new InvalidOperationException($"Configuration section '{path}' must be an object.");
     }
 
     private static Dictionary<string, string> BuildAudienceMap(
@@ -2497,22 +2496,13 @@ internal sealed class ChannelsConfigPersistenceMapper
                 .Where(static item => !string.IsNullOrWhiteSpace(item))];
         }
 
-        if (value is string[] stringValues)
-            return [.. stringValues.Where(static item => !string.IsNullOrWhiteSpace(item))];
-
         throw new InvalidOperationException($"Configuration value '{path}' must be an array of strings.");
     }
 
     private static Dictionary<string, TrustAudience> GetChannelAudiences(Dictionary<string, object> config, string path)
     {
-        if (!ConfigFileHelper.TryGetPathValue(config, path, out var value) || value is null or "" or object[] { Length: 0 })
-            return [];
-
-        if (value is not Dictionary<string, object> values)
-            throw new InvalidOperationException($"Configuration value '{path}' must be an object.");
-
         var audiences = new Dictionary<string, TrustAudience>(StringComparer.Ordinal);
-        foreach (var (channelId, rawAudience) in values)
+        foreach (var (channelId, rawAudience) in GetSection(config, path) ?? [])
         {
             var wire = PlainText(rawAudience) ?? throw new InvalidOperationException($"Channel audience '{path}.{channelId}' must be a string.");
             if (!SecurityPolicyDefaults.TryParseAudience(wire, out var audience))
@@ -2526,14 +2516,8 @@ internal sealed class ChannelsConfigPersistenceMapper
 
     private static Dictionary<string, bool> GetChannelMentionRequired(Dictionary<string, object> config, string path)
     {
-        if (!ConfigFileHelper.TryGetPathValue(config, path, out var value) || value is null or "" or object[] { Length: 0 })
-            return [];
-
-        if (value is not Dictionary<string, object> values)
-            throw new InvalidOperationException($"Configuration value '{path}' must be an object.");
-
         var mentionRequired = new Dictionary<string, bool>(StringComparer.Ordinal);
-        foreach (var (channelId, rawRequired) in values)
+        foreach (var (channelId, rawRequired) in GetSection(config, path) ?? [])
         {
             mentionRequired[channelId] = bool.TryParse(PlainText(rawRequired), out var required)
                 ? required

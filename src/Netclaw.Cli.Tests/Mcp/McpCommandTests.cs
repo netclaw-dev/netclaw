@@ -272,7 +272,8 @@ public sealed class McpCommandTests : IDisposable
     [InlineData(""" "Command": "npx" """, """{ "EnvironmentVariables": { "PORT": 8080 } }""", "npx PORT=8080 True")]
     [InlineData(""" "Command": "npx" """, """{ "EnvironmentVariables": "", "Headers": [], "OAuthClientSecret": null }""", "npx True")]
     [InlineData(""" "Command": "npx" """, "null", "npx True")]
-    [InlineData(""" "Command": "npx" """, """{ "Enabled": false }""", "npx False")]
+    // A command shows the plain fields, so a secret in one of them must stay in secrets.json.
+    [InlineData(""" "Command": "npx" """, """{ "Arguments": ["--api-key", "k"], "EnvironmentVariables": { "A": "b" } }""", "npx A=b True")]
     public void Load_reads_the_values_that_the_daemon_accepts(string entry, string secrets, string expected)
     {
         File.WriteAllText(_paths.NetclawConfigPath, $$"""{ "McpServers": { "github": { {{entry}} } } }""");
