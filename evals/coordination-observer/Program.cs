@@ -31,6 +31,7 @@ var turnCompletions = 0;
 var activeChildrenAtFirstCompletion = 0;
 var receivedTextDelta = false;
 var completed = false;
+var endedIdleWithoutOutcome = false;
 var timedOut = false;
 
 using var log = new StreamWriter(args[4], append: false) { AutoFlush = true };
@@ -49,7 +50,7 @@ try
         args[3],
         cancellationToken);
 
-    while (!completed)
+    while (!completed && !endedIdleWithoutOutcome)
     {
         var output = await outputs.Reader.ReadAsync(cancellationToken);
         switch (output)
@@ -94,6 +95,11 @@ try
         }
 
         completed = HasFinalOutcome();
+        if (!completed && output is TurnCompleted end && IsIdle(end))
+        {
+            endedIdleWithoutOutcome = true;
+            log.WriteLine($"[{TimeProvider.System.GetUtcNow():o}] ENDED_IDLE_WITHOUT_OUTCOME: started={startedChildren} completed={completedChildren} required={requiredChildren}");
+        }
     }
 }
 catch (OperationCanceledException) when (timeout.IsCancellationRequested)
@@ -116,11 +122,21 @@ var envelope = new
         turnCompletions,
         turnResponses,
         userMessagesSent = 1,
-        automaticContinuation
+        automaticContinuation,
+        endedIdleWithoutOutcome
     }
 };
 Console.WriteLine(JsonSerializer.Serialize(envelope, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
-return completed ? 0 : timedOut ? 124 : 1;
+// An idle end exits 0: the harness judges the envelope as one trial. Exit 124 stays the time limit.
+return completed || endedIdleWithoutOutcome ? 0 : timedOut ? 124 : 1;
+
+// True when no later turn can start from a child run. The session puts in OpenChildRunIds each run that
+// still runs, and each ended run whose result notice no turn consumed. The child count cannot show the
+// second state: a child can complete before the turn ends, and its notice turn comes later.
+// HeadlessChannel.EndsRun uses the same signal. The count check also keeps the wait when the daemon
+// reports a child as active but lists no open run.
+bool IsIdle(TurnCompleted turn)
+    => turn.OpenChildRunIds.Count == 0 && startedChildren <= completedChildren;
 
 bool HasFinalOutcome()
 {

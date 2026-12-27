@@ -835,13 +835,13 @@ exit "$rc"
 
 
 class CoordinationAssertionTests(unittest.TestCase):
-    def evaluate(self, assertion, response, tool_calls=(), parent_log="", coordination=None):
+    def evaluate(self, assertion, response, tool_calls=(), parent_log="", coordination=None, raw=False):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             output = root / "stdout.json"
             output.write_text(json.dumps({
                 "sessionId": "eval/coordination",
-                "response": json.dumps(response),
+                "response": response if raw else json.dumps(response),
                 "toolCalls": list(tool_calls),
                 "coordination": coordination,
             }))
@@ -903,6 +903,47 @@ curl() { cat "$SNAPSHOT_INPUT"; }
             "assert_coordination_retained_child_inspection",
             {"record": 40, "verification": "cobalt-heron-4471"},
         ))
+
+    def assert_response_text(self, expected, text):
+        self.assertEqual(expected, self.evaluate(
+            "assert_coordination_retained_child_inspection", text, raw=True), repr(text))
+
+    RECORD = '{"record": 400, "verification": "cobalt-heron-4471"}'
+
+    def test_response_accepts_a_whole_string_object(self):
+        self.assert_response_text(True, f"  {self.RECORD}\n")
+
+    def test_response_accepts_earlier_turn_text_before_the_object(self):
+        # A real failed trial (issue #2933).
+        self.assert_response_text(True, (
+            "The file was truncated at the start and end. I need to find Record 400 \u2014 let me search "
+            f"for it specifically.{self.RECORD}"))
+        self.assert_response_text(True, f'I used {{braces}} and {{"record": 1}} first. Result: {self.RECORD} \n')
+
+    def test_response_braces_inside_strings_do_not_move_the_object(self):
+        self.assert_response_text(True, (
+            'Done.{"record": 400, "verification": "cobalt-heron-4471", "note": "a } and a { here"}'))
+
+    def test_response_without_a_final_object_fails(self):
+        for text in (
+            f"```json\n{self.RECORD}\n```",
+            f"{self.RECORD}\n```",
+            f"{self.RECORD} Done.",
+            "Record 400 holds cobalt-heron-4471.",
+            "",
+            f"[{self.RECORD}]",
+            f"Result: [{self.RECORD}]",
+            "Result: 400",
+        ):
+            self.assert_response_text(False, text)
+
+    def test_response_rejects_an_object_inside_an_open_object(self):
+        self.assert_response_text(False, f'{{"result": {self.RECORD}')
+
+    def test_response_wrong_values_after_text_still_fail(self):
+        self.assert_response_text(False, 'Found it.{"record": 399, "verification": "cobalt-heron-4471"}')
+        # The last object decides, not an earlier correct one.
+        self.assert_response_text(False, f'{self.RECORD} Correction: {{"record": 400, "verification": "x"}}')
 
     def test_retained_inspection_rejects_wrong_or_missing_phrase(self):
         self.assertFalse(self.evaluate(
