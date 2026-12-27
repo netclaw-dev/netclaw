@@ -43,6 +43,7 @@ flowchart LR
 | Skill activation | `SkillActivationDecision` | `src/Netclaw.Actors/Skills/SkillActivationRouter.cs` |
 | Channel routing | `ChannelRoutingVerdict`, `SlackRoutingDecision`, `DiscordRoutingDecision`, `MattermostRoutingDecision` | `src/Netclaw.Channels/ChannelConversationActor.cs` and the three routing policy files |
 | Daemon commands | `DaemonResult` | `src/Netclaw.Cli/Daemon/DaemonManager.cs` |
+| Doctor autofix | `DoctorFileFix`, `ConfigFixStep` | `src/Netclaw.Cli/Doctor/DoctorFixService.cs` |
 | Sub-agent run end | `ChildEnd` | `src/Netclaw.Actors/SubAgents/SubAgentActor.cs` |
 
 ## Guidelines
@@ -235,7 +236,6 @@ These places do not follow the guidelines today.
 | --- | --- |
 | `ExecutionOutputAccumulator.TrackNotificationResult` | Finds a failed send by the "Error" prefix. The channel clients return only a string. |
 | `ReminderEndpointRouteBuilderExtensions`, `CreateReminder` | Selects the HTTP status from the "Error" prefix of the tool result. |
-| `DoctorFixService` | `Description.Contains(...)` selects which backups a fix writes. |
 | `LlmSessionActor` | Lifecycle flags beside a milestone enum, and an inline stop decision. |
 
 ## Future scenarios
