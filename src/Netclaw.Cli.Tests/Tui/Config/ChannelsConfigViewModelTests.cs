@@ -1780,6 +1780,34 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
             vm.GetChannelRows().Single(static row => row.Id == "D024BE91L").Audience);
     }
 
+    // The daemon refuses each direct message while they are off, so the row must not look active. "DEPLOYMENT2" has
+    // the form of such an ID, but it is a channel, and that one works.
+    [Theory]
+    [InlineData("false", " (DMs are off)")]
+    [InlineData("true", "")]
+    public async Task Row_of_a_direct_message_tells_when_it_has_no_effect(string allowDirectMessages, string mark)
+    {
+        WriteSlack($$""" "AllowDirectMessages": {{allowDirectMessages}}, "AllowedChannelIds": ["C111"] """);
+        using var vm = ViewModelResolving(ChannelType.Slack, "DEPLOYMENT2", "C999");
+
+        await AddChannel(vm, ChannelType.Slack, "D024BE91L, D024BE92M, DEPLOYMENT2");
+
+        Assert.Equal(
+            [("C111", "C111"), ("D024BE91L", $"D024BE91L{mark}"), ("D024BE92M", $"D024BE92M{mark}"), ("C999", "#DEPLOYMENT2")],
+            vm.GetChannelRows().Where(static row => !row.IsAction && !row.IsDirectMessage).Select(static row => (row.Id, row.DisplayName)));
+    }
+
+    // The daemon finds the default channel by its name.
+    [Fact]
+    public void Row_of_a_default_channel_name_in_capitals_is_not_a_direct_message()
+    {
+        WriteSlack(""" "AllowDirectMessages": false, "AllowedChannelIds": ["C111"], "DefaultChannelName": "DEPLOYMENT2" """);
+        using var vm = CreateViewModel();
+        vm.OpenAdapterManagement(ChannelType.Slack);
+
+        Assert.Contains("DEPLOYMENT2", vm.GetChannelRows().Select(static row => row.DisplayName));
+    }
+
     // "DEV2" starts as the ID of a direct message does, but it is the name of a channel.
     [Fact]
     public async Task Typed_name_in_capitals_with_a_digit_gets_its_channel_ID()

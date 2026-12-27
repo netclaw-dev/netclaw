@@ -1745,7 +1745,16 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
         var slack = Step.GetAdapterViewModel<SlackStepViewModel>(ChannelType.Slack);
         var resolved = slack.LastChannelResolution?.Resolved.FirstOrDefault(channel =>
             string.Equals(channel.Id, channelId, StringComparison.Ordinal));
-        return resolved is null ? channelId : $"#{resolved.Name}";
+        if (resolved is not null)
+            return $"#{resolved.Name}";
+
+        // The daemon refuses each direct message while they are off. An ID in the list does not change that.
+        // The name of the default channel is never such an ID.
+        return IsSlackDirectMessageId(channelId)
+               && !slack.AllowDirectMessages
+               && channelId != _channelRules[ChannelType.Slack].DefaultChannelName
+            ? $"{channelId} (DMs are off)"
+            : channelId;
     }
 
     private string FormatDiscordChannelLabel(string channelId)
