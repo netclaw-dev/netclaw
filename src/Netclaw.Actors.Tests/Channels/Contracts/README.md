@@ -164,7 +164,7 @@ State the platform limits in `AssertPlatformLimits`.
 | Channel | The click enters at | The fake part |
 |---|---|---|
 | Slack | `SlackApprovalHandler.Handle` | The Socket Mode envelope and its JSON |
-| Discord | `DiscordButtonDeferred` in `DiscordNetGatewayLifecycleActor` | The socket, the JSON, and `DeferAsync` |
+| Discord | `IDiscordGatewayTransport.ButtonExecuted` | The socket, the conversion of the SDK object, and the REST call of the defer |
 | Mattermost | HTTP POST to `/api/mattermost/actions` | The server. `MattermostApprovalClickIntegrationTests` uses a real server |
 
 `SystemSenders` finds each production constant with the name `SystemSenderId` by reflection.

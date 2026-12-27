@@ -3,11 +3,8 @@
 //      Copyright (C) 2026 - 2026 Petabridge, LLC <https://petabridge.com>
 // </copyright>
 // -----------------------------------------------------------------------
-using System.Reflection;
-using System.Runtime.CompilerServices;
 using Akka.Actor;
 using Discord;
-using Discord.WebSocket;
 using Microsoft.Extensions.Logging.Abstractions;
 using Netclaw.Actors.Channels;
 using Netclaw.Actors.Protocol;
@@ -23,9 +20,9 @@ using static Netclaw.Actors.Sessions.SessionProtocol;
 namespace Netclaw.Actors.Tests.Channels.Contracts;
 
 /// <summary>
-/// The click enters at the <c>DiscordButtonDeferred</c> message of <see cref="DiscordNetGatewayLifecycleActor"/>, the
-/// step that decodes the <c>custom_id</c>. The step before it calls <c>DeferAsync</c>, and that call needs the REST
-/// service of Discord. The fake parts are that call, the socket of Discord.Net, and the JSON of the interaction.
+/// The click enters at the <see cref="IDiscordGatewayTransport.ButtonExecuted"/> event, where the production transport
+/// gives a <see cref="DiscordButtonClick"/> to <see cref="DiscordNetGatewayLifecycleActor"/>. The real actor defers the
+/// click and decodes its <c>custom_id</c>. The fake parts are the socket of Discord.Net and the REST call of the defer.
 /// </summary>
 internal sealed class DiscordApprovalClickPath : ApprovalClickPath
 {
@@ -107,54 +104,19 @@ internal sealed class DiscordApprovalClickPath : ApprovalClickPath
         Assert.Distinct(prompt.Buttons.Select(static button => button.CustomId));
     }
 
+    // The real actor calls DeferAsync, and it decodes the click only after the defer succeeds.
+    // DiscordGatewayLifecycleContractTests proves that order.
     public override Task ClickAsync(PostedApprovalButton button, CancellationToken ct)
-    {
-        _gatewayClient.Lifecycle.Tell(CreateDeferredClick(button.Payload), ActorRefs.NoSender);
-        return Task.CompletedTask;
-    }
+        => _gatewayClient.Transport.RaiseButtonExecutedAsync(new DiscordButtonClick(
+            InteractionId: 1,
+            CustomId: button.Payload,
+            SenderId: new DiscordUserId(PersonId),
+            PromptMessageId: new DiscordMessageId(PromptMessageId.ToString()),
+            Channel: new DiscordChannelFacts(
+                new DiscordReplyChannelId(ChannelId.ToString()), ThreadParentChannelId: null, IsDirectMessage: true),
+            DeferAsync: static () => Task.CompletedTask));
 
     public override async ValueTask DisposeAsync() => await _channel.StopAsync(CancellationToken.None);
-
-    // Discord.Net gives no public constructor for a received click, and the actor message is private. This method sets
-    // the properties that the production code reads, and no other property.
-    private static object CreateDeferredClick(string customId)
-    {
-        var data = Uninitialized<SocketMessageComponentData>();
-        SetProperty(data, nameof(SocketMessageComponentData.CustomId), customId);
-        var component = Uninitialized<SocketMessageComponent>();
-        SetProperty(component, nameof(SocketMessageComponent.Data), data);
-        SetProperty(component, nameof(SocketMessageComponent.Channel), WithId<SocketDMChannel>(ChannelId));
-        SetProperty(component, nameof(SocketMessageComponent.Message), WithId<SocketUserMessage>(PromptMessageId));
-        SetProperty(component, nameof(SocketMessageComponent.User), WithId<SocketGuildUser>(Person));
-
-        var messageType = typeof(DiscordNetGatewayLifecycleActor).GetNestedType("DiscordButtonDeferred", BindingFlags.NonPublic)
-            ?? throw new InvalidOperationException("The lifecycle actor has no DiscordButtonDeferred message.");
-        return Activator.CreateInstance(messageType, component)!;
-    }
-
-    private static T Uninitialized<T>() => (T)RuntimeHelpers.GetUninitializedObject(typeof(T));
-
-    private static T WithId<T>(ulong id) where T : class
-    {
-        var entity = Uninitialized<T>();
-        SetProperty(entity, "Id", id);
-        return entity;
-    }
-
-    private static void SetProperty(object target, string name, object value)
-    {
-        for (var type = target.GetType(); type is not null; type = type.BaseType)
-        {
-            var field = type.GetField(
-                $"<{name}>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.DeclaredOnly);
-            if (field is null)
-                continue;
-            field.SetValue(target, value);
-            return;
-        }
-
-        throw new InvalidOperationException($"{target.GetType().Name} has no automatic property {name}.");
-    }
 
     /// <summary>
     /// The role of <c>DiscordNetGatewayClient</c> over the real lifecycle actor. The production client needs a
@@ -165,13 +127,15 @@ internal sealed class DiscordApprovalClickPath : ApprovalClickPath
         public LifecycleGatewayClient(ActorSystem system)
         {
             Lifecycle = system.ActorOf(DiscordNetGatewayLifecycleActor.CreateProps(
-                new DiscordGatewayLifecycleContractTests.FakeDiscordGatewayTransport { CurrentUserId = 42 },
+                Transport,
                 TimeProvider.System,
                 this,
                 NullLogger.Instance));
         }
 
-        public IActorRef Lifecycle { get; }
+        public DiscordGatewayLifecycleContractTests.FakeDiscordGatewayTransport Transport { get; } = new() { CurrentUserId = 42 };
+
+        private IActorRef Lifecycle { get; }
 
         public event Func<DiscordGatewayMessage, Task>? MessageReceived;
         public event Func<DiscordGatewayInteraction, Task>? InteractionReceived;
