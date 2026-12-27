@@ -384,7 +384,7 @@ public sealed class DaemonManagerSingletonGuardTests : IDisposable
         var result = await _sut.StopAsync("cli-stop", TestContext.Current.CancellationToken);
 
         Assert.False(result.Success, result.Message);
-        Assert.True(result.IsRefusal, "The refusal is not marked, so a caller may print it twice or not at all.");
+        Assert.True(result is DaemonResult.Refused, "The refusal is not marked, so a caller may print it twice or not at all.");
         Assert.Contains("Nothing was stopped.", result.Message, StringComparison.Ordinal);
         Assert.False(daemon.HasExited, "The daemon got a signal.");
         Assert.True(File.Exists(_paths.PidFilePath), "The refusal removed the PID file.");
@@ -530,7 +530,7 @@ public sealed class DaemonManagerSingletonGuardTests : IDisposable
         var result = _sut.Start();
 
         Assert.False(result.Success);
-        Assert.True(result.IsRefusal, "The refusal is not marked, so a caller may print it twice or not at all.");
+        Assert.True(result is DaemonResult.Refused, "The refusal is not marked, so a caller may print it twice or not at all.");
         Assert.DoesNotContain("already running", result.Message, StringComparison.OrdinalIgnoreCase);
         var lines = result.Message.ReplaceLineEndings("\n").Split('\n');
         Assert.Equal(2, lines.Length);
@@ -679,7 +679,7 @@ public sealed class DaemonManagerSingletonGuardTests : IDisposable
     private void AssertRefusedToStop(DaemonResult result, StandInDaemon other, string cause, int endpointPort)
     {
         Assert.False(result.Success, result.Message);
-        Assert.True(result.IsRefusal, "The refusal is not marked, so a caller may print it twice or not at all.");
+        Assert.True(result is DaemonResult.Refused, "The refusal is not marked, so a caller may print it twice or not at all.");
         Assert.Contains("Nothing was stopped.", result.Message, StringComparison.Ordinal);
         Assert.Contains($"PID {other.Pid}", result.Message, StringComparison.Ordinal);
         Assert.Contains(_paths.BasePath, result.Message, StringComparison.Ordinal);

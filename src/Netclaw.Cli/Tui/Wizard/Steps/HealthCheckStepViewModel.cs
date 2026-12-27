@@ -348,21 +348,21 @@ public sealed class HealthCheckStepViewModel : IWizardStepViewModel
             var result = await UpdateCommand.StartDaemonAsync(
                 new UpdateCommand.DaemonProcessLifecycle(_daemonManager),
                 SystemdService ?? new SystemdUserService(_daemonManager.HomePath));
-            if (!result.Success
-                && !result.Message.Contains("already running", StringComparison.OrdinalIgnoreCase)
-                && !result.Message.Contains("container supervisor", StringComparison.OrdinalIgnoreCase))
+            string? startFailure = result switch
             {
-                SetLastResult(new HealthCheckItem(
-                    result.CrashLogPath is null
-                        ? result.Message
-                        : $"{result.Message} See crash log: {result.CrashLogPath}",
-                    false));
+                DaemonResult.Succeeded or DaemonResult.AlreadyRunning or DaemonResult.StartDeferred => null,
+                DaemonResult.NotRunning or DaemonResult.Refused or DaemonResult.Failed => result.Message,
+                DaemonResult.Crashed crashed => $"{crashed.Message} See crash log: {crashed.CrashLogPath}",
+            };
+            if (startFailure is not null)
+            {
+                SetLastResult(new HealthCheckItem(startFailure, false));
                 NotifyChanged();
                 return false;
             }
 
-            if (!result.Success && result.Message.Contains("container supervisor", StringComparison.OrdinalIgnoreCase))
-                supervisorDeferral = result.Message;
+            if (result is DaemonResult.StartDeferred deferred)
+                supervisorDeferral = deferred.Message;
         }
 
         // Poll until a newer generation is healthy. We never break early on "not

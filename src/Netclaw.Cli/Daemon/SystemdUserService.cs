@@ -264,8 +264,8 @@ internal sealed class SystemdUserService(
 
     private static DaemonResult ToDaemonResult(SystemCommandResult result, string successMessage) =>
         result.Success
-            ? new DaemonResult(true, successMessage)
-            : new DaemonResult(false, result.Message);
+            ? new DaemonResult.Succeeded(successMessage)
+            : new DaemonResult.Failed(result.Message);
 }
 
 internal interface ISystemCommandRunner

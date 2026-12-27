@@ -559,7 +559,7 @@ static async Task RunAsync(string[] args)
                 var stopResult = (await UpdateCommand.StopDaemonAsync(
                     new UpdateCommand.DaemonProcessLifecycle(manager),
                     new SystemdUserService(paths.BasePath),
-                    "cli-stop")).ToDaemonResult();
+                    "cli-stop")).Outcome;
                 WriteDaemonResult(stopResult);
                 if (stopResult.Success && new ContainerSupervisor().IsExternallySupervised)
                     Console.WriteLine("The container supervisor will restart the daemon.");
@@ -1373,13 +1373,16 @@ static async Task RunTerminaHostAsync(IHost host)
 
 static void WriteDaemonResult(DaemonResult result)
 {
-    // A refusal has one writer and goes to stderr only.
-    if (result.IsRefusal)
-        Console.Error.WriteLine(result.Message);
-    else
-        Console.WriteLine(result.Message);
-    if (!string.IsNullOrWhiteSpace(result.CrashLogPath))
-        Console.WriteLine($"Crash log: {result.CrashLogPath}");
+    var output = result switch
+    {
+        // A refusal has one writer and goes to stderr only.
+        DaemonResult.Refused => Console.Error,
+        DaemonResult.Succeeded or DaemonResult.AlreadyRunning or DaemonResult.StartDeferred or DaemonResult.NotRunning
+            or DaemonResult.Failed or DaemonResult.Crashed => Console.Out,
+    };
+    output.WriteLine(result.Message);
+    if (result is DaemonResult.Crashed crashed)
+        Console.WriteLine($"Crash log: {crashed.CrashLogPath}");
     if (!result.Success)
         Environment.ExitCode = 1;
 }

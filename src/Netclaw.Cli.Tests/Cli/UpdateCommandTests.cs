@@ -161,7 +161,7 @@ public sealed class UpdateCommandTests : IDisposable
     public async Task StopDaemonAsync_ReportsNotRunning_WithoutTouchingTheUnit_WhenNoDaemonRunsForAHomeOtherThanTheDefault()
     {
         // The unit may be serving the default home; a scratch home with nothing running has nothing to stop.
-        var manager = new FakeDaemonUpdateProcessManager { StopResult = new DaemonResult(false, "Daemon is not running.") };
+        var manager = new FakeDaemonUpdateProcessManager { StopResult = new DaemonResult.NotRunning("Daemon is not running.") };
         var runner = new FakeSystemCommandRunner();
         var systemd = CreateSystemdService(runner, Path.Combine(_dir.Path, "scratch-home"));
 
@@ -175,7 +175,7 @@ public sealed class UpdateCommandTests : IDisposable
     [Fact]
     public async Task StopDaemonAsync_ReportsNotRunning_WhenTheDefaultHomesUnitIsInactiveAndNothingRuns()
     {
-        var manager = new FakeDaemonUpdateProcessManager { StopResult = new DaemonResult(false, "Daemon is not running.") };
+        var manager = new FakeDaemonUpdateProcessManager { StopResult = new DaemonResult.NotRunning("Daemon is not running.") };
         var runner = new FakeSystemCommandRunner();
         runner.Enqueue(new SystemCommandResult(3, string.Empty, StandardOutput: "inactive\n"));
 
@@ -230,7 +230,7 @@ public sealed class UpdateCommandTests : IDisposable
     [Fact]
     public async Task StopDaemonAsync_Fails_AndSaysSo_WhenTheUnitStopsButTheDaemonProcessWillNotStop()
     {
-        var manager = new FakeDaemonUpdateProcessManager { StopResult = new DaemonResult(false, "Timed out waiting for daemon PID 123 to exit.") };
+        var manager = new FakeDaemonUpdateProcessManager { StopResult = new DaemonResult.Failed("Timed out waiting for daemon PID 123 to exit.") };
         manager.EnqueueStatus(Running());
         manager.EnqueueStatus(Running());
         var runner = new FakeSystemCommandRunner();
@@ -348,7 +348,7 @@ public sealed class UpdateCommandTests : IDisposable
         // The unit's daemon would loop on "Another netclawd instance is already running".
         var manager = new FakeDaemonUpdateProcessManager();
         manager.EnqueueStatus(Running());
-        manager.StartResult = new DaemonResult(false, "Daemon already running (PID 4242).");
+        manager.StartResult = new DaemonResult.AlreadyRunning("Daemon already running (PID 4242).");
         var runner = new FakeSystemCommandRunner();
         var systemd = CreateSystemdService(runner);
 
@@ -499,7 +499,7 @@ public sealed class UpdateCommandTests : IDisposable
         handler.AddByteResponse(asset.Url, bytes);
         UpdateCommand.TestHttpMessageHandlerFactory = () => handler;
         var time = new FakeTimeProvider();
-        var manager = new FakeDaemonUpdateProcessManager { StopResult = new DaemonResult(false, "test stop failed") };
+        var manager = new FakeDaemonUpdateProcessManager { StopResult = new DaemonResult.Failed("test stop failed") };
         manager.EnqueueStatus(Running());
         var runner = new FakeSystemCommandRunner();
         runner.Enqueue(Active());
@@ -966,9 +966,9 @@ public sealed class UpdateCommandTests : IDisposable
 
         public List<string> StopReasons { get; } = [];
 
-        public DaemonResult StopResult { get; set; } = new(true, "detached stopped");
+        public DaemonResult StopResult { get; set; } = new DaemonResult.Succeeded("detached stopped");
 
-        public DaemonResult StartResult { get; set; } = new(true, "detached started");
+        public DaemonResult StartResult { get; set; } = new DaemonResult.Succeeded("detached started");
 
         public void EnqueueStatus(DaemonStatus status) => _statuses.Enqueue(status);
 

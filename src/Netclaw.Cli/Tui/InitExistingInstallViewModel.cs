@@ -109,7 +109,7 @@ public sealed class InitExistingInstallViewModel : ReactiveViewModel
             new UpdateCommand.DaemonProcessLifecycle(daemonManager),
             systemdService,
             reason,
-            ct)).ToDaemonResult();
+            ct)).Outcome;
 
     internal InitExistingInstallViewModel(
         NetclawPaths paths,
@@ -386,17 +386,11 @@ public sealed class InitExistingInstallViewModel : ReactiveViewModel
     private async Task StopDaemonBestEffortAsync(CancellationToken ct)
     {
         Task<DaemonResult>? stopTask = null;
-        string? stopFailure = null;
-        var refused = false;
+        DaemonResult result;
         try
         {
             stopTask = _stopDaemonAsync("factory-reset", ct);
-            var result = await stopTask.WaitAsync(ct);
-            if (!result.Success && !IsDaemonAlreadyStopped(result.Message))
-            {
-                stopFailure = result.Message;
-                refused = result.IsRefusal;
-            }
+            result = await stopTask.WaitAsync(ct);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -405,13 +399,21 @@ public sealed class InitExistingInstallViewModel : ReactiveViewModel
         }
         catch (Exception ex)
         {
-            stopFailure = ex.Message;
+            result = new DaemonResult.Failed(ex.Message);
         }
+
+        string? stopFailure = result switch
+        {
+            // The stop succeeded, or no daemon was there to stop. The reset continues without a notice.
+            DaemonResult.Succeeded or DaemonResult.NotRunning => null,
+            DaemonResult.AlreadyRunning or DaemonResult.StartDeferred or DaemonResult.Refused
+                or DaemonResult.Failed or DaemonResult.Crashed => result.Message,
+        };
 
         if (_isDaemonRunning())
         {
             // A refusal carries its own recovery. The default unit may serve another home, so do not advise to stop it.
-            if (refused)
+            if (result is DaemonResult.Refused)
                 throw new InvalidOperationException($"{stopFailure}\nNothing was deleted.");
 
             throw new InvalidOperationException(
@@ -422,9 +424,6 @@ public sealed class InitExistingInstallViewModel : ReactiveViewModel
         if (stopFailure is not null)
             PublishStatus($"Daemon stop did not complete; reset will continue: {stopFailure}", ct);
     }
-
-    private static bool IsDaemonAlreadyStopped(string message)
-        => message.StartsWith("Daemon is not running.", StringComparison.Ordinal);
 
     private static void ObserveLateStopFailure(Task<DaemonResult>? stopTask)
     {

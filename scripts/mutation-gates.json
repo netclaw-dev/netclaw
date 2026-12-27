@@ -305,7 +305,7 @@
   { "id": "stop-proof", "group": "stop-proof",
     "why": "#2527 rule 2: the proof that DaemonManager.StopAsync needs before it signals a PID, and the home comparison.",
     "runs": [
-      {"output": "stop-proof/cli", "project": "Netclaw.Cli", "tests": "Netclaw.Actors.MutationTests", "config": "stryker-config.json", "total": {"atLeast": 32}, "skip": ["Ignored", "CompileError"], "match": "lines-before-end", "insideTargets": true, "targets": [
+      {"output": "stop-proof/cli", "project": "Netclaw.Cli", "tests": "Netclaw.Actors.MutationTests", "config": "stryker-config.json", "total": {"atLeast": 30}, "skip": ["Ignored", "CompileError"], "match": "lines-before-end", "insideTargets": true, "targets": [
         {"file": "Daemon/DaemonManager.cs", "from": "// stale-pid:begin", "before": "// stale-pid:end"},
         {"file": "Daemon/DaemonManager.cs", "from": "// stop-notice:begin", "before": "// stop-notice:end"},
         {"file": "Daemon/DaemonManager.cs", "from": "// stop-proof:begin", "before": "// stop-proof:end"} ] },

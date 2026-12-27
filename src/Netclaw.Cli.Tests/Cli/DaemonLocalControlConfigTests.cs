@@ -82,7 +82,7 @@ public sealed class DaemonLocalControlConfigTests : IDisposable
         if (otherHome)
         {
             Assert.False(result.Success, result.Message);
-            Assert.True(result.IsRefusal, result.Message);
+            Assert.True(result is DaemonResult.Refused, result.Message);
             Assert.Contains("Nothing was stopped.", result.Message, StringComparison.Ordinal);
             Assert.False(daemon.HasExited);
             Assert.Equal(daemon.Pid.ToString(CultureInfo.InvariantCulture), File.ReadAllText(_paths.PidFilePath));
@@ -90,7 +90,7 @@ public sealed class DaemonLocalControlConfigTests : IDisposable
         else
         {
             Assert.True(result.Success, result.Message);
-            Assert.False(result.IsRefusal, result.Message);
+            Assert.False(result is DaemonResult.Refused, result.Message);
             await daemon.Process!.WaitForExitAsync(TestContext.Current.CancellationToken).WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
             Assert.True(daemon.HasExited);
             Assert.False(File.Exists(_paths.PidFilePath));
