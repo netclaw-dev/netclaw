@@ -236,7 +236,6 @@ public sealed class Task1ConfigAreaPageTests : IDisposable
         await app.RunAsync(cts.Token);
 
         Assert.Equal(SkillSourcesScreen.AddRemoteUrl, vm.Screen.Value);
-        Assert.Null(vm.ActiveValidationDialog.Value);
         Assert.Equal(ConfigStatusTone.Warning, vm.Status.Value.Tone);
         Assert.Contains("save anyway", vm.Status.Value.Text, StringComparison.OrdinalIgnoreCase);
         var screen = terminal.ToString();
@@ -265,7 +264,6 @@ public sealed class Task1ConfigAreaPageTests : IDisposable
         await app.RunAsync(cts.Token);
 
         Assert.Equal(SkillSourcesScreen.AddRemoteName, vm.Screen.Value);
-        Assert.Null(vm.ActiveValidationDialog.Value);
         Assert.Equal(before, File.ReadAllText(_paths.NetclawConfigPath));
     }
 
@@ -286,7 +284,6 @@ public sealed class Task1ConfigAreaPageTests : IDisposable
         await app.RunAsync(cts.Token);
 
         Assert.Equal(SkillSourcesScreen.AddRemoteUrl, vm.Screen.Value);
-        Assert.Null(vm.ActiveValidationDialog.Value);
         Assert.Equal("https://skills.example.test", vm.Draft.Value);
         Assert.Equal(before, File.ReadAllText(_paths.NetclawConfigPath));
     }
@@ -313,7 +310,6 @@ public sealed class Task1ConfigAreaPageTests : IDisposable
         await app.RunAsync(cts.Token);
 
         Assert.Equal(SkillSourcesScreen.AddRemoteName, vm.Screen.Value);
-        Assert.Null(vm.ActiveValidationDialog.Value);
         Assert.Equal(before, File.ReadAllText(_paths.NetclawConfigPath));
     }
 
@@ -337,7 +333,6 @@ public sealed class Task1ConfigAreaPageTests : IDisposable
         await app.RunAsync(cts.Token);
 
         Assert.Equal(SkillSourcesScreen.AddRemoteName, vm.Screen.Value);
-        Assert.Null(vm.ActiveValidationDialog.Value);
         var screen = terminal.ToString();
         Assert.True(screen.Contains("Review remote skill server source", StringComparison.Ordinal),
             $"Expected remote source name confirmation screen. Screen:\n{terminal}");
@@ -393,7 +388,6 @@ public sealed class Task1ConfigAreaPageTests : IDisposable
         await app.RunAsync(cts.Token);
 
         Assert.Equal(SkillSourcesScreen.SourceDetail, vm.Screen.Value);
-        Assert.Null(vm.ActiveValidationDialog.Value);
         var contents = File.ReadAllText(_paths.NetclawConfigPath);
         Assert.DoesNotContain("secret-token", contents, StringComparison.Ordinal);
         using var doc = JsonDocument.Parse(contents);
@@ -797,9 +791,8 @@ public sealed class Task1ConfigAreaPageTests : IDisposable
         {
             // Simulate an auth-gated server: the no-token probe returns 401 (RequiresAuth),
             // which reveals the bearer-token field. This is the only way to reach the
-            // AddRemoteToken screen now. With a token supplied the re-probe either succeeds
-            // (default) or, when failWithToken is set, fails with a non-auth error so the
-            // token-step override dialog appears.
+            // AddRemoteToken screen now. A probe with a token succeeds (default) or, when
+            // failWithToken is set, fails with a non-auth error.
             if (_requiresAuth)
             {
                 if (string.IsNullOrEmpty(apiKey))

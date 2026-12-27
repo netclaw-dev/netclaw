@@ -207,9 +207,9 @@ public sealed class SkillSourcesConfigViewModelTests : IDisposable
         // success-path screen transition that does not happen when the save fails.)
         BeginAddLocalFolder(vm);
         vm.CommitAddLocalPath(externalDir);
-        vm.ActivateSelected();
+        vm.CommitAddLocalSymlinks(false);
         ReplaceDraft(vm, "team-skills");
-        vm.ActivateSelected();
+        vm.CommitAddLocalName(vm.Draft.Value);
 
         Assert.Equal(ConfigStatusTone.Error, vm.Status.Value.Tone);
     }
@@ -222,12 +222,11 @@ public sealed class SkillSourcesConfigViewModelTests : IDisposable
         // Drive the remote-add flow up to (but not through) the final commit, which encrypts the token.
         BeginAddRemoteServer(vm);
         vm.ReplaceDraft("https://skills.example.test");
-        vm.ActivateSelected();
+        vm.CommitAddRemoteUrl(vm.Draft.Value);
         await vm.PendingProbe!;
-        vm.ActivateSelected(); // RequiresAuth -> token field
+        vm.CommitAddRemoteUrl(vm.Draft.Value); // RequiresAuth -> token field
         vm.ReplaceDraft("secret-token");
-        vm.ActivateSelected();
-        await vm.PendingProbe!; // success auto-advances to name review (no second Enter)
+        vm.CommitAddRemoteToken(vm.Draft.Value); // token commit advances to name review without a probe
         ReplaceDraft(vm, "custom-feed");
 
         // Make the DataProtection keys directory unusable (a file, not a directory) so the commit's
@@ -236,7 +235,7 @@ public sealed class SkillSourcesConfigViewModelTests : IDisposable
             Directory.Delete(_paths.KeysDirectory, recursive: true);
         File.WriteAllText(_paths.KeysDirectory, "not a directory");
 
-        vm.ActivateSelected(); // commit -> key-ring failure must surface, not crash the loop
+        vm.CommitAddRemoteName(vm.Draft.Value); // commit -> key-ring failure must surface, not crash the loop
 
         Assert.Equal(ConfigStatusTone.Error, vm.Status.Value.Tone);
     }
@@ -257,9 +256,9 @@ public sealed class SkillSourcesConfigViewModelTests : IDisposable
         Directory.CreateDirectory(externalDir);
         BeginAddLocalFolder(vm);
         vm.CommitAddLocalPath(externalDir);
-        vm.ActivateSelected();
+        vm.CommitAddLocalSymlinks(false);
         ReplaceDraft(vm, "team-skills");
-        vm.ActivateSelected();
+        vm.CommitAddLocalName(vm.Draft.Value);
 
         Assert.Equal(ConfigStatusTone.Error, vm.Status.Value.Tone);
     }
@@ -287,7 +286,7 @@ public sealed class SkillSourcesConfigViewModelTests : IDisposable
 
         BeginAddRemoteServer(vm);
         vm.ReplaceDraft("file:///tmp/skills");
-        vm.ActivateSelected();
+        vm.CommitAddRemoteUrl(vm.Draft.Value);
 
         Assert.Equal(ConfigStatusTone.Error, vm.Status.Value.Tone);
         Assert.Contains("HTTP or HTTPS", vm.Status.Value.Text, StringComparison.OrdinalIgnoreCase);
@@ -305,12 +304,12 @@ public sealed class SkillSourcesConfigViewModelTests : IDisposable
         // re-probe or persistence.
         BeginAddRemoteServer(vm);
         vm.ReplaceDraft("https://skills.example.test");
-        vm.ActivateSelected();              // phase 1: no-auth probe -> 401
+        vm.CommitAddRemoteUrl(vm.Draft.Value);              // phase 1: no-auth probe -> 401
         await vm.PendingProbe!;
-        vm.ActivateSelected();              // phase 2: RequiresAuth -> reveal token field
+        vm.CommitAddRemoteUrl(vm.Draft.Value);              // phase 2: RequiresAuth -> reveal token field
         Assert.Equal(SkillSourcesScreen.AddRemoteToken, vm.Screen.Value);
         vm.ReplaceDraft("token\nnext");
-        vm.ActivateSelected();
+        vm.CommitAddRemoteToken(vm.Draft.Value);
 
         Assert.Equal(ConfigStatusTone.Error, vm.Status.Value.Tone);
         Assert.Contains("single-line", vm.Status.Value.Text, StringComparison.OrdinalIgnoreCase);
@@ -330,7 +329,7 @@ public sealed class SkillSourcesConfigViewModelTests : IDisposable
         // be added via a deliberate second Enter.
         BeginAddRemoteServer(vm);
         vm.ReplaceDraft("https://skills.example.test");
-        vm.ActivateSelected();              // phase 1: kick off probe
+        vm.CommitAddRemoteUrl(vm.Draft.Value);              // phase 1: kick off probe
         await vm.PendingProbe!;
 
         Assert.Equal(SkillSourcesScreen.AddRemoteUrl, vm.Screen.Value);
@@ -338,11 +337,11 @@ public sealed class SkillSourcesConfigViewModelTests : IDisposable
         Assert.Contains("save anyway", vm.Status.Value.Text, StringComparison.OrdinalIgnoreCase);
         Assert.Equal(before, File.ReadAllText(_paths.NetclawConfigPath));
 
-        vm.ActivateSelected();              // phase 2: save anyway -> name review
+        vm.CommitAddRemoteUrl(vm.Draft.Value);              // phase 2: save anyway -> name review
         Assert.Equal(SkillSourcesScreen.AddRemoteName, vm.Screen.Value);
         Assert.False(vm.AddRemoteNameTitleIsSuccess); // a save-anyway failure must not render success-green
         ReplaceDraft(vm, "custom-feed");
-        vm.ActivateSelected();
+        vm.CommitAddRemoteName(vm.Draft.Value);
 
         var feed = SingleFeedSection();
         Assert.Equal("https://skills.example.test", feed["Url"]);
@@ -356,7 +355,7 @@ public sealed class SkillSourcesConfigViewModelTests : IDisposable
 
         BeginAddRemoteServer(vm);
         vm.ReplaceDraft("https://skills.example.test");
-        vm.ActivateSelected();   // single Enter kicks off the probe
+        vm.CommitAddRemoteUrl(vm.Draft.Value);   // single Enter kicks off the probe
         await vm.PendingProbe!;  // a reachable feed advances on its own — no second Enter
 
         Assert.Equal(SkillSourcesScreen.AddRemoteName, vm.Screen.Value);
@@ -382,7 +381,7 @@ public sealed class SkillSourcesConfigViewModelTests : IDisposable
         MoveToDetailAction(vm, SkillSourceDetailAction.ChangeLocation);
         vm.ActivateSelected();
         ReplaceDraft(vm, "https://new.example.test");
-        vm.ActivateSelected();
+        vm.CommitChangeLocation(vm.Draft.Value);
 
         var feed = SingleFeedSection();
         Assert.Equal("https://new.example.test", feed["Url"]);
@@ -453,7 +452,7 @@ public sealed class SkillSourcesConfigViewModelTests : IDisposable
 
         OpenRemoteDetail(vm, "custom-feed");
         MoveToDetailAction(vm, SkillSourceDetailAction.RemoveToken);
-        vm.ActivateSelected();
+        vm.CommitRemoveRemoteTokenAction();
 
         Assert.Null(SingleFeedSection()["ApiKey"]);
         Assert.Equal(ConfigStatusTone.Success, vm.Status.Value.Tone);
@@ -471,7 +470,7 @@ public sealed class SkillSourcesConfigViewModelTests : IDisposable
 
         BeginRotateToken(vm, "custom-feed");
         ReplaceDraft(vm, "new-token");
-        vm.ActivateSelected();
+        vm.CommitAddRemoteToken(vm.Draft.Value);
 
         var rotated = SingleFeedSection()["ApiKey"];
         Assert.NotNull(rotated);
@@ -494,7 +493,7 @@ public sealed class SkillSourcesConfigViewModelTests : IDisposable
 
         BeginRotateToken(vm, "custom-feed");
         ReplaceDraft(vm, "   ");
-        vm.ActivateSelected();
+        vm.CommitAddRemoteToken(vm.Draft.Value);
 
         Assert.Equal(ConfigStatusTone.Error, vm.Status.Value.Tone);
         Assert.Contains("New bearer token is required", vm.Status.Value.Text, StringComparison.OrdinalIgnoreCase);
@@ -518,7 +517,7 @@ public sealed class SkillSourcesConfigViewModelTests : IDisposable
 
         BeginRotateToken(vm, "custom-feed");
         ReplaceDraft(vm, "new-token");
-        vm.ActivateSelected();              // persists now, then kicks off the off-loop warn-probe
+        vm.CommitAddRemoteToken(vm.Draft.Value);              // persists now, then kicks off the off-loop warn-probe
         await vm.PendingProbe!;
 
         // The rotation is persisted (not reverted), and the warn-probe flagged the unreachable feed.
@@ -686,7 +685,7 @@ public sealed class SkillSourcesConfigViewModelTests : IDisposable
 
         BeginAddLocalFolder(vm);
         vm.CommitAddLocalPath(externalDir);
-        vm.ActivateSelected();              // symlinks → name screen (no write yet)
+        vm.CommitAddLocalSymlinks(false);              // symlinks → name screen (no write yet)
         ReplaceDraft(vm, "team-skills");
 
         var configDir = Path.GetDirectoryName(_paths.NetclawConfigPath)!;
@@ -695,7 +694,7 @@ public sealed class SkillSourcesConfigViewModelTests : IDisposable
         File.SetUnixFileMode(configDir, UnixFileMode.UserRead | UnixFileMode.UserExecute); // no write
         try
         {
-            vm.ActivateSelected();          // CommitAddLocalName → SaveNewLocalSource → write fails
+            vm.CommitAddLocalName(vm.Draft.Value);          // SaveNewLocalSource → write fails
         }
         finally
         {
@@ -731,10 +730,10 @@ public sealed class SkillSourcesConfigViewModelTests : IDisposable
         // calls with the chosen path (replaces the former type-the-path-then-Enter flow).
         vm.CommitAddLocalPath(path);
         Assert.Equal(SkillSourcesScreen.AddLocalSymlinks, vm.Screen.Value);
-        vm.ActivateSelected();
+        vm.CommitAddLocalSymlinks(false);
         Assert.Equal(SkillSourcesScreen.AddLocalName, vm.Screen.Value);
         ReplaceDraft(vm, name);
-        vm.ActivateSelected();
+        vm.CommitAddLocalName(vm.Draft.Value);
         Assert.Equal(SkillSourcesScreen.SourceDetail, vm.Screen.Value);
     }
 
@@ -747,23 +746,22 @@ public sealed class SkillSourcesConfigViewModelTests : IDisposable
     }
 
     // Drives the probe-driven add flow for an auth-gated server. The reachability probe runs OFF the loop.
-    // A FAILURE (401) is two-phase: the first ActivateSelected kicks off the probe (await PendingProbe), the
-    // second acts on the result (reveal the token field). A SUCCESS auto-advances to the name step on its own
-    // — no second keypress — so after the token re-probe we only await. Construct vm with a requiresAuth probe.
+    // A FAILURE (401) is two-phase: the first URL commit kicks off the probe (await PendingProbe), the
+    // second acts on the result (reveal the token field). The token commit advances to the name step
+    // without a probe. Construct vm with a requiresAuth probe.
     private static async Task AddRemoteServer(SkillSourcesConfigViewModel vm, string url, string token, string name)
     {
         BeginAddRemoteServer(vm);
         vm.ReplaceDraft(url);
-        vm.ActivateSelected();              // phase 1: no-auth probe -> 401
+        vm.CommitAddRemoteUrl(vm.Draft.Value);              // phase 1: no-auth probe -> 401
         await vm.PendingProbe!;
-        vm.ActivateSelected();              // phase 2: RequiresAuth -> reveal token field
+        vm.CommitAddRemoteUrl(vm.Draft.Value);              // phase 2: RequiresAuth -> reveal token field
         Assert.Equal(SkillSourcesScreen.AddRemoteToken, vm.Screen.Value);
         vm.ReplaceDraft(token);
-        vm.ActivateSelected();              // re-probe with token -> success auto-advances to name review
-        await vm.PendingProbe!;
+        vm.CommitAddRemoteToken(vm.Draft.Value);              // token commit advances to name review without a probe
         Assert.Equal(SkillSourcesScreen.AddRemoteName, vm.Screen.Value);
         ReplaceDraft(vm, name);
-        vm.ActivateSelected();
+        vm.CommitAddRemoteName(vm.Draft.Value);
         Assert.Equal(SkillSourcesScreen.SourceDetail, vm.Screen.Value);
     }
 
@@ -845,7 +843,7 @@ public sealed class SkillSourcesConfigViewModelTests : IDisposable
         vm.ActivateSelected();
     }
 
-    private sealed class FakeSkillFeedProbe(bool success, bool requiresAuth = false, bool failWithToken = false, int? skillCount = null)
+    private sealed class FakeSkillFeedProbe(bool success, bool requiresAuth = false, int? skillCount = null)
         : ISkillFeedReachabilityProbe
     {
         // When set, ProbeAsync blocks on this gate before returning so tests can stage an in-flight
@@ -858,17 +856,13 @@ public sealed class SkillSourcesConfigViewModelTests : IDisposable
                 await Gate.Task.WaitAsync(ct);
 
             // Simulate an auth-gated server: 401 (RequiresAuth) until a bearer token is
-            // supplied. Drives the probe-driven token disclosure path. With a token the
-            // re-probe either succeeds (default) or, when failWithToken is set, fails with a
-            // non-auth error so the token-step override dialog appears.
+            // supplied. Drives the probe-driven token disclosure path. A probe with a token succeeds.
             if (requiresAuth)
             {
                 if (string.IsNullOrEmpty(apiKey))
                     return new SkillFeedReachabilityResult(false, "auth required", RequiresAuth: true);
 
-                return failWithToken
-                    ? new SkillFeedReachabilityResult(false, "unreachable")
-                    : new SkillFeedReachabilityResult(true, "reachable", SkillCount: skillCount);
+                return new SkillFeedReachabilityResult(true, "reachable", SkillCount: skillCount);
             }
 
             return success

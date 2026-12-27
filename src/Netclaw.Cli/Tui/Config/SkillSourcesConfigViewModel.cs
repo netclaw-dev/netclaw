@@ -206,10 +206,8 @@ internal sealed record SkillSourceActionTarget(SkillSourceKind Kind, string Name
 internal sealed record LocalSkillScanDisplay(int Count, string? Warning);
 
 /// <summary>
-/// Lightweight result of a Skill Sources field commit attempt. Mirrors the inline
-/// validation pattern used by the Search config editor: structural failures carry an
-/// error tone, reachability-probe failures carry a warning tone that the page surfaces
-/// as a "save anyway" override dialog.
+/// Lightweight result of a Skill Sources field commit attempt. Structural failures
+/// carry an error tone, which the view model shows in the status line.
 /// </summary>
 internal sealed record SkillSourceCommitResult(bool Success, string Message, ConfigStatusTone Tone)
 {
@@ -254,8 +252,6 @@ internal sealed class SkillSourcesConfigViewModel : ReactiveViewModel
     private bool _pendingRemoteProbeMessageIsSuccess;
     private int _pendingRemoteTimeoutSeconds = DefaultFeedTimeoutSeconds;
     private SkillSourceDetailAction? _editingAction;
-    private SkillSourcesScreen? _validationEditScreen;
-    private string? _validationEditDraft;
 
     public SkillSourcesConfigViewModel(
         NetclawPaths paths,
@@ -270,7 +266,6 @@ internal sealed class SkillSourcesConfigViewModel : ReactiveViewModel
         Draft = new ReactiveProperty<string>(string.Empty);
         Version = new ReactiveProperty<int>(0);
         Status = new ReactiveProperty<ConfigStatusMessage>(new ConfigStatusMessage(string.Empty, ConfigStatusTone.Neutral));
-        ActiveValidationDialog = new ReactiveProperty<NetclawValidationDialogModel?>(null);
         IsSaved = new ReactiveProperty<bool>(false);
         ReloadSources();
     }
@@ -320,7 +315,6 @@ internal sealed class SkillSourcesConfigViewModel : ReactiveViewModel
     public ReactiveProperty<string> Draft { get; }
     public ReactiveProperty<int> Version { get; }
     public ReactiveProperty<ConfigStatusMessage> Status { get; }
-    public ReactiveProperty<NetclawValidationDialogModel?> ActiveValidationDialog { get; }
     public ReactiveProperty<bool> IsSaved { get; }
 
     public IReadOnlyList<SkillSourceDisplay> Sources => _sources;
@@ -388,51 +382,10 @@ internal sealed class SkillSourcesConfigViewModel : ReactiveViewModel
             case SkillSourcesScreen.SourceDetail:
                 ActivateDetailRow();
                 break;
-            case SkillSourcesScreen.AddLocalPath:
-                ContinueAddLocalPath();
-                break;
-            case SkillSourcesScreen.AddLocalSymlinks:
-                ContinueAddLocalSymlinks();
-                break;
-            case SkillSourcesScreen.AddLocalName:
-                SaveNewLocalSource();
-                break;
-            case SkillSourcesScreen.AddRemoteUrl:
-                ContinueAddRemoteUrl();
-                break;
-            case SkillSourcesScreen.AddRemoteToken:
-                ContinueAddRemoteToken();
-                break;
-            case SkillSourcesScreen.AddRemoteName:
-                SaveNewRemoteSource();
-                break;
-            case SkillSourcesScreen.RenameSource:
-                SaveRename();
-                break;
-            case SkillSourcesScreen.ChangeLocation:
-                SaveLocationChange();
-                break;
             case SkillSourcesScreen.RemoveConfirm:
-                ActivateRemoveConfirm();
+                // The page commits the "Remove source" row itself. Only the "Cancel" row arrives here.
+                ShowDetail();
                 break;
-        }
-    }
-
-    public void ToggleSelected()
-    {
-        if (Screen.Value == SkillSourcesScreen.Inventory)
-        {
-            var row = GetInventoryRowOrNull();
-            if (row?.Action == SkillSourcesInventoryAction.OpenSource && row.SourceKind is { } kind && row.SourceName is { } name)
-                ToggleEnabled(kind, name);
-            return;
-        }
-
-        if (Screen.Value == SkillSourcesScreen.SourceDetail)
-        {
-            var row = GetDetailRowOrNull();
-            if (row?.Action is SkillSourceDetailAction.ToggleEnabled or SkillSourceDetailAction.ToggleSymlinks)
-                ActivateDetailRow();
         }
     }
 
@@ -619,7 +572,6 @@ internal sealed class SkillSourcesConfigViewModel : ReactiveViewModel
         Draft.Dispose();
         Version.Dispose();
         Status.Dispose();
-        ActiveValidationDialog.Dispose();
         IsSaved.Dispose();
         base.Dispose();
     }
@@ -732,12 +684,6 @@ internal sealed class SkillSourcesConfigViewModel : ReactiveViewModel
 
         switch (row.Action)
         {
-            case SkillSourceDetailAction.ToggleEnabled:
-                ToggleEnabled(source.Kind, source.Name);
-                break;
-            case SkillSourceDetailAction.ToggleSymlinks:
-                ToggleLocalSymlinks(source.Name);
-                break;
             case SkillSourceDetailAction.Rescan:
             case SkillSourceDetailAction.TestConnection:
                 TestSource(source);
@@ -758,15 +704,9 @@ internal sealed class SkillSourcesConfigViewModel : ReactiveViewModel
             case SkillSourceDetailAction.ChangeLocation:
                 BeginChangeLocation(source);
                 break;
-            case SkillSourceDetailAction.SyncInterval:
-                CycleRemoteSyncInterval(source.Name);
-                break;
             case SkillSourceDetailAction.RotateToken:
                 _editingAction = SkillSourceDetailAction.RotateToken;
                 ShowTextScreen(SkillSourcesScreen.AddRemoteToken, string.Empty);
-                break;
-            case SkillSourceDetailAction.RemoveToken:
-                RemoveRemoteToken(source.Name);
                 break;
             case SkillSourceDetailAction.RemoveSource:
                 BeginRemove(source.Kind, source.Name);
@@ -808,26 +748,13 @@ internal sealed class SkillSourcesConfigViewModel : ReactiveViewModel
     }
 
     /// <summary>
-    /// Applies a commit result coming from a page-driven field commit. Structural errors
-    /// surface as a status line; a reachability-probe warning raises the "save anyway"
-    /// override dialog, mirroring the prior validated-commit pipeline behavior.
+    /// Applies a commit result coming from a page-driven field commit. A failure
+    /// surfaces as a status line.
     /// </summary>
     internal void ApplyCommitResult(SkillSourceCommitResult result)
     {
         if (result.Success)
             return;
-
-        if (result.Tone == ConfigStatusTone.Warning)
-        {
-            CaptureValidationEditTarget();
-            ActiveValidationDialog.Value = new NetclawValidationDialogModel(
-                "Skill Server Validation Warning",
-                "Netclaw could not complete skill server discovery using this configuration.",
-                result.Message);
-            Status.Value = new ConfigStatusMessage(string.Empty, ConfigStatusTone.Neutral);
-            RequestRedraw();
-            return;
-        }
 
         SetStatus(result.Message, result.Tone);
     }
@@ -836,9 +763,8 @@ internal sealed class SkillSourcesConfigViewModel : ReactiveViewModel
     // Page-driven field commits.
     //
     // Each method below replaces a former validated-UI commit: read the staged
-    // draft, run structural validation, optionally run the reachability probe,
-    // then persist. Structural failures and probe warnings flow through
-    // ApplyCommitResult (status line / override dialog). These are the entry
+    // draft, run structural validation, then persist. Structural failures flow
+    // through ApplyCommitResult (status line). These are the entry
     // points the page calls on Enter / Space / Delete for each screen.
     // ---------------------------------------------------------------------
 
@@ -873,9 +799,8 @@ internal sealed class SkillSourcesConfigViewModel : ReactiveViewModel
         }
 
         ReplaceDraft(draft);
-        // Reachability is no longer gated here (a blocking probe froze the loop). The add-remote
-        // review step (ProbePendingRemoteThenReview) and the Test action validate reachability
-        // off-loop; advance now.
+        // Reachability is no longer gated here (a blocking probe froze the loop). The Test action
+        // validates reachability off-loop; advance now.
         CommitAddRemoteTokenDraft(draft);
     }
 
@@ -945,83 +870,6 @@ internal sealed class SkillSourcesConfigViewModel : ReactiveViewModel
         }
 
         persist(target);
-    }
-
-    /// <summary>
-    /// Persists the current draft without re-running the reachability probe. Invoked when
-    /// the user chooses "Save anyway" from the probe-warning override dialog. Dispatches by
-    /// the screen the dialog was raised over so the correct section writer runs.
-    /// </summary>
-    internal void SaveCurrentDraftAnyway()
-    {
-        ActiveValidationDialog.Value = null;
-        switch (Screen.Value)
-        {
-            case SkillSourcesScreen.AddRemoteToken:
-                CommitAddRemoteTokenDraft(Draft.Value);
-                break;
-            case SkillSourcesScreen.ChangeLocation:
-                CommitChangeLocationDraft(Draft.Value);
-                break;
-            default:
-                RequestRedraw();
-                break;
-        }
-    }
-
-    internal void DismissValidationDialog()
-    {
-        ActiveValidationDialog.Value = null;
-        _validationEditScreen = null;
-        _validationEditDraft = null;
-        Status.Value = new ConfigStatusMessage(string.Empty, ConfigStatusTone.Neutral);
-        RequestRedraw();
-    }
-
-    internal void ReturnToValidationEdit()
-    {
-        var editScreen = _validationEditScreen;
-        var editDraft = _validationEditDraft;
-        ActiveValidationDialog.Value = null;
-        _validationEditScreen = null;
-        _validationEditDraft = null;
-        Status.Value = new ConfigStatusMessage(string.Empty, ConfigStatusTone.Neutral);
-
-        switch (editScreen)
-        {
-            case SkillSourcesScreen.AddRemoteUrl:
-            case SkillSourcesScreen.AddRemoteToken:
-            case SkillSourcesScreen.ChangeLocation:
-                ShowTextScreen(editScreen.Value, editDraft ?? string.Empty);
-                break;
-            default:
-                RequestRedraw();
-                break;
-        }
-    }
-
-    private void CaptureValidationEditTarget()
-    {
-        _validationEditScreen = Screen.Value switch
-        {
-            SkillSourcesScreen.AddRemoteToken => SkillSourcesScreen.AddRemoteToken,
-            SkillSourcesScreen.ChangeLocation => SkillSourcesScreen.ChangeLocation,
-            _ => Screen.Value,
-        };
-        _validationEditDraft = _validationEditScreen switch
-        {
-            SkillSourcesScreen.AddRemoteUrl => _pendingRemoteUrl ?? Draft.Value,
-            SkillSourcesScreen.AddRemoteToken => Draft.Value,
-            SkillSourcesScreen.ChangeLocation => Draft.Value,
-            _ => Draft.Value,
-        };
-    }
-
-    private void ContinueAddLocalSymlinks()
-    {
-        _pendingLocalAllowSymlinks = SelectedRow.Value == 1;
-        var suggestedName = SuggestNameFromPath(_pendingLocalPath ?? "team-skills");
-        ShowTextScreen(SkillSourcesScreen.AddLocalName, MakeUniqueName(suggestedName));
     }
 
     internal SkillSourceCommitResult ValidateAddLocalSymlinksDraft()
@@ -1134,31 +982,6 @@ internal sealed class SkillSourcesConfigViewModel : ReactiveViewModel
         ContinueAddRemoteUrl();
     }
 
-    private void ContinueAddRemoteToken()
-    {
-        if (_editingAction == SkillSourceDetailAction.RotateToken)
-        {
-            SaveRotatedRemoteToken();
-            return;
-        }
-
-        var token = Draft.Value.Trim();
-        if (!TryValidateApiKeyDraft(token, out var error))
-        {
-            SetStatus(error, ConfigStatusTone.Error);
-            return;
-        }
-
-        if (string.IsNullOrWhiteSpace(token))
-        {
-            SetStatus("Bearer token is required when authentication is set to bearer token.", ConfigStatusTone.Error);
-            return;
-        }
-
-        _pendingRemoteApiKey = token;
-        ProbePendingRemoteThenReview();
-    }
-
     internal SkillSourceCommitResult ValidateAddRemoteTokenDraft(string value)
     {
         if (_editingAction == SkillSourceDetailAction.RotateToken)
@@ -1204,7 +1027,7 @@ internal sealed class SkillSourcesConfigViewModel : ReactiveViewModel
     //   Phase 2 (fingerprint matches, result present): ACT on the result here, on the loop thread —
     //           reveal the token field (RequiresAuth), advance to the name screen (success), or
     //           save-anyway to the name screen (a second Enter on a failure).
-    // Editing the URL or entering a token changes the fingerprint, which re-arms phase 1.
+    // A new URL changes the fingerprint and a config edit clears it; each re-arms phase 1.
     private void ProbePendingRemoteThenReview()
     {
         if (_pendingRemoteUrl is null)
@@ -1213,12 +1036,11 @@ internal sealed class SkillSourcesConfigViewModel : ReactiveViewModel
             return;
         }
 
-        var apiKey = _pendingRemoteAuthMode == SkillSourceAuthMode.BearerToken ? _pendingRemoteApiKey : null;
-        var fingerprint = $"{_pendingRemoteUrl}|{apiKey?.Length ?? 0}";
+        var fingerprint = _pendingRemoteUrl;
 
         if (_lastProbeFingerprint == fingerprint && _pendingRemoteProbeResult is { } done)
         {
-            // Phase 2: a completed probe for this exact URL/token — navigate on the loop thread.
+            // Phase 2: a completed probe for this exact URL — navigate on the loop thread.
             _pendingRemoteProbeResult = null;
 
             if (done.Success)
@@ -1227,10 +1049,9 @@ internal sealed class SkillSourcesConfigViewModel : ReactiveViewModel
                 return;
             }
 
-            // Probe-driven disclosure: a 401/403 with no bearer token means the server requires
-            // auth — reveal the token field rather than offering "save anyway". Entering a token
-            // changes the fingerprint, which re-arms the probe.
-            if (done.RequiresAuth && _pendingRemoteAuthMode != SkillSourceAuthMode.BearerToken)
+            // Probe-driven disclosure: a 401/403 means the server requires auth — reveal the
+            // token field rather than offering "save anyway".
+            if (done.RequiresAuth)
             {
                 _pendingRemoteAuthMode = SkillSourceAuthMode.BearerToken;
                 ShowTextScreen(SkillSourcesScreen.AddRemoteToken, string.Empty);
@@ -1250,13 +1071,13 @@ internal sealed class SkillSourcesConfigViewModel : ReactiveViewModel
             return;
         }
 
-        // Phase 1: a new URL/token — kick off the off-loop probe. The continuation is status-only EXCEPT it
+        // Phase 1: a new URL — kick off the off-loop probe. The continuation is status-only EXCEPT it
         // marshals the success advance onto the loop thread (navigation is never safe off-loop).
         _lastProbeFingerprint = fingerprint;
         _pendingRemoteProbeResult = null;
         StartBackgroundProbe(
             _pendingRemoteUrl,
-            apiKey,
+            apiKey: null,
             _pendingRemoteTimeoutSeconds,
             "Testing skill server…",
             r =>
@@ -1282,7 +1103,7 @@ internal sealed class SkillSourcesConfigViewModel : ReactiveViewModel
                 // Failures still pause for a deliberate keypress: a 401 needs the operator to add a bearer
                 // token, and an unreachable feed needs an explicit "save anyway" decision.
                 SetStatus(
-                    r.RequiresAuth && _pendingRemoteAuthMode != SkillSourceAuthMode.BearerToken
+                    r.RequiresAuth
                         ? $"{r.Message} Press Enter to add a bearer token."
                         : $"{r.Message} Press Enter to save anyway.",
                     ConfigStatusTone.Warning);
@@ -1290,14 +1111,14 @@ internal sealed class SkillSourcesConfigViewModel : ReactiveViewModel
     }
 
     // Loop-thread continuation of a successful add-server probe: advance to the name step. Re-checks that the
-    // operator did not edit the URL/token or leave the URL screen while the probe was in flight, so a stale
+    // operator did not edit the URL or leave the URL screen while the probe was in flight, so a stale
     // marshaled call can never hijack navigation. The phase-2 success branch above is the fallback for the
     // rare race where the operator presses Enter before this marshaled advance reaches the loop.
     private void AutoAdvanceAfterProbeSuccess(string fingerprint)
     {
-        // A probe is launched from either the URL screen or (after a 401) the token screen; advance only if
-        // still on one of those — if the operator backed out of the add flow, the marshaled call is stale.
-        if (Screen.Value is not (SkillSourcesScreen.AddRemoteUrl or SkillSourcesScreen.AddRemoteToken)
+        // The probe starts from the URL screen; advance only if still on it — if the operator backed out
+        // of the add flow, the marshaled call is stale.
+        if (Screen.Value != SkillSourcesScreen.AddRemoteUrl
             || _lastProbeFingerprint != fingerprint
             || _pendingRemoteProbeResult is not { Success: true }
             || _pendingRemoteUrl is null)
@@ -1560,23 +1381,6 @@ internal sealed class SkillSourcesConfigViewModel : ReactiveViewModel
         SaveRename();
     }
 
-    private void SaveLocationChange()
-    {
-        if (SelectedSource is not { } source)
-        {
-            ShowInventory();
-            return;
-        }
-
-        if (source.Kind == SkillSourceKind.LocalFolder)
-        {
-            SaveLocalPathChange(source);
-            return;
-        }
-
-        SaveRemoteUrlChange(source);
-    }
-
     internal SkillSourceCommitResult ValidateChangeLocationDraft(string value)
     {
         if (SelectedSource is not { } source)
@@ -1776,23 +1580,6 @@ internal sealed class SkillSourcesConfigViewModel : ReactiveViewModel
         _selectedKind = kind;
         _selectedName = name;
         ShowChoiceScreen(SkillSourcesScreen.RemoveConfirm, 0);
-    }
-
-    private void ActivateRemoveConfirm()
-    {
-        if (SelectedRow.Value == 0)
-        {
-            ShowDetail();
-            return;
-        }
-
-        if (_selectedKind is not { } kind || _selectedName is not { } name)
-        {
-            ShowInventory();
-            return;
-        }
-
-        RemoveSource(kind, name);
     }
 
     private void RemoveSource(SkillSourceKind kind, string name)
@@ -2107,7 +1894,6 @@ internal sealed class SkillSourcesConfigViewModel : ReactiveViewModel
         // Re-arm the add-remote review probe: a config edit invalidates any completed probe result.
         _lastProbeFingerprint = null;
         _pendingRemoteProbeResult = null;
-        ActiveValidationDialog.Value = null;
         ClearStatus();
         RequestRedraw();
     }
@@ -2137,7 +1923,6 @@ internal sealed class SkillSourcesConfigViewModel : ReactiveViewModel
         _lastProbeFingerprint = null;
         _pendingRemoteProbeResult = null;
         _editingAction = null;
-        ActiveValidationDialog.Value = null;
         Draft.Value = string.Empty;
     }
 

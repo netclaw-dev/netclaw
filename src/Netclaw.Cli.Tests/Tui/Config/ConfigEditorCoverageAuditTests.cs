@@ -373,9 +373,6 @@ public sealed class ConfigEditorCoverageAuditTests : IDisposable
         Assert.Contains("TryCommitCurrentAction(ConsoleKey.Spacebar)", source, StringComparison.Ordinal);
         Assert.Contains("ViewModel.CommitRemoveSourceAction", source, StringComparison.Ordinal);
         Assert.Contains("ViewModel.CommitAddRemoteToken", source, StringComparison.Ordinal);
-
-        // The probe-warning override dialog is still rendered via the shared dialog views.
-        Assert.Contains("NetclawValidationDialogViews", source, StringComparison.Ordinal);
     }
 
     [Fact]

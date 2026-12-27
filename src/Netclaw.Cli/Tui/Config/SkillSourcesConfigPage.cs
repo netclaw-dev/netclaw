@@ -16,8 +16,6 @@ namespace Netclaw.Cli.Tui.Config;
 internal sealed class SkillSourcesConfigPage : ReactivePage<SkillSourcesConfigViewModel>
 {
     private DynamicLayoutNode? _contentNode;
-    private SelectionListNode<string>? _validationDialogList;
-    private readonly CompositeDisposable _contentSubscriptions = [];
     private TextInputNode? _textInput;
     private SkillSourcesScreen? _textInputScreen;
     // Created once on entering AddLocalPath and reused across renders so the picker keeps its
@@ -53,7 +51,6 @@ internal sealed class SkillSourcesConfigPage : ReactivePage<SkillSourcesConfigVi
         ViewModel.SelectedRow.Subscribe(_ => _contentNode?.Invalidate()).DisposeWith(Subscriptions);
         ViewModel.Draft.Subscribe(_ => _contentNode?.Invalidate()).DisposeWith(Subscriptions);
         ViewModel.Version.Subscribe(_ => _contentNode?.Invalidate()).DisposeWith(Subscriptions);
-        ViewModel.ActiveValidationDialog.Subscribe(_ => _contentNode?.Invalidate()).DisposeWith(Subscriptions);
     }
 
     public override ILayoutNode BuildLayout()
@@ -71,12 +68,6 @@ internal sealed class SkillSourcesConfigPage : ReactivePage<SkillSourcesConfigVi
     {
         _contentNode = new DynamicLayoutNode(() =>
         {
-            _contentSubscriptions.Clear();
-            _validationDialogList = null;
-
-            if (ViewModel.ActiveValidationDialog.Value is { } dialog)
-                return BuildValidationDialog(dialog);
-
             return ViewModel.Screen.Value switch
             {
                 SkillSourcesScreen.Inventory => BuildInventory(),
@@ -127,20 +118,6 @@ internal sealed class SkillSourcesConfigPage : ReactivePage<SkillSourcesConfigVi
         });
 
         return _contentNode;
-    }
-
-    private ILayoutNode BuildValidationDialog(NetclawValidationDialogModel dialog)
-    {
-        _validationDialogList = NetclawValidationDialogViews.BuildActionList();
-        _validationDialogList.SelectionConfirmed
-            .Subscribe(selected =>
-            {
-                if (selected.Count > 0)
-                    HandleValidationDialogAction(NetclawValidationDialogViews.ParseAction(selected[0]));
-            })
-            .DisposeWith(_contentSubscriptions);
-
-        return NetclawValidationDialogViews.BuildWarningPanel(dialog, _validationDialogList);
     }
 
     private ILayoutNode BuildInventory()
@@ -302,13 +279,8 @@ internal sealed class SkillSourcesConfigPage : ReactivePage<SkillSourcesConfigVi
             .Height(1);
 
     private LayoutNode BuildKeyBindings()
-        => Observable.CombineLatest(
-                ViewModel.Screen,
-                ViewModel.ActiveValidationDialog,
-                (screen, dialog) => (ILayoutNode)NetclawTuiChrome.BuildKeyHintLine(
-                    dialog is not null
-                        ? " [↑/↓] Navigate  [Enter] Select  [Esc] Back to edit  [Ctrl+Q] Quit"
-                        : KeyHints(screen)))
+        => ViewModel.Screen
+            .Select(screen => (ILayoutNode)NetclawTuiChrome.BuildKeyHintLine(KeyHints(screen)))
             .AsLayout()
             .Height(1);
 
@@ -336,8 +308,7 @@ internal sealed class SkillSourcesConfigPage : ReactivePage<SkillSourcesConfigVi
 
         // On the AddLocalPath screen the directory picker (or its inline new-folder prompt) owns
         // every key; its events advance or back out of the flow.
-        if (ViewModel.Screen.Value == SkillSourcesScreen.AddLocalPath
-            && ViewModel.ActiveValidationDialog.Value is null)
+        if (ViewModel.Screen.Value == SkillSourcesScreen.AddLocalPath)
         {
             if (_namingNewFolder)
             {
@@ -361,19 +332,7 @@ internal sealed class SkillSourcesConfigPage : ReactivePage<SkillSourcesConfigVi
 
         if (keyInfo.Key == ConsoleKey.Escape)
         {
-            if (ViewModel.ActiveValidationDialog.Value is not null)
-            {
-                ViewModel.ReturnToValidationEdit();
-                return;
-            }
-
             ViewModel.GoBack();
-            return;
-        }
-
-        if (ViewModel.ActiveValidationDialog.Value is not null)
-        {
-            _validationDialogList?.HandleInput(keyInfo);
             return;
         }
 
@@ -395,10 +354,7 @@ internal sealed class SkillSourcesConfigPage : ReactivePage<SkillSourcesConfigVi
                 ViewModel.ActivateSelected();
                 return;
             case ConsoleKey.Spacebar:
-                if (TryCommitCurrentAction(ConsoleKey.Spacebar))
-                    return;
-
-                ViewModel.ToggleSelected();
+                TryCommitCurrentAction(ConsoleKey.Spacebar);
                 return;
             case ConsoleKey.Delete:
                 ViewModel.DeleteSelected();
@@ -544,9 +500,6 @@ internal sealed class SkillSourcesConfigPage : ReactivePage<SkillSourcesConfigVi
         var draft = ViewModel.Draft.Value;
         switch (ViewModel.Screen.Value)
         {
-            case SkillSourcesScreen.AddLocalPath:
-                ViewModel.CommitAddLocalPath(draft);
-                break;
             case SkillSourcesScreen.AddLocalName:
                 ViewModel.CommitAddLocalName(draft);
                 break;
@@ -570,8 +523,8 @@ internal sealed class SkillSourcesConfigPage : ReactivePage<SkillSourcesConfigVi
 
     private bool TryCommitCurrentAction(ConsoleKey key)
     {
-        // Choice/picker screens commit on Enter through the view model's structural-then-probe
-        // commit methods so a failing probe raises the override dialog (the former picker path).
+        // A choice screen commits on Enter through the commit method of the view model, so that
+        // the structural check runs before the choice is stored.
         if (key == ConsoleKey.Enter)
         {
             switch (ViewModel.Screen.Value)
@@ -624,31 +577,6 @@ internal sealed class SkillSourcesConfigPage : ReactivePage<SkillSourcesConfigVi
         }
 
         return false;
-    }
-
-    private void HandleValidationDialogAction(NetclawValidationDialogAction action)
-    {
-        switch (action)
-        {
-            case NetclawValidationDialogAction.RetryValidation:
-                ViewModel.DismissValidationDialog();
-                RetryCurrentCommit();
-                break;
-            case NetclawValidationDialogAction.BackToEdit:
-                ViewModel.ReturnToValidationEdit();
-                break;
-            case NetclawValidationDialogAction.SaveAnyway:
-                ViewModel.SaveCurrentDraftAnyway();
-                break;
-        }
-    }
-
-    private void RetryCurrentCommit()
-    {
-        // Re-run the same commit that raised the override dialog so the probe fires again.
-        // The dialog is only raised over text screens (token / location), so retrying the
-        // current text-screen commit re-fires the reachability probe.
-        CommitCurrentTextScreen();
     }
 
     private TextInputNode EnsureTextInputForCurrentScreen()
