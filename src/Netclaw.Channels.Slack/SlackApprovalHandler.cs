@@ -70,6 +70,12 @@ public sealed class SlackApprovalHandler : IAsyncBlockActionHandler
             return respond();
         }
 
+        _logger.LogInformation(
+            "Slack approval button click callId={CallId} optionKey={OptionKey} senderId={SenderId}",
+            callId,
+            selectedKey,
+            senderId);
+
         _channel.HandleApprovalResponse(
             new SlackChannelId(channelId),
             new SlackThreadTs(threadTs),

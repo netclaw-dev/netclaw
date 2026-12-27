@@ -203,10 +203,10 @@ public sealed class ApprovalRehydrationTests : LlmSessionTestBase
         Assert.Equal(0, _toolExecutor.SuccessfulExecutions);
     }
 
-    // Control for the test above. An answer for a call that never existed, sent during a live wait, still
-    // tells the operator that the prompt expired.
+    // Control for the test above. An answer for a call that never existed, sent during a live wait, does not
+    // claim an earlier answer. It gives the count of the open requests.
     [Fact]
-    public async Task Answer_for_a_call_that_never_existed_during_a_live_wait_still_gets_the_expired_notice()
+    public async Task Answer_for_a_call_that_never_existed_during_a_live_wait_gets_the_open_count_notice()
     {
         _toolExecutor.GatedTools.Add("shell_execute");
         _fakeChatClient.ToolCallsOnFirstCall =
@@ -228,7 +228,7 @@ public sealed class ApprovalRehydrationTests : LlmSessionTestBase
         var notices = await DrainTextAsync(subscriber);
 
         Assert.IsType<CommandNack>(reply);
-        Assert.Contains(notices, text => text.Contains("approval prompt has expired", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains("That button does not match an open approval request. 1 approval request of this session is still open. Use a button of an open prompt.", notices);
         Assert.Equal(0, _toolExecutor.SuccessfulExecutions);
 
         var denied = await sessionManager.Ask<ISessionResponse>(

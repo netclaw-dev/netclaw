@@ -337,11 +337,11 @@ public sealed class ChildOwnerActorSpecs(ITestOutputHelper output) : LlmSessionT
     }
 
     /// <summary>
-    /// Control for the test above. An answer for a call that never existed still tells the operator that the
-    /// prompt expired, and it grants nothing. A real prompt stays open, so the session is in a live wait.
+    /// Control for the test above. An answer for a call that never existed grants nothing. A real prompt stays
+    /// open, so the notice gives the count of the open requests and does not say that the prompt expired.
     /// </summary>
     [Fact]
-    public async Task Answer_for_a_call_that_never_existed_still_gets_the_expired_notice()
+    public async Task Answer_for_a_call_that_never_existed_gets_the_open_count_notice()
     {
         // Arrange
         var sessionId = new SessionId("child-owner/unknown-answer");
@@ -364,7 +364,7 @@ public sealed class ChildOwnerActorSpecs(ITestOutputHelper output) : LlmSessionT
             var notices = outputs.OfType<TextOutput>().Select(item => item.Text).ToArray();
             _output.WriteLine($"unknown call reply={reply.GetType().Name}; text outputs=[{string.Join(" | ", notices)}]");
             Assert.IsType<CommandNack>(reply);
-            Assert.Contains(notices, text => text.Contains("approval prompt has expired", StringComparison.OrdinalIgnoreCase));
+            Assert.Contains("That button does not match an open approval request. 1 approval request of this session is still open. Use a button of an open prompt.", notices);
             Assert.Empty(_tool.Contexts);
             Assert.IsType<CommandAck>(await AnswerAsync(sessionId, approval.CallId, ApprovalOptionKeys.Deny, "alice"));
         }

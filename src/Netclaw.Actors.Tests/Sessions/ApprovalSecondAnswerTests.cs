@@ -123,8 +123,9 @@ public sealed class ApprovalSecondAnswerTests : LlmSessionTestBase
         Assert.Equal(0, _toolExecutor.SuccessfulExecutions);
     }
 
-    // Control. A call ID that never existed has no answer to point at. The prompt is gone for the operator,
-    // so the expired notice and reason stay. The cases cover a live wait, an ended turn, and a restart.
+    // Control. A call ID that never existed has no answer to point at. The reason stays "expired" in each case.
+    // The notice says "expired" only when no request is open. A live wait holds one open request, so the notice
+    // gives that count. The cases cover a live wait, an ended turn, and a restart.
     [Theory]
     [InlineData(AnswerPhase.LiveWait)]
     [InlineData(AnswerPhase.AfterTurn)]
@@ -147,7 +148,16 @@ public sealed class ApprovalSecondAnswerTests : LlmSessionTestBase
 
         var nack = Assert.IsType<CommandNack>(reply);
         Assert.Equal(ApprovalNackReasons.PromptExpired, nack.Reason);
-        Assert.Contains(notices, text => text.Contains(ExpiredText, StringComparison.OrdinalIgnoreCase));
+        if (phase == AnswerPhase.LiveWait)
+        {
+            Assert.Contains("That button does not match an open approval request. 1 approval request of this session is still open. Use a button of an open prompt.", notices);
+            Assert.DoesNotContain(notices, text => text.Contains("expired", StringComparison.OrdinalIgnoreCase));
+        }
+        else
+        {
+            Assert.Contains(notices, text => text.Contains(ExpiredText, StringComparison.OrdinalIgnoreCase));
+        }
+
         Assert.DoesNotContain(notices, text => text.Contains(AlreadyAnsweredText, StringComparison.Ordinal));
         Assert.Equal(0, _toolExecutor.SuccessfulExecutions);
 

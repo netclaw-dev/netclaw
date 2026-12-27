@@ -53,13 +53,54 @@ public sealed class ChildConsentPauseSpecs(ITestOutputHelper output) : ChildCons
         // Assert
         var aliceText = ParentToolResult("spawn-alice-more") ?? string.Empty;
         Assert.Contains("spawn_agent is paused. 2 child consent requests of this session wait for the operator.", aliceText, StringComparison.Ordinal);
-        Assert.Contains($"Yours: {alice.Run.RunId.Value}.", aliceText, StringComparison.Ordinal);
+        Assert.Contains($"Yours: {alice.Run.RunId.Value}. This turn can cancel each with check_agent_run and Cancel=true, or the person can answer the prompts.", aliceText, StringComparison.Ordinal);
+        Assert.Contains("Not yours: 1 request. This turn cannot cancel its run.", aliceText, StringComparison.Ordinal);
         Assert.DoesNotContain(bob.Run.RunId.Value, aliceText, StringComparison.Ordinal);
         var bobText = ParentToolResult("spawn-bob-more") ?? string.Empty;
         Assert.Contains($"Yours: {bob.Run.RunId.Value}.", bobText, StringComparison.Ordinal);
         Assert.DoesNotContain(alice.Run.RunId.Value, bobText, StringComparison.Ordinal);
         Assert.Equal(2, Accepted(journal, sessionId).Count);
         Assert.Equal(2, Directory.GetDirectories(runsRoot).Length);
+    }
+
+    /// <summary>
+    /// A click that matches no open request, while two child requests are open. The notice gives the true count and
+    /// does not say that the prompt expired. The nack reason does not change.
+    /// Planted bug: the person reads that the session moved on, and stops the search for the buttons that work.
+    /// </summary>
+    [Fact]
+    public async Task An_unmatched_click_while_child_requests_are_open_gives_the_open_count()
+    {
+        // Arrange
+        var sessionId = new SessionId("consent/unmatched-click");
+        var journal = await JournalAsync();
+        ScriptParent();
+        ScriptChildren();
+        var subscriber = await JoinAsync(sessionId);
+        var (alice, aliceGate) = await StartConsentChildAsync(sessionId, subscriber, Operator(Alice), "ask-alice");
+        var (bob, bobGate) = await StartConsentChildAsync(sessionId, subscriber, Operator(Bob), "ask-bob");
+        aliceGate.TrySetResult();
+        await FishChildPromptAsync(subscriber, alice.Run.RunId);
+        bobGate.TrySetResult();
+        await FishChildPromptAsync(subscriber, bob.Run.RunId);
+        await SettleAfterRequestAsync(journal, sessionId, bob);
+
+        // Act
+        var reply = await AskManagerAsync<ISessionResponse>(new ToolInteractionResponse
+        {
+            SessionId = sessionId,
+            CallId = new ToolCallId("never-existed"),
+            SelectedKey = new ApprovalOptionKey(ApprovalOptionKeys.ApproveOnce),
+            SenderId = new SenderId(Alice)
+        });
+
+        // Assert
+        Assert.Equal(ApprovalNackReasons.PromptExpired, Assert.IsType<CommandNack>(reply).Reason);
+        var notice = await subscriber.FishForMessageAsync<TextOutput>(
+            text => text.Text.Contains("approval", StringComparison.Ordinal), Deadline, cancellationToken: Cancellation);
+        Assert.Equal(
+            "That button does not match an open approval request. 2 approval requests of this session are still open. Use a button of an open prompt.",
+            notice.Text);
     }
 
     /// <summary>

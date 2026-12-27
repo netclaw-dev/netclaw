@@ -426,9 +426,21 @@ public sealed partial class LlmSessionActor
         var count = open.Count == 1
             ? "1 child consent request of this session waits for the operator."
             : $"{open.Count} child consent requests of this session wait for the operator.";
-        var owned = yours.Length == 0 ? "None of them is yours." : $"Yours: {string.Join(", ", yours)}.";
-        return $"spawn_agent is paused. {count}\n{owned} Ask the operator to answer the prompts, or to cancel a child.\n"
-               + "A notice arrives when all requests close.";
+        var owned = yours.Length == 0
+            ? string.Empty
+            : $"Yours: {string.Join(", ", yours)}. This turn can cancel each with check_agent_run and Cancel=true, "
+              + "or the person can answer the prompts.\n";
+        // The refusal text does not name the runs of another requester. It gives only the count of their requests.
+        var otherCount = open.Count(request => !yours.Contains(request.SourceChildRunId!.Value.Value));
+        var others = otherCount switch
+        {
+            0 => string.Empty,
+            1 => "Not yours: 1 request. This turn cannot cancel its run. The person who can answer the prompt must use "
+                 + "a button of the open prompt. \"Deny\" closes the request.\n",
+            _ => $"Not yours: {otherCount} requests. This turn cannot cancel their runs. The person who can answer each "
+                 + "prompt must use a button of that prompt. \"Deny\" closes the request.\n"
+        };
+        return $"spawn_agent is paused. {count}\n{owned}{others}A notice arrives when all requests close.";
     }
 
     // Start idempotency: a repeated start key names the same request only under the same full turn authority.
