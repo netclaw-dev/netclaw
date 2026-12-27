@@ -616,9 +616,19 @@ public sealed record ReminderInfo(
 internal sealed record ReminderExecutionCompleted(
     Guid ExecutionId,
     ReminderId Id,
-    bool Success,
-    HistoryRecord History,
-    string? ErrorMessage = null) : INoSerializationVerificationNeeded;
+    ReminderRunOutcome Outcome,
+    DateTimeOffset FiredAt,
+    long DurationMs,
+    string SessionId) : INoSerializationVerificationNeeded
+{
+    /// <summary>The history row of the run. It comes from <see cref="Outcome"/>, so the two cannot disagree.</summary>
+    public HistoryRecord History => Outcome switch
+    {
+        ReminderRunOutcome.Succeeded => new HistoryRecord(FiredAt, Success: true, DurationMs, SessionId, ErrorMessage: null),
+        ReminderRunOutcome.Denied denied => new HistoryRecord(FiredAt, Success: false, DurationMs, SessionId, denied.Reason, ToolDenied: true),
+        ReminderRunOutcome.Failed failed => new HistoryRecord(FiredAt, Success: false, DurationMs, SessionId, failed.Reason),
+    };
+}
 
 internal sealed record ReminderExecutionAccepted(Guid ExecutionId) : INoSerializationVerificationNeeded;
 

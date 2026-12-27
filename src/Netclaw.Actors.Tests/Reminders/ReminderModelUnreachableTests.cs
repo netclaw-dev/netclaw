@@ -100,9 +100,9 @@ public sealed class ReminderModelUnreachableTests : LlmSessionTestBase
                     TimeSpan.FromSeconds(30),
                     cancellationToken: TestContext.Current.CancellationToken);
 
-                Assert.False(completed.Success);
+                var failed = Assert.IsType<ReminderRunOutcome.Failed>(completed.Outcome);
                 Assert.False(completed.History.Success);
-                Assert.False(string.IsNullOrWhiteSpace(completed.ErrorMessage));
+                Assert.False(string.IsNullOrWhiteSpace(failed.Reason));
             }, cancellationToken: TestContext.Current.CancellationToken);
     }
 
@@ -119,7 +119,7 @@ public sealed class ReminderModelUnreachableTests : LlmSessionTestBase
             TimeSpan.FromSeconds(30),
             cancellationToken: TestContext.Current.CancellationToken);
 
-        Assert.True(completed.Success, completed.ErrorMessage);
+        Assert.Equal(new ReminderRunOutcome.Succeeded(), completed.Outcome);
         Assert.True(completed.History.Success);
     }
 

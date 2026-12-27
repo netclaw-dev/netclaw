@@ -228,8 +228,7 @@ public sealed class ReminderExecutionMutationTests : IAsyncLifetime
         Assert.Equal(started.Execution, terminated);
         Assert.Equal(executionId, outcome.ExecutionId);
         Assert.Equal(_id, outcome.Id);
-        Assert.True(outcome.Success);
-        Assert.Null(outcome.ErrorMessage);
+        Assert.Equal(new ReminderRunOutcome.Succeeded(), outcome.Outcome);
         Assert.Equal(expectedKey, input.ReminderId);
         Assert.NotNull(input.AckTarget);
     }
@@ -249,9 +248,9 @@ public sealed class ReminderExecutionMutationTests : IAsyncLifetime
     private async Task CompleteAsync(Guid executionId, bool success)
     {
         var reply = await _barrier.Ask<BarrierReply>(new ReminderExecutionCompleted(
-            executionId, _id, success,
-            new HistoryRecord(_now, success, 10, $"reminder/{executionId:N}", success ? null : "probe failure"),
-            success ? null : "probe failure"), ReadyTimeout);
+            executionId, _id,
+            success ? new ReminderRunOutcome.Succeeded() : new ReminderRunOutcome.Failed("probe failure"),
+            _now, DurationMs: 10, SessionId: $"reminder/{executionId:N}"), ReadyTimeout);
         Assert.Equal(executionId, reply.Accepted?.ExecutionId);
     }
 
