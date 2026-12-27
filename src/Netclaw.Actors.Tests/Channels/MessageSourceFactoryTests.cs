@@ -123,7 +123,6 @@ public sealed class MessageSourceFactoryTests : TestKit
 
         Assert.Equal(defaultTarget, result.DefaultDeliveryTarget);
         Assert.Equal(requestedTarget, result.RequestedDeliveryTarget);
-        Assert.Equal(requestedTarget, result.EffectiveDeliveryTarget);
     }
 
     [Fact]

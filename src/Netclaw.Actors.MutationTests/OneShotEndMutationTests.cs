@@ -253,9 +253,9 @@ public sealed class OneShotEndMutationTests : IAsyncLifetime
     private async Task CompleteAsync(Guid executionId, bool success)
     {
         var reply = await _barrier.Ask<BarrierReply>(new ReminderExecutionCompleted(
-            executionId, _id, success,
-            new HistoryRecord(DateTimeOffset.UtcNow, success, 10, $"reminder/{executionId:N}", success ? null : "probe failure"),
-            success ? null : "probe failure"), ReplyTimeout);
+            executionId, _id,
+            success ? new ReminderRunOutcome.Succeeded() : new ReminderRunOutcome.Failed("probe failure"),
+            DateTimeOffset.UtcNow, DurationMs: 10, SessionId: $"reminder/{executionId:N}"), ReplyTimeout);
         Assert.Equal(executionId, reply.Accepted?.ExecutionId);
     }
 

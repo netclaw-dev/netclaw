@@ -60,13 +60,4 @@ public sealed class FilenameSanitizerTests
         Assert.True(result.Length <= 255);
         Assert.EndsWith(".png", result, StringComparison.OrdinalIgnoreCase);
     }
-
-    [Theory]
-    [InlineData("photo.png", false)]
-    [InlineData("malware.exe.png", true)]
-    [InlineData("README", false)]
-    public void HasSuspiciousDoubleExtension_ClassifiesCorrectly(string filename, bool expected)
-    {
-        Assert.Equal(expected, FilenameSanitizer.HasSuspiciousDoubleExtension(filename));
-    }
 }

@@ -75,9 +75,6 @@ public sealed class DiscordSessionBindingContractTests(ITestOutputHelper output)
         => new DiscordThreadInbound(
             SessionId: new SessionId("ignored"),
             ChannelId: new DiscordChannelId("ch-test"),
-            ReplyChannelId: new DiscordReplyChannelId("reply-test"),
-            ThreadOrMessageId: new DiscordThreadOrMessageId("thread-test"),
-            RootMessageId: null,
             EventId: new DiscordEventId($"evt-{Guid.NewGuid():N}"),
             SenderId: new DiscordUserId(senderId),
             Audience: TrustAudience.Team,
@@ -265,9 +262,6 @@ public sealed class DiscordSessionBindingContractTests(ITestOutputHelper output)
         return new DiscordThreadInbound(
             SessionId: new SessionId("ignored"),
             ChannelId: new DiscordChannelId("ch-test"),
-            ReplyChannelId: new DiscordReplyChannelId("reply-test"),
-            ThreadOrMessageId: new DiscordThreadOrMessageId("thread-test"),
-            RootMessageId: null,
             EventId: new DiscordEventId(snowflake.ToString()),
             SenderId: new DiscordUserId(senderId),
             Audience: TrustAudience.Team,
@@ -547,9 +541,6 @@ public sealed class DiscordSessionBindingContractTests(ITestOutputHelper output)
         => new(
             SessionId: new SessionId("ignored"),
             ChannelId: new DiscordChannelId("ch-test"),
-            ReplyChannelId: new DiscordReplyChannelId("reply-test"),
-            ThreadOrMessageId: new DiscordThreadOrMessageId("thread-test"),
-            RootMessageId: null,
             EventId: new DiscordEventId(eventId),
             SenderId: new DiscordUserId(senderId),
             Audience: TrustAudience.Team,

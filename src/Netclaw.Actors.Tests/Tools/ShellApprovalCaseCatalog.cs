@@ -3803,9 +3803,6 @@ public static class ShellApprovalCases
     private static readonly FrozenDictionary<string, ShellApprovalCase> CasesById =
         All.ToFrozenDictionary(testCase => testCase.Id, StringComparer.Ordinal);
 
-    public static IEnumerable<TheoryDataRow<string>> Rows => All.Select(testCase =>
-        CreateRow(testCase));
-
     public static IEnumerable<TheoryDataRow<string>> BashRows => All
         .Where(testCase => testCase.Invocation.Host is
             ShellApprovalHost.Bash or ShellApprovalHost.Bash52)

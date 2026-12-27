@@ -123,30 +123,6 @@ public static class AnchorNameMatcher
     }
 
     /// <summary>
-    /// Find all existing anchor names that fuzzy-match the proposed name.
-    /// </summary>
-    public static IReadOnlyList<string> FindFuzzyMatches(
-        string proposedName,
-        IReadOnlyList<string> existingNames)
-    {
-        var proposedTokens = Tokenize(proposedName);
-        if (proposedTokens.Length == 0)
-            return [];
-
-        var matches = new List<string>();
-        foreach (var existing in existingNames)
-        {
-            var existingTokens = Tokenize(existing);
-            if (IsFuzzyMatch(proposedTokens, existingTokens))
-            {
-                matches.Add(existing);
-            }
-        }
-
-        return matches;
-    }
-
-    /// <summary>
     /// Compute token-level Jaccard similarity between two content strings.
     /// Tokens are whitespace-split, lowered words.
     /// </summary>

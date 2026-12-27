@@ -177,21 +177,16 @@ public sealed class EffectiveAudienceRunScopeTests : LlmSessionTestBase
         var subscriber = CreateTestProbe();
         var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         await JoinSessionAsync(sessionManager, subscriber, sessionId, OutputFilter.Full);
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
+        await SendAsync(sessionId, content, new MessageSource
         {
-            SessionId = sessionId,
-            Content = content,
-            Source = new MessageSource
-            {
-                ChannelType = ChannelType.SignalR,
-                SenderId = new SenderId("operator-1"),
-                Audience = audience,
-                Boundary = SecurityPolicyDefaults.ResolveBoundaryFromAudience(audience),
-                Principal = PrincipalClassification.Operator,
-                Provenance = new SourceProvenance(TransportAuthenticity.LocalProcess, PayloadTaint.Trusted),
-                ReceivedAt = new DateTimeOffset(2026, 10, 22, 12, 0, 0, TimeSpan.Zero)
-            }
-        }, TimeSpan.FromSeconds(5), ct);
+            ChannelType = ChannelType.SignalR,
+            SenderId = new SenderId("operator-1"),
+            Audience = audience,
+            Boundary = SecurityPolicyDefaults.ResolveBoundaryFromAudience(audience),
+            Principal = PrincipalClassification.Operator,
+            Provenance = new SourceProvenance(TransportAuthenticity.LocalProcess, PayloadTaint.Trusted),
+            ReceivedAt = new DateTimeOffset(2026, 10, 22, 12, 0, 0, TimeSpan.Zero)
+        });
 
         bool childStarted = false, childDone = false, turnDone = false, spawnRefused = false;
         while (!turnDone || childStarted != childDone)
@@ -279,9 +274,6 @@ public sealed class EffectiveAudienceRunScopeTests : LlmSessionTestBase
         public System.Text.Json.JsonElement ParameterSchema => default;
 
         public AITool ToAITool() => AIFunctionFactory.Create(() => "ok", name: Name, description: Description);
-
-        public Task<string> ExecuteAsync(IDictionary<string, object?>? arguments, CancellationToken ct = default)
-            => throw new InvalidOperationException("The probe needs a run scope.");
 
         public Task<string> ExecuteAsync(IDictionary<string, object?>? arguments, ToolInvocationContext context, CancellationToken ct = default)
         {

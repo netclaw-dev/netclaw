@@ -19,7 +19,8 @@ assert_field '.Security.DeploymentPosture' 'Team' "$config_json" || :
 assert_field '.Security.ShellExecutionMode' 'Off' "$config_json" || :
 assert_field '.Security.StrictDefaults' 'true' "$config_json" || :
 assert_field '.Tools.ShellMode' 'Off' "$config_json" || :
-assert_field '.Tools.AudienceProfiles.Team.AllowedTools | index("web_search") != null' 'true' "$config_json" || :
+# The daemon computes the profiles from the posture, so a posture change stores none.
+assert_field '(.Tools | has("AudienceProfiles"))' 'false' "$config_json" || :
 
 if (( assert_fail )); then
   printf -- '--- netclaw.json contents ---\n%s\n' "$config_json" >&2

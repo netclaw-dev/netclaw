@@ -312,8 +312,6 @@ public abstract class ChildParkTestBase(ITestOutputHelper output) : ChildConsent
         public string GrantCategory => "builtin";
         public JsonElement ParameterSchema => default;
         public AITool ToAITool() => AIFunctionFactory.Create(() => "sibling done", Name, Description);
-        public Task<string> ExecuteAsync(IDictionary<string, object?>? arguments, CancellationToken ct = default)
-            => throw new InvalidOperationException("This test requires invocation authority.");
         public Task HoldNext() => (_entered = NewGate(), _release = _held = NewGate()).Item1.Task;
         public void Release() => _held?.TrySetResult();
 

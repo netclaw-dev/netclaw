@@ -20,7 +20,6 @@ public sealed class ChannelPickerStepView : IWizardStepView
     private ChannelPickerStepViewModel? _vm;
     private StepViewCallbacks? _callbacks;
 
-    public string StepId => WizardStepIds.ChannelPicker;
     public bool ManagesOwnFocusState => true;
     public bool CapturesInput => IsInPickerMode;
 

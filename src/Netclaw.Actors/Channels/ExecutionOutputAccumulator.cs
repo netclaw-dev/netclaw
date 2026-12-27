@@ -93,6 +93,7 @@ public sealed class ExecutionOutputAccumulator
         _notifyAttempted = false;
         _notifyFailed = false;
         _notifyFailureDetail = null;
+        NotifyDenied = false;
         _firstDeniedCall = null;
         LastErrorMessage = null;
         LastErrorCause = null;
@@ -108,6 +109,12 @@ public sealed class ExecutionOutputAccumulator
     /// Whether the most recent notification attempt failed.
     /// </summary>
     public bool NotifyFailed => _notifyFailed;
+
+    /// <summary>
+    /// Whether authorization denied the most recent notification attempt. <see cref="NotifyFailed"/> is
+    /// then also <c>true</c>. A retry of the run cannot help, because the denial is deterministic.
+    /// </summary>
+    public bool NotifyDenied { get; private set; }
 
     /// <summary>
     /// What the first denied tool call of this execution was told, or <c>null</c> when no
@@ -197,19 +204,20 @@ public sealed class ExecutionOutputAccumulator
         if (!string.Equals(toolResult.ToolName.Value, _notificationToolName.Value, StringComparison.Ordinal))
             return;
 
+        // A refused repeat did not run, so the result of the earlier call stays: a failure is still a failure,
+        // and a sent message is still sent. With no earlier result, the refusal below is a failed attempt.
+        if (_notifyAttempted && toolResult.FailureCode == ToolResultOutput.RepeatRefusedFailureCode)
+            return;
+
         _notifyAttempted = true;
 
+        // A failure code says that the call did not run, so nothing was sent. A call that ran has no code:
+        // the channel clients report a failed send only in the result text.
         var result = toolResult.Result?.Trim() ?? string.Empty;
-        if (result.StartsWith("Error", StringComparison.OrdinalIgnoreCase))
-        {
-            _notifyFailed = true;
-            _notifyFailureDetail = result;
-            _onNotifyTracked?.Invoke(toolResult.ToolName.Value, toolResult.CallId.Value, false);
-            return;
-        }
-
-        _notifyFailed = false;
-        _notifyFailureDetail = null;
-        _onNotifyTracked?.Invoke(toolResult.ToolName.Value, toolResult.CallId.Value, true);
+        _notifyFailed = toolResult.FailureCode is not null
+            || result.StartsWith("Error", StringComparison.OrdinalIgnoreCase);
+        _notifyFailureDetail = _notifyFailed ? result : null;
+        NotifyDenied = toolResult.FailureCode == ToolResultOutput.AccessDeniedFailureCode;
+        _onNotifyTracked?.Invoke(toolResult.ToolName.Value, toolResult.CallId.Value, !_notifyFailed);
     }
 }

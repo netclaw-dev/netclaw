@@ -37,6 +37,8 @@
     <None Include="../Netclaw.Embeddings.Tests/Fixtures/*.txt" Link="Fixtures/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <!-- netclaw init output before init stopped writing audience profiles (InitOutputEquivalenceTests). -->
     <None Include="Tui/Wizard/InitOutput/*.json" CopyToOutputDirectory="PreserveNewest" />
+    <!-- What each made-up config of EffectiveConfigReportTests allows. -->
+    <None Include="Config/AccessReport.expected.txt" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

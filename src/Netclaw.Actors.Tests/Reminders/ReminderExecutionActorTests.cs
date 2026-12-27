@@ -68,10 +68,10 @@ public class ReminderExecutionActorTests : TestKit, IAsyncDisposable
 
         var completed = await probe.ExpectMsgAsync<ReminderExecutionCompleted>(TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
 
-        Assert.False(completed.Success);
+        var failed = Assert.IsType<ReminderRunOutcome.Failed>(completed.Outcome);
         Assert.Equal("fail-test", completed.Id.Value);
         // Error message is the outer exception message
-        Assert.Equal("outer failure", completed.ErrorMessage);
+        Assert.Equal("outer failure", failed.Reason);
     }
 
     [Fact]
@@ -106,30 +106,6 @@ public class ReminderExecutionActorTests : TestKit, IAsyncDisposable
             TimeSpan.FromSeconds(5),
             cancellationToken: TestContext.Current.CancellationToken);
     }
-
-    [Fact]
-    public async Task Execution_failure_with_inner_exception_propagates_outer_message()
-    {
-        // Verifies the inner exception is present in the exception chain logged.
-        // The ReportAndStop uses ex.Message (outer), while the log uses ex.ToString()
-        // which includes the full exception chain including inner exceptions.
-        var innerException = new IOException("disk read failed");
-        var outerException = new InvalidOperationException("pipeline initialization failed", innerException);
-        var failingPipeline = new FailingSessionPipeline(outerException);
-        var definition = CreateDefinition("inner-ex-test");
-
-        var probe = CreateTestProbe();
-        Sys.ActorOf(
-            Props.Create(() => new ParentProxy(probe.Ref, definition, failingPipeline, _historyStore)),
-            "exec-parent-2");
-
-        var completed = await probe.ExpectMsgAsync<ReminderExecutionCompleted>(TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
-
-        Assert.False(completed.Success);
-        // Outer message is the protocol-level error; inner is in the log via ex.ToString()
-        Assert.Equal("pipeline initialization failed", completed.ErrorMessage);
-    }
-
     [Fact]
     public async Task Execution_fails_when_notification_tool_returns_error()
     {
@@ -153,10 +129,11 @@ public class ReminderExecutionActorTests : TestKit, IAsyncDisposable
 
         var completed = await probe.ExpectMsgAsync<ReminderExecutionCompleted>(TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
 
-        Assert.False(completed.Success);
+        var failed = Assert.IsType<ReminderRunOutcome.Failed>(completed.Outcome);
         Assert.Equal("notify-fail-test", completed.Id.Value);
-        Assert.Contains("'text' parameter is required", completed.ErrorMessage);
+        Assert.Contains("'text' parameter is required", failed.Reason);
     }
+
 
     [Fact]
     public async Task Reminder_origin_current_session_preserves_session_authority_and_occurrence_key()
@@ -210,7 +187,7 @@ public class ReminderExecutionActorTests : TestKit, IAsyncDisposable
         Assert.Equal(new SourceKind("reminder"), input.Provenance.SourceKind);
         Assert.Equal(occurrenceKey.Value, input.MessageId);
         Assert.Equal(occurrenceKey, input.ReminderId);
-        Assert.True(completed.Success, completed.ErrorMessage);
+        Assert.Equal(new ReminderRunOutcome.Succeeded(), completed.Outcome);
         Assert.Equal(sessionId.Value, completed.History.SessionId);
     }
 
@@ -281,11 +258,11 @@ public class ReminderExecutionActorTests : TestKit, IAsyncDisposable
             TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
 
         // Assert
-        Assert.Equal(recoveryNoise, completed.Success);
-        if (recoveryNoise)
-            Assert.Null(completed.ErrorMessage);
-        else
-            Assert.Equal("The resumed turn failed.", completed.ErrorMessage);
+        Assert.Equal(
+            recoveryNoise
+                ? new ReminderRunOutcome.Succeeded()
+                : new ReminderRunOutcome.Failed("The resumed turn failed."),
+            completed.Outcome);
     }
 
     [Fact]
@@ -317,8 +294,8 @@ public class ReminderExecutionActorTests : TestKit, IAsyncDisposable
             TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
 
         // Assert
-        Assert.False(completed.Success);
-        Assert.Contains("recovery rejected", completed.ErrorMessage);
+        var failed = Assert.IsType<ReminderRunOutcome.Failed>(completed.Outcome);
+        Assert.Contains("recovery rejected", failed.Reason);
         Assert.Equal(sessionId.Value, completed.History.SessionId);
     }
 
@@ -348,181 +325,11 @@ public class ReminderExecutionActorTests : TestKit, IAsyncDisposable
         var completed = await probe.ExpectMsgAsync<ReminderExecutionCompleted>(TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
 
         // Settled as a completed run (acked, not retried), recorded as denied rather than ok.
-        Assert.True(completed.Success);
+        var denied = Assert.IsType<ReminderRunOutcome.Denied>(completed.Outcome);
+        Assert.Contains("Tool call denied (shell_execute)", denied.Reason);
         Assert.False(completed.History.Success);
         Assert.True(completed.History.ToolDenied);
         Assert.Equal("denied", completed.History.Status);
-        Assert.Contains("Tool call denied (shell_execute)", completed.ErrorMessage);
-    }
-
-    [Fact]
-    public async Task Execution_that_recovers_after_a_denied_call_is_still_marked_denied()
-    {
-        // The rule: any denied tool call marks the run, even when the model finished the task another way.
-        var pipeline = new ScriptedSessionPipeline(sessionId =>
-        [
-            new ToolResultOutput
-            {
-                SessionId = sessionId,
-                CallId = new Netclaw.Tools.ToolCallId("call-d"),
-                ToolName = new Netclaw.Tools.ToolName("shell_execute"),
-                Result = "Tool access denied: approval_required_unattended",
-                FailureCode = ToolResultOutput.AccessDeniedFailureCode
-            },
-            new ToolResultOutput
-            {
-                SessionId = sessionId,
-                CallId = new Netclaw.Tools.ToolCallId("call-ok"),
-                ToolName = new Netclaw.Tools.ToolName("send_channel_message"),
-                Result = "Message sent to channel C1. Thread: C1/1234567890.000001"
-            },
-            new TurnCompleted { SessionId = sessionId, TurnNumber = new Netclaw.Actors.Protocol.TurnNumber(1), OpenChildRunIds = [] }
-        ]);
-
-        var definition = CreateDefinition("denied-then-recovered");
-        var probe = CreateTestProbe();
-        Sys.ActorOf(
-            Props.Create(() => new ParentProxy(probe.Ref, definition, pipeline, _historyStore)),
-            "exec-denied-recovered");
-
-        var completed = await probe.ExpectMsgAsync<ReminderExecutionCompleted>(TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
-
-        Assert.True(completed.Success);
-        Assert.True(completed.History.ToolDenied);
-    }
-
-    [Fact]
-    public async Task Execution_with_a_denied_call_and_a_failed_delivery_is_still_a_failure()
-    {
-        var pipeline = new ScriptedSessionPipeline(sessionId =>
-        [
-            new ToolResultOutput
-            {
-                SessionId = sessionId,
-                CallId = new Netclaw.Tools.ToolCallId("call-d"),
-                ToolName = new Netclaw.Tools.ToolName("shell_execute"),
-                Result = "Tool access denied: approval_required_unattended",
-                FailureCode = ToolResultOutput.AccessDeniedFailureCode
-            },
-            new TurnCompleted { SessionId = sessionId, TurnNumber = new Netclaw.Actors.Protocol.TurnNumber(1), OpenChildRunIds = [] }
-        ]);
-
-        var definition = CreateDefinition("denied-and-undelivered");
-        var probe = CreateTestProbe();
-        Sys.ActorOf(
-            Props.Create(() => new ParentProxy(probe.Ref, definition, pipeline, _historyStore)),
-            "exec-denied-undelivered");
-
-        var completed = await probe.ExpectMsgAsync<ReminderExecutionCompleted>(TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
-
-        Assert.False(completed.Success);
-        Assert.False(completed.History.ToolDenied);
-        Assert.Contains("no notification tool was invoked", completed.ErrorMessage);
-    }
-
-    [Fact]
-    public async Task Execution_succeeds_when_notification_tool_reports_success()
-    {
-        var pipeline = new ScriptedSessionPipeline(sessionId =>
-        [
-            new ToolResultOutput
-            {
-                SessionId = sessionId,
-                CallId = new Netclaw.Tools.ToolCallId("call-2"),
-                ToolName = new Netclaw.Tools.ToolName("send_channel_message"),
-                Result = "Message sent to channel C1. Thread: C1/1234567890.000001"
-            },
-            new TurnCompleted { SessionId = sessionId, TurnNumber = new Netclaw.Actors.Protocol.TurnNumber(1), OpenChildRunIds = [] }
-        ]);
-
-        var definition = CreateDefinition("notify-success-test");
-        var probe = CreateTestProbe();
-        Sys.ActorOf(
-            Props.Create(() => new ParentProxy(probe.Ref, definition, pipeline, _historyStore)),
-            "exec-parent-4");
-
-        var completed = await probe.ExpectMsgAsync<ReminderExecutionCompleted>(TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
-
-        Assert.True(completed.Success);
-        Assert.Equal("notify-success-test", completed.Id.Value);
-        Assert.Null(completed.ErrorMessage);
-    }
-
-    [Fact]
-    public async Task Execution_succeeds_when_conditional_policy_and_no_notification_sent()
-    {
-        var pipeline = new ScriptedSessionPipeline(sessionId =>
-        [
-            new TextOutput("No new opportunities found.") { SessionId = sessionId },
-            new TurnCompleted { SessionId = sessionId, TurnNumber = new Netclaw.Actors.Protocol.TurnNumber(1), OpenChildRunIds = [] }
-        ]);
-
-        var definition = CreateDefinition("conditional-no-notify") with
-        {
-            DeliveryRequired = false
-        };
-        var probe = CreateTestProbe();
-        Sys.ActorOf(
-            Props.Create(() => new ParentProxy(probe.Ref, definition, pipeline, _historyStore)),
-            "exec-conditional-no-notify");
-
-        var completed = await probe.ExpectMsgAsync<ReminderExecutionCompleted>(TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
-
-        Assert.True(completed.Success);
-        Assert.Null(completed.ErrorMessage);
-    }
-
-    [Fact]
-    public async Task Execution_fails_when_required_policy_and_no_notification_sent()
-    {
-        var pipeline = new ScriptedSessionPipeline(sessionId =>
-        [
-            new TextOutput("Some output.") { SessionId = sessionId },
-            new TurnCompleted { SessionId = sessionId, TurnNumber = new Netclaw.Actors.Protocol.TurnNumber(1), OpenChildRunIds = [] }
-        ]);
-
-        // Default policy is Required — should fail when no notification tool is invoked
-        var definition = CreateDefinition("required-no-notify");
-        var probe = CreateTestProbe();
-        Sys.ActorOf(
-            Props.Create(() => new ParentProxy(probe.Ref, definition, pipeline, _historyStore)),
-            "exec-required-no-notify");
-
-        var completed = await probe.ExpectMsgAsync<ReminderExecutionCompleted>(TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
-
-        Assert.False(completed.Success);
-        Assert.Contains("no notification tool was invoked", completed.ErrorMessage);
-    }
-
-    [Fact]
-    public async Task Execution_fails_when_conditional_policy_and_notification_tool_errors()
-    {
-        var pipeline = new ScriptedSessionPipeline(sessionId =>
-        [
-            new ToolResultOutput
-            {
-                SessionId = sessionId,
-                CallId = new Netclaw.Tools.ToolCallId("call-err"),
-                ToolName = new Netclaw.Tools.ToolName("send_channel_message"),
-                Result = "Error: channel not found"
-            },
-            new TurnCompleted { SessionId = sessionId, TurnNumber = new Netclaw.Actors.Protocol.TurnNumber(1), OpenChildRunIds = [] }
-        ]);
-
-        var definition = CreateDefinition("conditional-notify-error") with
-        {
-            DeliveryRequired = false
-        };
-        var probe = CreateTestProbe();
-        Sys.ActorOf(
-            Props.Create(() => new ParentProxy(probe.Ref, definition, pipeline, _historyStore)),
-            "exec-conditional-notify-error");
-
-        var completed = await probe.ExpectMsgAsync<ReminderExecutionCompleted>(TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
-
-        // Even with conditional policy, a failed notification attempt is still a failure
-        Assert.False(completed.Success);
-        Assert.Contains("channel not found", completed.ErrorMessage);
     }
 
     [Fact]
@@ -576,9 +383,9 @@ public class ReminderExecutionActorTests : TestKit, IAsyncDisposable
             var completed = await probe.ExpectMsgAsync<ReminderExecutionCompleted>(
                 TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
 
-            Assert.False(completed.Success);
+            var failed = Assert.IsType<ReminderRunOutcome.Failed>(completed.Outcome);
             Assert.Equal("mode-a-stall", completed.Id.Value);
-            Assert.Contains("stalled", completed.ErrorMessage!, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("stalled", failed.Reason, StringComparison.OrdinalIgnoreCase);
         }
         finally
         {
@@ -606,8 +413,8 @@ public class ReminderExecutionActorTests : TestKit, IAsyncDisposable
             TimeSpan.FromSeconds(5),
             TestContext.Current.CancellationToken);
 
-        Assert.False(completed.Success);
-        Assert.Contains("ended", completed.ErrorMessage!, StringComparison.OrdinalIgnoreCase);
+        var failed = Assert.IsType<ReminderRunOutcome.Failed>(completed.Outcome);
+        Assert.Contains("ended", failed.Reason, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
@@ -635,8 +442,8 @@ public class ReminderExecutionActorTests : TestKit, IAsyncDisposable
                 TimeSpan.FromSeconds(5),
                 cancellationToken: TestContext.Current.CancellationToken);
 
-            Assert.False(completed.Success);
-            Assert.Contains("exceeded", completed.ErrorMessage!, StringComparison.OrdinalIgnoreCase);
+            var failed = Assert.IsType<ReminderRunOutcome.Failed>(completed.Outcome);
+            Assert.Contains("exceeded", failed.Reason, StringComparison.OrdinalIgnoreCase);
         }
         finally
         {
@@ -788,7 +595,7 @@ public class ReminderExecutionActorTests : TestKit, IAsyncDisposable
                         .MapMaterializedValue(_ => NotUsed.Instance));
             }
 
-            return Task.FromResult(new MaterializedSession(captureInputSink, output, killSwitch));
+            return Task.FromResult(new MaterializedSession(captureInputSink, output, killSwitch, rejoin: () => { }, reportActivated: () => { }));
 
             async Task ObserveInputCompletionAsync(Task<Done> completion)
             {
@@ -844,7 +651,7 @@ public class ReminderExecutionActorTests : TestKit, IAsyncDisposable
                 .Concat(Source.Maybe<SessionOutput>().MapMaterializedValue(_ => NotUsed.Instance))
                 .Via(killSwitch.Flow<SessionOutput>());
 
-            return Task.FromResult(new MaterializedSession(input, output, killSwitch));
+            return Task.FromResult(new MaterializedSession(input, output, killSwitch, rejoin: () => { }, reportActivated: () => { }));
         }
 
         public void ReleaseOutputs(params SessionOutput[] outputs)
@@ -869,8 +676,7 @@ public class ReminderExecutionActorTests : TestKit, IAsyncDisposable
         if (first == earlyCompletion)
         {
             var completed = await earlyCompletion;
-            Assert.True(completed.Success, completed.ErrorMessage);
-            Assert.Fail("The reminder completed before it created the session input.");
+            Assert.Fail($"The reminder completed before it created the session input: {completed.Outcome}");
         }
 
         cancellation.Cancel();
@@ -998,41 +804,6 @@ public class ReminderExecutionActorTests : TestKit, IAsyncDisposable
     // ── History integration tests ─────────────────────────────────────────────
 
     [Fact]
-    public async Task Successful_execution_appends_success_true_history_record()
-    {
-        var pipeline = new ScriptedSessionPipeline(sessionId =>
-        [
-            new TurnCompleted { SessionId = sessionId, TurnNumber = new Netclaw.Actors.Protocol.TurnNumber(1), OpenChildRunIds = [] }
-        ]);
-
-        // Use Kind = None so success is not gated on send_channel_message
-        var definition = CreateDefinition("history-success-test") with
-        {
-            Delivery = new ReminderDelivery { Kind = DeliveryKind.None }
-        };
-        var probe = CreateTestProbe();
-        Sys.ActorOf(
-            Props.Create(() => new ParentProxy(probe.Ref, definition, pipeline, _historyStore)),
-            "exec-history-success");
-
-        var completed = await probe.ExpectMsgAsync<ReminderExecutionCompleted>(TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
-        Assert.True(completed.Success);
-
-        // PostStop writes the history record asynchronously after the actor stops.
-        // Poll until the record appears rather than using a fixed delay.
-        var rid = new ReminderId("history-success-test");
-        await AwaitConditionAsync(
-            async () => (await _historyStore.ReadAsync(rid, 10)).Count > 0,
-            TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
-
-        var records = await _historyStore.ReadAsync(rid, 10);
-        Assert.Single(records);
-        Assert.True(records[0].Success);
-        Assert.Null(records[0].ErrorMessage);
-        Assert.Contains("history-success-test", records[0].SessionId);
-    }
-
-    [Fact]
     public async Task Failed_execution_appends_success_false_with_error_message()
     {
         var exception = new InvalidOperationException("pipeline blew up");
@@ -1045,7 +816,7 @@ public class ReminderExecutionActorTests : TestKit, IAsyncDisposable
             "exec-history-failure");
 
         var completed = await probe.ExpectMsgAsync<ReminderExecutionCompleted>(TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
-        Assert.False(completed.Success);
+        var failed = Assert.IsType<ReminderRunOutcome.Failed>(completed.Outcome);
 
         var rid = new ReminderId("history-failure-test");
         await AwaitConditionAsync(

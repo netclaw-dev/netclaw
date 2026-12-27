@@ -4,6 +4,7 @@
 // </copyright>
 // -----------------------------------------------------------------------
 using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -306,113 +307,6 @@ public sealed class SQLiteMemoryStore
             Interlocked.Increment(ref _embeddingDataVersion);
     }
 
-    public async Task<IReadOnlyList<SQLiteMemoryDocument>> SearchAutoRecallDocumentsAsync(
-        string query,
-        int maxResults,
-        string? boundary = null,
-        CancellationToken ct = default)
-    {
-        if (string.IsNullOrWhiteSpace(query) || maxResults <= 0)
-            return [];
-
-        var tokens = TextTokenizer.Tokenize(query);
-        var matchQuery = BuildFtsMatchQuery(tokens);
-        if (matchQuery is null)
-            return [];
-
-        return await WithConnectionAsync(async (conn, ct) =>
-        {
-        var limit = Math.Max(maxResults, 1);
-        await using var cmd = conn.CreateCommand();
-
-        cmd.CommandText = $"""
-            WITH doc_hits AS (
-                SELECT document_id, bm25(memory_documents_fts, 10.0, 1.0, 5.0, 3.0) AS fts_rank
-                FROM memory_documents_fts
-                WHERE memory_documents_fts MATCH $query
-                ORDER BY fts_rank
-                LIMIT $overfetch
-            )
-            SELECT
-              d.document_id,
-              d.anchor_id,
-              a.anchor_type,
-              a.canonical_name,
-              a.parent_anchor_id,
-              d.memory_class,
-              d.title,
-              d.markdown_body,
-              d.aliases_json,
-              d.facets_json,
-              d.slots_json,
-              d.update_semantics,
-              d.boundary,
-              d.audience,
-              d.sensitivity,
-              d.recall_mode,
-              d.confidence,
-              d.freshness_at,
-              d.expires_at,
-              d.created_at,
-              d.updated_at
-            FROM doc_hits dh
-            JOIN memory_documents d ON d.document_id = dh.document_id
-            INNER JOIN memory_anchors a ON a.anchor_id = d.anchor_id
-            WHERE d.recall_mode = '{MemoryRecallMode.Auto.ToWireValue()}'
-              AND d.sensitivity != '{MemorySensitivity.Secret.ToWireValue()}'
-              AND ($boundary IS NULL OR COALESCE(d.boundary, '{TrustBoundary.LegacyRestrictedValue}') = $boundary)
-              AND (d.expires_at IS NULL OR d.expires_at > $now)
-            ORDER BY dh.fts_rank, d.confidence DESC, d.updated_at DESC
-            LIMIT $limit;
-            """;
-        cmd.Parameters.AddWithValue("$query", matchQuery);
-        cmd.Parameters.AddWithValue("$boundary", (object?)boundary ?? DBNull.Value);
-        cmd.Parameters.AddWithValue("$now", _timeProvider.GetUtcNow().ToUnixTimeMilliseconds());
-        cmd.Parameters.AddWithValue("$overfetch", limit * 5);
-        cmd.Parameters.AddWithValue("$limit", limit);
-
-        var results = new List<SQLiteMemoryDocument>();
-        await using var reader = await cmd.ExecuteReaderAsync(ct);
-        while (await reader.ReadAsync(ct))
-        {
-            var anchor = new SQLiteMemoryAnchor(
-                reader.GetString(1),
-                reader.GetString(2),
-                reader.GetString(3),
-                reader.IsDBNull(4) ? null : reader.GetString(4),
-                reader.GetString(14),
-                reader.GetString(15),
-                reader.GetDouble(16),
-                reader.IsDBNull(17) ? null : reader.GetInt64(17),
-                "active",
-                reader.GetInt64(19),
-                reader.GetInt64(20));
-
-            results.Add(new SQLiteMemoryDocument(
-                DocumentId: reader.GetString(0),
-                Anchor: anchor,
-                MemoryClass: reader.GetString(5),
-                Title: reader.GetString(6),
-                MarkdownBody: reader.GetString(7),
-                AliasesJson: reader.IsDBNull(8) ? null : reader.GetString(8),
-                FacetsJson: reader.IsDBNull(9) ? null : reader.GetString(9),
-                SlotsJson: reader.IsDBNull(10) ? null : reader.GetString(10),
-                UpdateSemantics: reader.GetString(11),
-                Boundary: reader.IsDBNull(12) ? TrustBoundary.LegacyRestrictedValue : reader.GetString(12),
-                Audience: reader.IsDBNull(13) ? TrustAudience.Personal.ToWireValue() : reader.GetString(13),
-                Sensitivity: reader.GetString(14),
-                RecallMode: reader.GetString(15),
-                Confidence: reader.GetDouble(16),
-                FreshnessAtMs: reader.IsDBNull(17) ? null : reader.GetInt64(17),
-                ExpiresAtMs: reader.IsDBNull(18) ? null : reader.GetInt64(18),
-                CreatedAtMs: reader.GetInt64(19),
-                UpdatedAtMs: reader.GetInt64(20)));
-        }
-
-        return results;
-        }, ct);
-    }
-
     public async Task<int> GetPendingCheckpointCountAsync(CancellationToken ct = default)
     {
         return await WithConnectionAsync(async (conn, ct) =>
@@ -675,16 +569,9 @@ public sealed class SQLiteMemoryStore
         {
             var body = reader.GetString(4);
             results.Add(new SQLiteMemorySearchResult(
-                Id: reader.GetString(0),
                 Kind: reader.GetString(1),
-                MemoryClass: reader.GetString(2),
                 Title: reader.GetString(3),
-                Snippet: body.Length <= 160 ? body : body[..160] + "...",
-                Score: reader.GetDouble(9),
-                Boundary: reader.GetString(5),
-                Audience: reader.GetString(6),
-                Sensitivity: reader.GetString(7),
-                RecallMode: reader.GetString(8)));
+                Snippet: body.Length <= 160 ? body : body[..160] + "..."));
         }
 
         return results;
@@ -1847,18 +1734,27 @@ public sealed class SQLiteMemoryStore
     private sealed record DedupCollision(string Title, string MarkdownBody, string? Boundary, string? Audience, string Sensitivity);
 
     /// <summary>
-    /// Builds the anchor-dedup append body for a proposal that collides with an existing
-    /// document under the same anchor. The rules tier can legitimately emit a Create
-    /// decision for "different topic, similar anchor name" (see
-    /// <see cref="CurationRulesEvaluator"/>'s fuzzy/low-overlap branch); when that proposal's
-    /// anchor happens to already hold a document, appending instead of overwriting is
-    /// unconditionally lossless — plain concatenation can never drop the prior content the
-    /// way the old ON CONFLICT DO UPDATE overwrite did (audit: 88 silent overwrites/14 days,
-    /// including a carefully LLM-merged memory). Matches the dated-separator convention used
-    /// by MemoryCurationEvaluator.BuildAppendedBody on feature/memory-embeddings so the two
-    /// branches stay convention-compatible when merged.
+    /// Match a complete document or one complete dated entry. A substring can change
+    /// meaning, for example "enable logging" within "do not enable logging".
     /// </summary>
-    private string BuildDedupAppendedBody(string existingBody, string proposalContent)
+    private static bool ContainsEntry(string body, string proposal)
+    {
+        if (body == proposal)
+            return true;
+
+        var start = 0;
+        foreach (var marker in Regex.EnumerateMatches(body, @"\n\n---\n_\[merged [0-9]{4}-[0-9]{2}-[0-9]{2}\]_\n"))
+        {
+            if (body.AsSpan(start, marker.Index - start).SequenceEqual(proposal))
+                return true;
+            start = marker.Index + marker.Length;
+        }
+
+        return body.AsSpan(start).SequenceEqual(proposal);
+    }
+
+    // The evaluator, the write transaction and anchor collisions use the same format.
+    internal string BuildAppendedBody(string existingBody, string proposalContent)
     {
         var isoDate = _timeProvider.GetUtcNow().ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
         return $"{existingBody}\n\n---\n_[merged {isoDate}]_\n{proposalContent}";
@@ -2014,9 +1910,25 @@ public sealed class SQLiteMemoryStore
             // collision — see DedupCollision's remarks — and must append, not overwrite.
             string documentId;
             DedupCollision? collision = null;
+            var effectiveBody = operation.Content;
             if (!string.IsNullOrWhiteSpace(operation.MemoryId))
             {
                 documentId = operation.MemoryId;
+                if (operation.PendingAppend is { } append)
+                {
+                    // The evaluator may have read the same snapshot for several proposals.
+                    // Use the current row so an earlier append in this batch survives.
+                    await using var current = conn.CreateCommand();
+                    current.Transaction = tx;
+                    current.CommandText = "SELECT markdown_body FROM memory_documents WHERE document_id = $id";
+                    current.Parameters.AddWithValue("$id", documentId);
+                    var body = await current.ExecuteScalarAsync(ct) as string
+                        ?? throw new InvalidOperationException("The target of a memory append no longer exists.");
+                    if (ContainsEntry(body, append.Proposal))
+                        continue;
+                    if (body != append.Snapshot)
+                        effectiveBody = BuildAppendedBody(body, append.Proposal);
+                }
             }
             else if (string.Equals(operation.UpdateSemantics, MemoryUpdateSemantics.MergeDocument.ToWireValue(), StringComparison.OrdinalIgnoreCase))
             {
@@ -2076,9 +1988,8 @@ public sealed class SQLiteMemoryStore
             // (appended) and update_semantics flips to append-document to record that this
             // write did not overwrite. Non-collision path is the pre-existing behavior.
             var effectiveTitle = collision is not null ? collision.Title : operation.Title;
-            var effectiveBody = collision is not null
-                ? BuildDedupAppendedBody(collision.MarkdownBody, operation.Content)
-                : operation.Content;
+            if (collision is not null)
+                effectiveBody = BuildAppendedBody(collision.MarkdownBody, operation.Content);
             var effectiveBoundary = collision is not null ? collision.Boundary : resolvedBoundary;
             var effectiveAudience = collision is not null ? collision.Audience : operation.Audience.ToWireValue();
             var effectiveSensitivity = collision is not null ? collision.Sensitivity : operation.Sensitivity;
@@ -2435,16 +2346,9 @@ public sealed record SQLiteMemoryCheckpoint(
     long UpdatedAtMs);
 
 public sealed record SQLiteMemorySearchResult(
-    string Id,
     string Kind,
-    string MemoryClass,
     string Title,
-    string Snippet,
-    double Score,
-    string Sensitivity,
-    string RecallMode,
-    string Boundary = TrustBoundary.LegacyRestrictedValue,
-    string Audience = "public");
+    string Snippet);
 
 public sealed record SQLiteMemoryHydratedItem(
     string Id,
@@ -2504,7 +2408,12 @@ public sealed record SQLiteMemoryCurationOperation(
     double Confidence,
     long? FreshnessAtMs,
     long? ExpiresAtMs,
-    string? SupersedesRecordId = null);
+    string? SupersedesRecordId = null)
+{
+    // Content remains the complete evaluator result. Keep the inputs for a replay check
+    // and for the case where another append changed the document before this write.
+    internal (string Snapshot, string Proposal)? PendingAppend { get; init; }
+}
 
 public sealed record SQLiteMemoryRelationOperation(
     string RelationType,

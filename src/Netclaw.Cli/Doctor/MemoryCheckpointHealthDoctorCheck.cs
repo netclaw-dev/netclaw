@@ -14,13 +14,6 @@ public sealed class MemoryCheckpointHealthDoctorCheck(NetclawPaths paths) : IDoc
 
     public async Task<DoctorCheckResult> RunAsync(CancellationToken cancellationToken = default)
     {
-        if (!UsesSqliteMemory(paths))
-        {
-            return DoctorCheckResult.Pass(
-                CheckName,
-                "Memory provider is not SQLite.");
-        }
-
         try
         {
             var store = new SQLiteMemoryStore(paths.SqliteDbPath, TimeProvider.System);
@@ -47,7 +40,4 @@ public sealed class MemoryCheckpointHealthDoctorCheck(NetclawPaths paths) : IDoc
                 $"Run `netclaw doctor`, verify permissions for {paths.SqliteDbPath}, and restart the daemon.");
         }
     }
-
-    // SQLite is the only memory backend — always run the check.
-    private static bool UsesSqliteMemory(NetclawPaths paths) => true;
 }

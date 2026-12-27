@@ -366,9 +366,6 @@ public sealed class OpenAiCompatibleChatClient : IChatClient
         return Convert.ToHexString(hash.AsSpan(0, 8)).ToLowerInvariant();
     }
 
-    internal static JsonArray NormalizeMessages(IEnumerable<ChatMessage> messages, ILogger? logger = null)
-        => NormalizeMessages(messages, OpenAiCompatibleWireProfile.Generic, logger);
-
     internal static JsonArray NormalizeMessages(
         IEnumerable<ChatMessage> messages,
         OpenAiCompatibleWireProfile wireProfile,
@@ -477,9 +474,6 @@ public sealed class OpenAiCompatibleChatClient : IChatClient
     /// </summary>
     internal static string ExtractUserMessage(string? responseBody, int statusCode)
         => ProviderErrorHelper.ExtractUserMessage(responseBody, statusCode, "LLM provider");
-
-    internal static JsonObject ToMessage(ChatMessage message)
-        => ToMessage(message, OpenAiCompatibleWireProfile.Generic);
 
     internal static JsonObject ToMessage(
         ChatMessage message,

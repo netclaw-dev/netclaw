@@ -38,8 +38,5 @@ public abstract class SectionEditorTestBase<TEditor> : WizardStepTestBase
 
         public Task<ProviderProbeResult> ProbeAsync(ProviderEntry entry, CancellationToken ct = default)
             => Task.FromResult(new ProviderProbeResult(true, null, []));
-
-        public Task<ProviderProbeResult> ProbeAsync(string providerType, string? endpoint, string? credential, AuthMethod authMethod, CancellationToken ct = default)
-            => Task.FromResult(new ProviderProbeResult(true, null, []));
     }
 }

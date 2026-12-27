@@ -1,5 +1,50 @@
 # NetClaw Release Notes
 
+## 0.28.5 (2026-12-24)
+
+This is a stable patch release for 0.28.4. The start of the prompt now stays the same between model calls, so the first follow-up turn can use the provider prefix cache. Automatic memory recall now applies its character budget to the first result. A restart no longer loses the adopted-context record of a session. YamlDotNet 18.1.2 fixes a security advisory.
+
+**Upgrade impact:** none for the database. 0.28.5 uses the same database format as 0.28.0 through 0.28.4. The config format stays valid. Two behaviors change:
+
+- Each model call after the first now sends the skill, tool, and memory indexes again. This added about 1,000 input tokens to each follow-up turn in our trials. The amount depends on the size of your indexes. These tokens use context space, and they can raise provider charges.
+- Automatic recall now skips a memory that is larger than the rest of the budget, also when that memory ranks first. The default budget is 2,000 characters for each turn. The agent can still find the memory with `find_memories`.
+
+### Sessions
+
+- **The first follow-up turn can use the provider prefix cache.** Before, Netclaw removed the skill, tool, and memory indexes from the prompt at the second model call. The provider then processed the rest of the prompt again. Now each model call sends the current indexes before the conversation history ([#2851](https://github.com/netclaw-dev/netclaw/pull/2851), [#2861](https://github.com/netclaw-dev/netclaw/pull/2861)).
+  - Paired trials compared five three-turn sessions for each of two models. Before the change, all ten first follow-ups missed the cache. After the change, all ten hit it.
+  - The median total time of the first follow-up fell from 7.89 s to 4.95 s on DeepSeek V4.1 Flash. It fell from 6.93 s to 3.08 s on Qwen4 35B-A3B.
+  - The third turn already hit the cache before the change. The trials do not predict the savings for a full session.
+  - A change to a tool schema, to the access of the audience, or to an index can still cause a miss. A cache eviction at the provider can also cause a miss.
+- **A restart no longer loses the adopted-context record of a session.** This audit record lists the thread messages that a session adopted as context. The session wrote the record to the journal, but the journal replay ignored it. Without a snapshot that held the record, a restart lost it, and the next snapshot made the loss permanent. Now the replay restores the record ([#2848](https://github.com/netclaw-dev/netclaw/pull/2848)).
+
+### Memory
+
+- **The automatic recall budget applies to the first result.** Before, recall always admitted the memory with the highest rank, so one memory of 152,000 characters could pass the default limit of 2,000. Now recall skips a memory that does not fit, and it continues with smaller memories. It never cuts a memory. The value `0` for `Session.Tuning.MaxRecallInjectedChars` still removes the limit. The `netclaw-memory` skill (1.14.4) explains the rule ([#2837](https://github.com/netclaw-dev/netclaw/pull/2837)).
+- **A repeated memory append no longer adds the same text again.** Before, the append fallback of memory curation could add an identical entry each time. Now the write skips an entry that the document already holds in full. The write does not remove old copies from a document ([#2839](https://github.com/netclaw-dev/netclaw/pull/2839)).
+- **Two different appends to one memory in the same batch both stay.** Before, the second append overwrote the first. Now each append uses the current document ([#2839](https://github.com/netclaw-dev/netclaw/pull/2839)).
+
+### Channels
+
+- **An older Slack event stays stale while the journal writes the cursor.** At the end of a turn, the Slack binding accepted messages before the journal stored the new cursor. An older event in that short window could start a turn. A mention in that window could adopt history that the session already had. Now the binding holds each message until the journal stores the cursor. Discord and Mattermost already worked this way ([#2853](https://github.com/netclaw-dev/netclaw/pull/2853)).
+
+### Security
+
+- **YamlDotNet 18.1.2 fixes [GHSA-r5w3-c3gf-w53h](https://github.com/advisories/GHSA-r5w3-c3gf-w53h).** Deeply nested YAML could exhaust the stack of the parser. Netclaw parses YAML in skill files and in sub-agent files, so a crafted skill file could crash the daemon during a skill scan. The package moves from 18.1.0 ([#2835](https://github.com/netclaw-dev/netclaw/pull/2835)).
+
+### Telemetry
+
+- **The daemon estimates the size of each prompt and the part that stays the same.** With OpenTelemetry on, the new `Netclaw.Prompts` meter exports four counters. They show the input by component, the new skill index and recall text, the unchanged prefix, and the first component that changed ([#2836](https://github.com/netclaw-dev/netclaw/pull/2836)).
+  - At the Debug log level, the daemon also writes a `prompt_estimate` line for each request.
+  - The output holds counts and fixed labels. It holds no prompt content, no tool names, and no identifiers.
+  - The estimate uses four characters for each token. Use the metrics of the inference server for the actual tokens and cache hits.
+  - See `docs/session-prompt-diagnostics.md` for each counter.
+
+### Internal
+
+- The journal events of a session are one closed type family, and code that no production path called is gone ([#2848](https://github.com/netclaw-dev/netclaw/pull/2848), [#2844](https://github.com/netclaw-dev/netclaw/pull/2844)).
+- CI, mutation gates, tests, and spec text ([#2841](https://github.com/netclaw-dev/netclaw/pull/2841), [#2842](https://github.com/netclaw-dev/netclaw/pull/2842), [#2843](https://github.com/netclaw-dev/netclaw/pull/2843), [#2849](https://github.com/netclaw-dev/netclaw/pull/2849), [#2850](https://github.com/netclaw-dev/netclaw/pull/2850), [#2855](https://github.com/netclaw-dev/netclaw/pull/2855), [#2857](https://github.com/netclaw-dev/netclaw/pull/2857), [#2858](https://github.com/netclaw-dev/netclaw/pull/2858), [#2860](https://github.com/netclaw-dev/netclaw/pull/2860)).
+
 ## 0.28.4 (2026-12-16)
 
 This is a stable patch release for 0.28.3. A long tool loop with no text now gets a short update from the model, and it stops after 20 minutes without one. Netclaw now runs on .NET 11. Reminders move to the official Akka.Reminders packages.

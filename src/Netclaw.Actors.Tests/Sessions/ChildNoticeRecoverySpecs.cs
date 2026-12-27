@@ -44,7 +44,8 @@ public sealed class ChildNoticeRecoverySpecs(ITestOutputHelper output) : ChildNo
         Assert.Empty(NoticesFor(journal, accepted.Run.RunId));
 
         // Act
-        var recovered = await RestartSessionAsync(sessionId);
+        await StopAsync(await ResolveSessionAsync(sessionId));
+        var recovered = await JoinForRecoveredNoticeAsync(sessionId, accepted.Run.RunId);
 
         // Assert
         var resultPath = ResultPath(sessionId, accepted);

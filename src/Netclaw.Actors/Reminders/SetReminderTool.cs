@@ -174,25 +174,22 @@ public sealed partial class SetReminderTool : NetclawTool<SetReminderTool.Params
 
                 // Resolve address to canonical ID
                 var resolution = await resolver.ResolveAsync(rawDeliveryAddress, ct);
-                if (!resolution.Success)
+                var (channelDelivery, failure) = resolution switch
                 {
-                    var detail = resolution.ErrorMessage ?? "unresolvable target";
-                    var hint = string.Equals(transport, "discord", StringComparison.OrdinalIgnoreCase)
-                        ? "Use channel:<channelId>, <#channelId>, dm:<userId>, or <@userId>."
-                        : "Use #channel, @user, or a valid channel ID.";
-                    return $"Error: Could not resolve delivery_address '{rawDeliveryAddress}': {detail}. {hint}";
-                }
-
-                if (string.IsNullOrWhiteSpace(resolution.ResolvedId))
-                    return $"Error: Could not resolve delivery_address '{rawDeliveryAddress}': resolver returned an empty canonical target ID.";
-
-                delivery = new ReminderDelivery
-                {
-                    Kind = DeliveryKind.Channel,
-                    Transport = transport,
-                    Address = resolution.ResolvedId,
-                    Target = BuildDeliveryTarget(transport, resolution)
+                    ReminderTargetResolution.Channel channel when !string.IsNullOrWhiteSpace(channel.Id)
+                        => (BuildChannelDelivery(transport, "destination", channel.Id, "channel:"), null),
+                    ReminderTargetResolution.User user when !string.IsNullOrWhiteSpace(user.Id)
+                        => (BuildChannelDelivery(transport, "direct_message", user.Id, "@"), null),
+                    ReminderTargetResolution.Channel or ReminderTargetResolution.User
+                        => ((ReminderDelivery?)null, "resolver returned an empty canonical target ID."),
+                    ReminderTargetResolution.Unresolved unresolved
+                        => (null, $"{unresolved.Reason}. {DescribeTargetForms(transport)}")
                 };
+
+                if (channelDelivery is null)
+                    return $"Error: Could not resolve delivery_address '{rawDeliveryAddress}': {failure}";
+
+                delivery = channelDelivery;
                 break;
             }
 
@@ -281,37 +278,39 @@ public sealed partial class SetReminderTool : NetclawTool<SetReminderTool.Params
             TimeSpan.FromSeconds(10),
             ct);
 
-        if (!response.Success)
+        return response switch
         {
-            var message = response.ErrorMessage ?? "unknown error";
-            return response.Error == ReminderSaveError.Validation
-                ? $"Error: {message}"
-                : $"Failed to schedule reminder '{args.Name}': {message}";
+            ReminderSavedResponse.Saved saved => DescribeScheduled(saved.NextFire),
+            ReminderSavedResponse.Rejected { Error: ReminderSaveError.Validation } rejected => $"Error: {rejected.Reason}",
+            ReminderSavedResponse.Rejected rejected => $"Failed to schedule reminder '{args.Name}': {rejected.Reason}"
+        };
+
+        string DescribeScheduled(DateTimeOffset? nextFire)
+        {
+            var nextFireStr = FormatTimestamp(nextFire);
+
+            var scheduleDesc = schedule.Type switch
+            {
+                ReminderScheduleType.OneShot => $"Runs once. Next execution: {nextFireStr}. The reminder deletes itself after it runs or after you cancel it.",
+                ReminderScheduleType.Interval => $"Runs every {FormatInterval(schedule.Interval!.Value)}. Next execution: {nextFireStr}.",
+                ReminderScheduleType.Cron => $"Runs {CronScheduleHelper.Describe(schedule.CronExpression!)}. Next execution: {nextFireStr}.",
+                _ => $"Next execution: {nextFireStr}."
+            };
+
+            var deliveryDesc = deliveryKind switch
+            {
+                DeliveryKind.CurrentSession => "Delivery: reply to this session.",
+                DeliveryKind.Channel => $"Delivery: post to {delivery.Transport} target {delivery.Address}.",
+                DeliveryKind.None => "Delivery: none (silent execution).",
+                _ => ""
+            };
+
+            var expiresDesc = expiresAt is not null
+                ? $" Expires: {FormatTimestamp(expiresAt)}."
+                : "";
+
+            return $"Reminder '{args.Name}' scheduled. {scheduleDesc} {deliveryDesc}{expiresDesc} ID: {id.Value}";
         }
-
-        var nextFireStr = FormatTimestamp(response.NextFire);
-
-        var scheduleDesc = schedule.Type switch
-        {
-            ReminderScheduleType.OneShot => $"Runs once. Next execution: {nextFireStr}. The reminder deletes itself after it runs or after you cancel it.",
-            ReminderScheduleType.Interval => $"Runs every {FormatInterval(schedule.Interval!.Value)}. Next execution: {nextFireStr}.",
-            ReminderScheduleType.Cron => $"Runs {CronScheduleHelper.Describe(schedule.CronExpression!)}. Next execution: {nextFireStr}.",
-            _ => $"Next execution: {nextFireStr}."
-        };
-
-        var deliveryDesc = deliveryKind switch
-        {
-            DeliveryKind.CurrentSession => "Delivery: reply to this session.",
-            DeliveryKind.Channel => $"Delivery: post to {delivery.Transport} target {delivery.Address}.",
-            DeliveryKind.None => "Delivery: none (silent execution).",
-            _ => ""
-        };
-
-        var expiresDesc = expiresAt is not null
-            ? $" Expires: {FormatTimestamp(expiresAt)}."
-            : "";
-
-        return $"Reminder '{args.Name}' scheduled. {scheduleDesc} {deliveryDesc}{expiresDesc} ID: {id.Value}";
     }
 
     private static string FormatInterval(TimeSpan interval) => interval.TotalHours switch
@@ -321,36 +320,32 @@ public sealed partial class SetReminderTool : NetclawTool<SetReminderTool.Params
         _ => $"{interval.TotalMinutes:F0}m"
     };
 
-    private static ChannelDeliveryTargetInfo BuildDeliveryTarget(
+    private static string DescribeTargetForms(string transport)
+        => string.Equals(transport, "discord", StringComparison.OrdinalIgnoreCase)
+            ? "Use channel:<channelId>, <#channelId>, dm:<userId>, or <@userId>."
+            : "Use #channel, @user, or a valid channel ID.";
+
+    /// <param name="transport">The transport of the resolver.</param>
+    /// <param name="destinationKind">The destination kind of the delivery target.</param>
+    /// <param name="resolvedId">The canonical ID from the resolver. It becomes the delivery address.</param>
+    /// <param name="mattermostPrefix">The prefix that the Mattermost destination ID does not keep.</param>
+    private static ReminderDelivery BuildChannelDelivery(
         string transport,
-        ReminderTargetResolution resolution)
+        string destinationKind,
+        string resolvedId,
+        string mattermostPrefix)
     {
-        var destinationKind = resolution.Kind == ReminderTargetKind.User
-            ? "direct_message"
-            : "destination";
+        var destinationId = string.Equals(transport, "mattermost", StringComparison.OrdinalIgnoreCase)
+            && resolvedId.StartsWith(mattermostPrefix, StringComparison.OrdinalIgnoreCase)
+                ? resolvedId[mattermostPrefix.Length..]
+                : resolvedId;
 
-        return new ChannelDeliveryTargetInfo(
-            transport,
-            destinationKind,
-            NormalizeDeliveryTargetId(transport, resolution),
-            resolution.ResolvedId);
-    }
-
-    private static string NormalizeDeliveryTargetId(string transport, ReminderTargetResolution resolution)
-    {
-        var resolvedId = resolution.ResolvedId
-            ?? throw new InvalidOperationException("Cannot build a delivery target from an empty reminder target resolution.");
-
-        if (!string.Equals(transport, "mattermost", StringComparison.OrdinalIgnoreCase))
-            return resolvedId;
-
-        return resolution.Kind switch
+        return new ReminderDelivery
         {
-            ReminderTargetKind.Channel when resolvedId.StartsWith("channel:", StringComparison.OrdinalIgnoreCase)
-                => resolvedId[8..],
-            ReminderTargetKind.User when resolvedId.StartsWith('@', StringComparison.Ordinal)
-                => resolvedId[1..],
-            _ => resolvedId
+            Kind = DeliveryKind.Channel,
+            Transport = transport,
+            Address = resolvedId,
+            Target = new ChannelDeliveryTargetInfo(transport, destinationKind, destinationId, resolvedId)
         };
     }
 

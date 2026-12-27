@@ -212,6 +212,36 @@ public sealed class ExposureModeValidationServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task BootstrapSeeder_FindsADeviceTokenUnderAnotherLetterCase()
+    {
+        var (seeder, deviceCounter) = BuildBootstrapSeeder();
+        var secretsPath = new NetclawPaths(_temp.Path).SecretsPath;
+        const string secrets = """{ "deviceToken": "stored", "Slack": { "BotToken": "xoxb-1" } }""";
+        File.WriteAllText(secretsPath, secrets);
+
+        Assert.False(await seeder.EnsureSeededAsync(new DaemonConfig { ExposureMode = ExposureMode.ReverseProxy }, TestContext.Current.CancellationToken));
+
+        Assert.Equal(0, await deviceCounter(TestContext.Current.CancellationToken));
+        Assert.Equal(secrets, File.ReadAllText(secretsPath));
+    }
+
+    [Fact]
+    public async Task BootstrapSeeder_KeepsASecretsFileThatItCannotRead()
+    {
+        var (seeder, deviceCounter) = BuildBootstrapSeeder();
+        var secretsPath = new NetclawPaths(_temp.Path).SecretsPath;
+        const string secrets = """{ /* bot */ "Slack": { "BotToken": "xoxb-1" } }""";
+        File.WriteAllText(secretsPath, secrets);
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            seeder.EnsureSeededAsync(new DaemonConfig { ExposureMode = ExposureMode.ReverseProxy }, TestContext.Current.CancellationToken));
+
+        Assert.Contains(secretsPath, error.Message, StringComparison.Ordinal);
+        Assert.Equal(0, await deviceCounter(TestContext.Current.CancellationToken));
+        Assert.Equal(secrets, File.ReadAllText(secretsPath));
+    }
+
+    [Fact]
     public async Task NonLocal_NoAltScheme_NoPairedDevices_WithBootstrapSeeder_StartSucceeds()
     {
         var config = new DaemonConfig { ExposureMode = ExposureMode.TailscaleServe };

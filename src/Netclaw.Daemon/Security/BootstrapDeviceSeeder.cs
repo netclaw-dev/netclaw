@@ -53,8 +53,7 @@ internal sealed class BootstrapDeviceSeeder
         if (devices.Count > 0)
             return false;
 
-        var existingSecrets = LoadSecrets();
-        if (HasDeviceToken(existingSecrets))
+        if (HasDeviceToken())
             return false;
 
         var tokenBytes = RandomNumberGenerator.GetBytes(32);
@@ -75,8 +74,13 @@ internal sealed class BootstrapDeviceSeeder
         };
 
         await _deviceRegistry.AddAsync(device, cancellationToken);
-        existingSecrets["DeviceToken"] = rawToken;
-        SecretsFileWriter.Write(_paths.SecretsPath, existingSecrets, _protector);
+        SecretsFileWriter.Update<bool>(_paths.SecretsPath, (root, fileExists) =>
+        {
+            if (!fileExists)
+                root["configVersion"] = 1;
+            root["DeviceToken"] = rawToken;
+            return (root, true);
+        }, _protector, cancellationToken: cancellationToken);
         _logger.LogInformation(
             "Seeded bootstrap paired device '{DeviceName}' for first non-local daemon start.",
             device.Name);
@@ -86,27 +90,21 @@ internal sealed class BootstrapDeviceSeeder
     public void MarkCompleted()
         => _bootstrapStateStore.MarkCompleted(_timeProvider);
 
-    private Dictionary<string, object> LoadSecrets()
+    // Runs before the device is registered. An unreadable secrets.json stops the daemon here: a new file in
+    // its place would delete every stored credential.
+    private bool HasDeviceToken()
     {
-        if (!File.Exists(_paths.SecretsPath))
-            return new Dictionary<string, object> { ["configVersion"] = 1 };
-
         try
         {
-            var text = File.ReadAllText(_paths.SecretsPath);
-            var decrypted = SecretsFileWriter.DecryptJsonLeaves(text, _protector);
-            return JsonSerializer.Deserialize<Dictionary<string, object>>(decrypted)
-                ?? new Dictionary<string, object> { ["configVersion"] = 1 };
+            return SecretsFileWriter.Update<bool>(
+                _paths.SecretsPath,
+                static (root, _) => (null, root["DeviceToken"]?.ToString() is { Length: > 0 }),
+                _protector);
         }
-        catch (JsonException)
+        catch (JsonException ex)
         {
-            return new Dictionary<string, object> { ["configVersion"] = 1 };
+            throw new InvalidOperationException(
+                $"Couldn't read {_paths.SecretsPath}: {ex.Message} Fix the file, then start the daemon again.", ex);
         }
-    }
-
-    private static bool HasDeviceToken(Dictionary<string, object> secrets)
-    {
-        return secrets.TryGetValue("DeviceToken", out var existing)
-            && existing?.ToString() is { Length: > 0 };
     }
 }

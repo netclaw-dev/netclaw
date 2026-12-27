@@ -54,7 +54,7 @@ public sealed class ApprovalResponseFlow<TRequest, TPromptId>
     private readonly SessionId _sessionId;
     private readonly ChannelType _channelType;
     private readonly string _channelName;
-    private readonly ISessionPipeline _pipeline;
+    private readonly Func<IWithSessionId, CancellationToken, Task<ISessionResponse>> _sendAnswerAsync;
     private readonly TimeSpan _operationTimeout;
     private readonly List<TRequest> _pendingRequests;
     private readonly Func<bool> _hasObservedApprovalRequest;
@@ -75,7 +75,7 @@ public sealed class ApprovalResponseFlow<TRequest, TPromptId>
     /// <param name="sessionId">The session this binding serves.</param>
     /// <param name="channelType">Telemetry category for the channel.</param>
     /// <param name="channelName">Channel name for the log text, for example <c>Slack</c>.</param>
-    /// <param name="pipeline">The session pipeline that carries approval feedback.</param>
+    /// <param name="sendAnswerAsync">Sends an answer to the session and waits for its verdict.</param>
     /// <param name="operationTimeout">Deadline for one feedback round trip.</param>
     /// <param name="pendingRequests">
     /// The actor's own pending-approval list. The flow reads it and removes the
@@ -99,7 +99,7 @@ public sealed class ApprovalResponseFlow<TRequest, TPromptId>
         SessionId sessionId,
         ChannelType channelType,
         string channelName,
-        ISessionPipeline pipeline,
+        Func<IWithSessionId, CancellationToken, Task<ISessionResponse>> sendAnswerAsync,
         TimeSpan operationTimeout,
         List<TRequest> pendingRequests,
         Func<bool> hasObservedApprovalRequest,
@@ -112,7 +112,7 @@ public sealed class ApprovalResponseFlow<TRequest, TPromptId>
         _sessionId = sessionId;
         _channelType = channelType;
         _channelName = channelName;
-        _pipeline = pipeline;
+        _sendAnswerAsync = sendAnswerAsync;
         _operationTimeout = operationTimeout;
         _pendingRequests = pendingRequests;
         _hasObservedApprovalRequest = hasObservedApprovalRequest;
@@ -183,7 +183,7 @@ public sealed class ApprovalResponseFlow<TRequest, TPromptId>
         try
         {
             using var feedbackCts = new CancellationTokenSource(_operationTimeout);
-            feedbackResult = await _pipeline.SendFeedbackAndWaitAsync(
+            feedbackResult = await _sendAnswerAsync(
                 new ToolInteractionResponse
                 {
                     SessionId = _sessionId,
@@ -289,7 +289,7 @@ public sealed class ApprovalResponseFlow<TRequest, TPromptId>
         try
         {
             using var feedbackCts = new CancellationTokenSource(_operationTimeout);
-            feedbackResult = await _pipeline.SendFeedbackAndWaitAsync(
+            feedbackResult = await _sendAnswerAsync(
                 new ToolInteractionResponse
                 {
                     SessionId = _sessionId,
@@ -422,7 +422,7 @@ public sealed class ApprovalResponseFlow<TRequest, TPromptId>
         using var feedbackCts = new CancellationTokenSource(_operationTimeout);
         try
         {
-            var reply = await _pipeline.SendFeedbackAndWaitAsync(new ToolInteractionTextResponse
+            var reply = await _sendAnswerAsync(new ToolInteractionTextResponse
             {
                 SessionId = _sessionId,
                 Text = text ?? string.Empty,

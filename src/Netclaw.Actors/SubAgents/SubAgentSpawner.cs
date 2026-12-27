@@ -3,7 +3,6 @@
 //      Copyright (C) 2026 - 2026 Petabridge, LLC <https://petabridge.com>
 // </copyright>
 // -----------------------------------------------------------------------
-using System.Threading.Channels;
 using Akka.Actor;
 using Microsoft.Extensions.Logging;
 using Netclaw.Actors.Tools;
@@ -18,7 +17,6 @@ namespace Netclaw.Actors.SubAgents;
 /// <summary>
 /// Resolves child tools and authority before the session accepts a durable start.
 /// The session owns the <see cref="SubAgentActor"/> and its terminal result.
-/// The public foreground adapter remains available for explicit foreground callers.
 /// Singleton — registered in DI.
 /// </summary>
 public sealed class SubAgentSpawner
@@ -68,27 +66,6 @@ public sealed class SubAgentSpawner
     }
 
     /// <summary>
-    /// Spawn a subagent as a child of the owning session, execute the task, and return the result.
-    /// The subagent is created via <see cref="ToolInvocationContext.SpawnChildActor"/> which is
-    /// wired by <c>LlmSessionActor</c> to <c>Context.ActorOf</c>. If no spawn factory is
-    /// available (e.g., in tests or standalone mode), returns a failure result.
-    /// Reports start/complete notifications through the per-call output sink.
-    /// </summary>
-    public async Task<SubAgentResult> SpawnAsync(
-        SubAgentProfile profile,
-        string task,
-        string? runtimeContext,
-        ToolInvocationContext context,
-        CancellationToken ct = default,
-        string? systemPromptOverlay = null,
-        ChannelWriter<ToolActivityUpdate>? activitySink = null)
-    {
-        var result = await SpawnRunAsync(profile, task, runtimeContext, context, ct, systemPromptOverlay, activitySink)
-            .ConfigureAwait(false);
-        return result.ToProtocolResult();
-    }
-
-    /// <summary>
     /// Prepares a child and asks the owning session to accept it. The parent reads the result through
     /// <c>file_read</c>, so the start is refused when the requester cannot use that tool. The spawner removes the run
     /// folder when the owner rejects the start, so a rejected start leaves no files.
@@ -97,8 +74,7 @@ public sealed class SubAgentSpawner
         SubAgentProfile profile, string task, string? runtimeContext,
         ToolInvocationContext context, CancellationToken ct, string? systemPromptOverlay)
     {
-        var prepared = await PrepareRunAsync(profile, task, runtimeContext, context, ct, systemPromptOverlay,
-            requireResultReader: true);
+        var prepared = await PrepareRunAsync(profile, task, runtimeContext, context, ct, systemPromptOverlay);
         var spawn = context.SpawnChildActor
             ?? throw new InvalidOperationException("A child start requires an owning session.");
         ChildRunAcceptance acceptance;
@@ -131,84 +107,9 @@ public sealed class SubAgentSpawner
         }
     }
 
-    internal async Task<EnrichedChildRunResult> SpawnRunAsync(
-        SubAgentProfile profile, string task, string? runtimeContext,
-        ToolInvocationContext context, CancellationToken ct, string? systemPromptOverlay,
-        ChannelWriter<ToolActivityUpdate>? activitySink)
-    {
-        IActorRef? child = null;
-        PreparedChildStart? prepared = null;
-        try
-        {
-            prepared = await PrepareRunAsync(profile, task, runtimeContext, context, ct, systemPromptOverlay,
-                requireResultReader: false);
-            context.Outputs.ReportSubAgentActivity(new SubAgentNotificationInfo
-            {
-                RunId = prepared.RunId, AgentName = profile.Name, IsStarted = true, ToolCount = prepared.ToolCount
-            });
-            var spawn = context.SpawnChildActor
-                ?? throw new InvalidOperationException("A child start requires an owning session.");
-            child = (IActorRef)await spawn(prepared.Props, prepared.ActorName, ct);
-            var result = await child.Ask<SubAgentResult>(prepared.Execution with
-            {
-                Cancellation = ct,
-                ActivitySink = activitySink
-            }, Timeout.InfiniteTimeSpan, ct);
-            result = await EnrichWorkingContextResultAsync(result,
-                prepared.Execution.Scope.InitialWorkingSnapshot, context.Audience, ct);
-            result = result with { RunId = prepared.RunId, ScopeId = prepared.Execution.Scope.ScopeId };
-            ReportCompletion(result);
-            if (result.Completion is ChildRunCompletion.Completed or ChildRunCompletion.Partial)
-                return new EnrichedChildRunResult.SuccessfulRun(result,
-                    new EnrichedChildRunResult.RunLocations(prepared.Storage.LogPath, prepared.Storage.ArtifactDirectory));
-            return new EnrichedChildRunResult.OtherRun(result);
-        }
-        catch (Exception error) when (!FatalExceptionPolicy.IsFatal(error))
-        {
-            if (prepared is not null)
-            {
-                if (child is null)
-                    SubAgentSpawnBreadcrumbs.ChildSpawnFailed(_logger, context, profile.Name, prepared.RunId, error);
-                else
-                    SubAgentSpawnBreadcrumbs.RunFailed(_logger, context, profile.Name, prepared.RunId, error);
-            }
-            if (child is not null)
-                TryStopSubAgent(child);
-            var result = new SubAgentResult
-            {
-                AgentName = new AgentName(profile.Name), RunId = prepared?.RunId,
-                ScopeId = prepared?.Execution.Scope.ScopeId,
-                Completion = error is OperationCanceledException
-                    ? new ChildRunCompletion.Cancelled(SubAgentOutcomeReason.CancelledByParent)
-                    : new ChildRunCompletion.Failed(error is ChildStartRejectedException rejected
-                        ? rejected.Reason : SubAgentOutcomeReason.SpawnError),
-                Output = error.Message
-            };
-            if (prepared is not null)
-                ReportCompletion(result);
-            return new EnrichedChildRunResult.OtherRun(result);
-        }
-        finally
-        {
-            activitySink?.TryComplete();
-        }
-
-        void ReportCompletion(SubAgentResult result)
-        {
-            context.Outputs.ReportSubAgentActivity(new SubAgentNotificationInfo
-            {
-                RunId = result.RunId ?? throw new InvalidOperationException("A child completion requires its run ID."),
-                AgentName = profile.Name, IsStarted = false,
-                Success = result.Success, Outcome = result.Outcome, OutcomeReason = result.OutcomeReason,
-                Findings = result.Findings, WorkingContext = result.WorkingContext
-            });
-        }
-    }
-
     private async Task<PreparedChildStart> PrepareRunAsync(
         SubAgentProfile profile, string task, string? runtimeContext,
-        ToolInvocationContext context, CancellationToken ct, string? systemPromptOverlay,
-        bool requireResultReader)
+        ToolInvocationContext context, CancellationToken ct, string? systemPromptOverlay)
     {
         SubAgentSpawnBreadcrumbs.SpawnRequested(_logger, context, profile.Name, task.Length);
         if (context.SpawnChildActor is null)
@@ -216,7 +117,7 @@ public sealed class SubAgentSpawner
             SubAgentSpawnBreadcrumbs.NoSessionContext(_logger, context, profile.Name);
             throw new ChildStartRejectedException(SubAgentOutcomeReason.SpawnUnavailable, "A child start requires an owning session.");
         }
-        var (definition, coreToolNames) = ResolveDefinition(profile, systemPromptOverlay, context, requireResultReader);
+        var (definition, coreToolNames) = ResolveDefinition(profile, systemPromptOverlay, context);
         var runId = SubAgentRunId.New();
         var subAgentScopeId = !string.IsNullOrWhiteSpace(context.SessionId)
             ? $"{context.SessionId}/subagent/{definition.Name}/{runId}"
@@ -259,7 +160,7 @@ public sealed class SubAgentSpawner
         if (profile is null)
             throw new ChildStartRejectedException(SubAgentOutcomeReason.SpawnUnavailable,
                 $"The agent profile '{run.AgentName.Value}' of this run no longer exists.");
-        var (definition, coreToolNames) = ResolveDefinition(profile, resume.Park.SkillOverlay, context, requireResultReader: true);
+        var (definition, coreToolNames) = ResolveDefinition(profile, resume.Park.SkillOverlay, context);
         var storage = (context.SessionStorage ?? throw new InvalidOperationException("A resume requires session storage."))
             .ForChild(run.RunId, run.ScopeId);
         var prepared = BuildStart(definition, coreToolNames, profile, context, run.RunId, run.ScopeId, storage, snapshot,
@@ -269,7 +170,7 @@ public sealed class SubAgentSpawner
 
     // The spawn rules on the tool set, and the definition of the agent.
     private (SubAgentDefinition Definition, IReadOnlySet<string> CoreToolNames) ResolveDefinition(
-        SubAgentProfile profile, string? skillOverlay, ToolInvocationContext context, bool requireResultReader)
+        SubAgentProfile profile, string? skillOverlay, ToolInvocationContext context)
     {
         var exposure = ResolveTools(context);
         if (exposure.Tools.Count == 0)
@@ -278,7 +179,7 @@ public sealed class SubAgentSpawner
             throw new ChildStartRejectedException(SubAgentOutcomeReason.NoToolsAvailable,
                 "No child tools are available under the parent audience policy.");
         }
-        if (requireResultReader && exposure.Tools.All(tool => tool.Name != FileReadTool.ToolName))
+        if (exposure.Tools.All(tool => tool.Name != FileReadTool.ToolName))
         {
             SubAgentSpawnBreadcrumbs.NoResultReader(_logger, context, profile.Name);
             throw new ChildStartRejectedException(SubAgentOutcomeReason.NoResultReader,
@@ -437,11 +338,6 @@ public sealed class SubAgentSpawner
         IReadOnlyList<INetclawTool> Tools,
         IReadOnlySet<string> CoreToolNames);
 
-    private static void TryStopSubAgent(IActorRef subAgent)
-    {
-        subAgent.Tell(PoisonPill.Instance);
-    }
-
     private static void CreateChildLogTarget(string logPath)
     {
         var directory = Path.GetDirectoryName(logPath)
@@ -469,63 +365,4 @@ public sealed class SubAgentSpawner
         // operator's quality workflow aligned without exposing SOUL.md or TOOLING.md.
         return _promptProvider.GetOperatingRules(context.Audience);
     }
-}
-
-/// <summary>Separates child completion from the locations that the spawner adds.</summary>
-internal abstract class EnrichedChildRunResult
-{
-    private EnrichedChildRunResult(SubAgentResult response)
-    {
-        ArgumentNullException.ThrowIfNull(response);
-        Response = response with { LogPath = null, ArtifactDirectory = null };
-    }
-
-    // Preserve the public response at the adapter boundary. Locations exist only on SuccessfulRun.
-    internal SubAgentResult Response { get; }
-
-    internal sealed record RunLocations
-    {
-        internal RunLocations(SessionLogPath logPath, ArtifactDirectory artifactDirectory)
-        {
-            ArgumentException.ThrowIfNullOrWhiteSpace(logPath.Value);
-            ArgumentException.ThrowIfNullOrWhiteSpace(artifactDirectory.Value);
-            LogPath = logPath;
-            ArtifactDirectory = artifactDirectory;
-        }
-
-        internal SessionLogPath LogPath { get; }
-        internal ArtifactDirectory ArtifactDirectory { get; }
-    }
-
-    internal sealed class SuccessfulRun : EnrichedChildRunResult
-    {
-        internal SuccessfulRun(SubAgentResult response, RunLocations locations) : base(response)
-        {
-            if (response.Completion is not (ChildRunCompletion.Completed or ChildRunCompletion.Partial))
-                throw new ArgumentException("A successful run requires completed or partial completion.", nameof(response));
-            Locations = locations ?? throw new ArgumentNullException(nameof(locations));
-        }
-
-        internal RunLocations Locations { get; }
-    }
-
-    internal sealed class OtherRun : EnrichedChildRunResult
-    {
-        internal OtherRun(SubAgentResult response) : base(response)
-        {
-            if (response.Completion is not (ChildRunCompletion.Failed or ChildRunCompletion.Cancelled))
-                throw new ArgumentException("An unsuccessful run requires failed or cancelled completion.", nameof(response));
-        }
-    }
-
-    internal SubAgentResult ToProtocolResult() => this switch
-    {
-        SuccessfulRun success => Response with
-        {
-            LogPath = success.Locations.LogPath.Value,
-            ArtifactDirectory = success.Locations.ArtifactDirectory.Value
-        },
-        OtherRun => Response,
-        _ => throw new InvalidOperationException("Unexpected enriched child result.")
-    };
 }

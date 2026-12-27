@@ -496,6 +496,7 @@ internal static class ProviderCommand
             return 1;
         }
 
+        ConfigFileHelper.RequireNoColonKeyOfProvider(config, secrets, name);
         if (providers?.Remove(name) == true)
             ConfigFileHelper.WriteConfigFile(paths.NetclawConfigPath, config);
 
@@ -511,72 +512,65 @@ internal static class ProviderCommand
     /// </summary>
     internal static Dictionary<string, ProviderEntry> LoadProviders(NetclawPaths paths)
     {
-        var configText = File.Exists(paths.NetclawConfigPath)
-            ? File.ReadAllText(paths.NetclawConfigPath) : "{}";
-        var secretsText = File.Exists(paths.SecretsPath)
-            ? File.ReadAllText(paths.SecretsPath) : "{}";
-
-        using var configDoc = JsonDocument.Parse(configText, JsonDefaults.ConfigDocument);
-        using var secretsDoc = JsonDocument.Parse(secretsText, JsonDefaults.ConfigDocument);
-
-        var result = new Dictionary<string, ProviderEntry>();
+        var result = new Dictionary<string, ProviderEntry>(StringComparer.OrdinalIgnoreCase);
         var configuredAuthMethods = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        if (configDoc.RootElement.TryGetProperty("Providers", out var configProviders))
+        var config = ConfigFileHelper.LoadJsonDict(paths.NetclawConfigPath, readOnly: true);
+        foreach (var (name, raw) in ConfigFileHelper.GetSectionOrNull(config, "Providers") ?? [])
         {
-            foreach (var prop in configProviders.EnumerateObject())
+            var entry = ConfigFileHelper.DeserializeSection<ProviderEntry>(raw) ?? new ProviderEntry();
+            var stored = ConfigFileHelper.DeserializeSection<JsonElement>(raw);
+            if (stored.TryGetKey(nameof(ProviderEntry.VendorOptions), out var vendorOptions)
+                && vendorOptions.ValueKind == JsonValueKind.Object)
             {
-                var entry = JsonSerializer.Deserialize<ProviderEntry>(prop.Value.GetRawText(), JsonDefaults.EnumAware)
-                    ?? new ProviderEntry();
-                if (prop.Value.TryGetProperty(nameof(ProviderEntry.VendorOptions), out var vendorOptions)
-                    && vendorOptions.ValueKind == JsonValueKind.Object)
-                {
-                    entry.SetVendorOptions(JsonNode.Parse(vendorOptions.GetRawText())?.AsObject());
-                }
-                if (prop.Value.TryGetProperty(nameof(ProviderEntry.AuthMethod), out _))
-                    configuredAuthMethods.Add(prop.Name);
-
-                result[prop.Name] = entry;
+                entry.SetVendorOptions(JsonNode.Parse(vendorOptions.GetRawText())?.AsObject());
             }
+            if (stored.TryGetKey(nameof(ProviderEntry.AuthMethod), out _))
+                configuredAuthMethods.Add(name);
+
+            result[name] = entry;
         }
 
         // Merge secrets on top
-        if (secretsDoc.RootElement.TryGetProperty("Providers", out var secretProviders))
+        var secrets = ConfigFileHelper.LoadSecrets(paths, readOnly: true);
+        if (ConfigFileHelper.GetSectionOrNull(secrets, "Providers") is { } secretProviders)
         {
-            foreach (var prop in secretProviders.EnumerateObject())
+            foreach (var (name, raw) in secretProviders)
             {
-                if (!result.TryGetValue(prop.Name, out var entry))
+                if (!result.TryGetValue(name, out var entry))
                     continue;
 
-                if (prop.Value.TryGetProperty("ApiKey", out var apiKey))
+                var secret = ConfigFileHelper.DeserializeSection<JsonElement>(raw);
+
+                if (secret.TryGetKey("ApiKey", out var apiKey))
                 {
                     var decrypted = ConfigFileHelper.DecryptIfEncrypted(paths, apiKey.GetString());
                     entry.ApiKey = new SensitiveString(decrypted);
                 }
 
-                if (prop.Value.TryGetProperty("OAuthAccessToken", out var oauthToken))
+                if (secret.TryGetKey("OAuthAccessToken", out var oauthToken))
                 {
                     var decrypted = ConfigFileHelper.DecryptIfEncrypted(paths, oauthToken.GetString());
                     entry.OAuthAccessToken = new SensitiveString(decrypted);
                 }
 
-                if (prop.Value.TryGetProperty("OAuthRefreshToken", out var refreshToken))
+                if (secret.TryGetKey("OAuthRefreshToken", out var refreshToken))
                 {
                     var decrypted = ConfigFileHelper.DecryptIfEncrypted(paths, refreshToken.GetString());
                     entry.OAuthRefreshToken = new SensitiveString(decrypted);
                 }
 
-                if (prop.Value.TryGetProperty("OAuthAccountId", out var accountId))
+                if (secret.TryGetKey("OAuthAccountId", out var accountId))
                 {
                     var decrypted = ConfigFileHelper.DecryptIfEncrypted(paths, accountId.GetString());
                     entry.OAuthAccountId = new SensitiveString(decrypted);
                 }
 
-                if (prop.Value.TryGetProperty("OAuthTokenExpiry", out var tokenExpiry))
+                if (secret.TryGetKey("OAuthTokenExpiry", out var tokenExpiry))
                 {
                     // A key in secrets.json wins over a retired netclaw.json key, JSON null
                     // included. A value that is not a date fails loudly, as it does in the daemon.
-                    var location = $"secrets.json Providers:{prop.Name}:OAuthTokenExpiry";
+                    var location = $"secrets.json Providers:{name}:OAuthTokenExpiry";
                     if (tokenExpiry.ValueKind is not (JsonValueKind.String or JsonValueKind.Null))
                         throw new InvalidDataException($"{location} must be a string or null, not {tokenExpiry.ValueKind}.");
 

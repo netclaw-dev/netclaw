@@ -1346,13 +1346,6 @@ public sealed class ChatPageTests
         private readonly IReadOnlyList<SessionOutput>? _replay;
 
         /// <summary>
-        /// Set when the page routes Escape to app shutdown (the pre-#1757
-        /// buggy path). Tests assert this stays false while an approval prompt
-        /// is pending.
-        /// </summary>
-        public bool ShutdownRequested => LifecycleEvents.Contains("shutdown");
-
-        /// <summary>
         /// Ordered record of ViewModel lifecycle events, in the order they
         /// happened. Lets tests prove that Escape submitted a deny BEFORE the
         /// explicit Ctrl+Q quit — the flag alone can't distinguish which key

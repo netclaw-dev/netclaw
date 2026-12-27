@@ -48,7 +48,7 @@ public sealed class MimeTypeCatalogTests
     [InlineData("application/json", AttachmentCategory.Document)]
     public void GetCategory_is_catalog_backed_not_prefix_backed(string mimeType, AttachmentCategory expected)
     {
-        Assert.Equal(expected, MimeTypeCatalog.GetCategory(mimeType));
+        Assert.Equal(expected, MimeTypeCatalog.GetCategory(new MimeType(mimeType)));
     }
 
     [Theory]
@@ -58,9 +58,10 @@ public sealed class MimeTypeCatalogTests
     [InlineData(".potx", MimeTypeCatalog.ApplicationPotx)]
     [InlineData(".mp4", MimeTypeCatalog.VideoMp4)]
     [InlineData(".m4a", MimeTypeCatalog.AudioMp4)]
-    public void FromExtension_returns_canonical_mime(string extension, string expected)
+    public void TryGetFromExtension_returns_canonical_mime(string extension, string expected)
     {
-        Assert.Equal(new MimeType(expected), MimeTypeCatalog.FromExtension(extension));
+        Assert.True(MimeTypeCatalog.TryGetFromExtension(new FileExtension(extension), out var mimeType));
+        Assert.Equal(new MimeType(expected), mimeType);
     }
 
     [Theory]
@@ -70,7 +71,7 @@ public sealed class MimeTypeCatalogTests
     [InlineData("application/octet-stream", false)]
     public void IsText_uses_catalog_metadata(string mimeType, bool expected)
     {
-        Assert.Equal(expected, MimeTypeCatalog.IsText(mimeType));
+        Assert.Equal(expected, MimeTypeCatalog.IsText(new MimeType(mimeType)));
     }
 
     [Theory]
@@ -82,7 +83,7 @@ public sealed class MimeTypeCatalogTests
     [InlineData("application/pdf", false)]
     public void IsModelInputSupported_only_allows_explicit_images(string mimeType, bool expected)
     {
-        Assert.Equal(expected, MimeTypeCatalog.IsModelInputSupported(mimeType));
+        Assert.Equal(expected, MimeTypeCatalog.IsModelInputSupported(new MimeType(mimeType)));
     }
 
     [Fact]

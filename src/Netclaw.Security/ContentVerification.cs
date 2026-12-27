@@ -74,7 +74,7 @@ public static class ContentVerification
 /// Outcome of <see cref="ContentVerification.ResolveAsync"/>. Carries the
 /// structured facts each caller needs to log and to phrase its own rejection.
 /// </summary>
-public abstract record ContentVerificationResult
+public closed record ContentVerificationResult
 {
     public sealed record Verified(MimeType MimeType, AttachmentCategory Category) : ContentVerificationResult;
 

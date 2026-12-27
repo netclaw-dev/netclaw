@@ -3,15 +3,9 @@
 //      Copyright (C) 2026 - 2026 Petabridge, LLC <https://petabridge.com>
 // </copyright>
 // -----------------------------------------------------------------------
-using System.Runtime.InteropServices;
 using Netclaw.Configuration;
 
 namespace Netclaw.Cli.Mcp;
-
-internal sealed record ChromeDetectionResult(
-    bool IsInstalled,
-    string? ExecutablePath,
-    string? Reason);
 
 internal static class BrowserAutomationRuntimeDetector
 {
@@ -44,32 +38,20 @@ internal static class BrowserAutomationRuntimeDetector
         "/Applications/Chromium.app/Contents/MacOS/Chromium"
     ];
 
-    public static ChromeDetectionResult DetectChrome()
+    public static bool IsChromeInstalled()
     {
         var envPath = Environment.GetEnvironmentVariable("CHROME_PATH");
         if (!string.IsNullOrWhiteSpace(envPath) && File.Exists(envPath))
-        {
-            return new ChromeDetectionResult(true, envPath, null);
-        }
+            return true;
 
         foreach (var command in ChromeCommandCandidates)
         {
-            var resolved = ResolveCommandPath(command);
-            if (resolved is not null)
-                return new ChromeDetectionResult(true, resolved, null);
+            if (ResolveCommandPath(command) is not null)
+                return true;
         }
 
         var platformPaths = OperatingSystem.IsMacOS() ? MacPathCandidates : LinuxPathCandidates;
-        foreach (var path in platformPaths)
-        {
-            if (File.Exists(path))
-                return new ChromeDetectionResult(true, path, null);
-        }
-
-        return new ChromeDetectionResult(
-            false,
-            null,
-            "local Chrome executable not found");
+        return platformPaths.Any(File.Exists);
     }
 
     public static bool HasNodeRuntime()
@@ -158,7 +140,7 @@ internal static class BrowserAutomationRuntimeDetector
             return explicitBrowser;
         }
 
-        return DetectChrome().IsInstalled ? "chrome" : "firefox";
+        return IsChromeInstalled() ? "chrome" : "firefox";
     }
 
     public static string GetPlaywrightBrowserFromArguments(IReadOnlyList<string>? args)
@@ -183,7 +165,7 @@ internal static class BrowserAutomationRuntimeDetector
     {
         return browser.ToLowerInvariant() switch
         {
-            "chrome" => DetectChrome().IsInstalled,
+            "chrome" => IsChromeInstalled(),
             "firefox" => HasPlaywrightFirefoxBrowserInstalled(),
             "webkit" => HasPlaywrightWebkitBrowserInstalled(),
             "msedge" => HasMicrosoftEdgeInstalled(),
@@ -226,18 +208,6 @@ internal static class BrowserAutomationRuntimeDetector
             : Path.Combine(nodeRoot, "bin");
 
         return Directory.Exists(bin) ? bin : null;
-    }
-
-    public static string GetNodeArchivePlatformToken()
-    {
-        var os = OperatingSystem.IsMacOS() ? "darwin" : "linux";
-        var arch = RuntimeInformation.OSArchitecture switch
-        {
-            Architecture.Arm64 => "arm64",
-            _ => "x64"
-        };
-
-        return $"{os}-{arch}";
     }
 
     private static string? ResolveCommandPath(string command)

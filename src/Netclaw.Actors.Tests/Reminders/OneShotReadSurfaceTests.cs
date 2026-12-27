@@ -181,16 +181,15 @@ public sealed class OneShotReadSurfaceTests : OneShotReminderTestBase
     {
         var definition = await SeedAsync("ended-toggle");
 
-        var enable = await Manager.Ask<ReminderStateResponse>(
+        var enable = await Manager.Ask<EnableReminderResponse>(
             new EnableReminderCommand(definition.Id), AskTimeout, TestContext.Current.CancellationToken);
-        var disable = await Manager.Ask<ReminderStateResponse>(
+        var disable = await Manager.Ask<DisableReminderResponse>(
             new DisableReminderCommand(definition.Id), AskTimeout, TestContext.Current.CancellationToken);
 
-        foreach (var response in new[] { enable, disable })
-        {
-            Assert.False(response.Found);
-            Assert.Contains("ended", response.ErrorMessage, StringComparison.OrdinalIgnoreCase);
-        }
+        var enableReason = Assert.IsType<EnableReminderResponse.NotFound>(enable).Reason;
+        var disableReason = Assert.IsType<DisableReminderResponse.NotFound>(disable).Reason;
+        foreach (var reason in new[] { enableReason, disableReason })
+            Assert.Contains("ended", reason, StringComparison.OrdinalIgnoreCase);
 
         Assert.Null(Definitions.Get(definition.Id));
         Assert.True(TombstoneExists(definition.Id));
@@ -207,8 +206,8 @@ public sealed class OneShotReadSurfaceTests : OneShotReminderTestBase
 
         var cancelled = await CancelAsync(definition.Id, TeamCaller);
 
-        Assert.True(cancelled.Found);
-        var ended = ReminderEndedProtocol.ReadEnded(cancelled, "AlreadyEnded");
+        var alreadyEnded = Assert.IsType<ReminderCancelledResponse.AlreadyEnded>(cancelled);
+        var ended = ReminderEndedProtocol.ReadEnded(alreadyEnded, "Ended");
         Assert.NotNull(ended);
         Assert.Equal("Completed", ended.Outcome);
         Assert.Equal(endedAt.ToUnixTimeMilliseconds(), ended.EndedAt.ToUnixTimeMilliseconds());
@@ -226,7 +225,7 @@ public sealed class OneShotReadSurfaceTests : OneShotReminderTestBase
         var cancelled = await CancelAsync(definition.Id, TeamCaller);
         var unknown = await CancelAsync(new ReminderId("never-existed"), TeamCaller);
 
-        Assert.False(cancelled.Found);
+        Assert.IsType<ReminderCancelledResponse.NotFound>(cancelled);
         Assert.Equal(unknown with { Id = definition.Id }, cancelled);
         Assert.True(TombstoneExists(definition.Id));
     }

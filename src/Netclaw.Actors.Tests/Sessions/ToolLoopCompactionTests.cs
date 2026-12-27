@@ -105,29 +105,14 @@ public class ToolLoopCompactionTests : LlmSessionTestBase
         });
 
         var sessionId = new SessionId("test-channel/tool-loop-compaction");
-        var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("tool-compact-sub");
 
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
 
         var busy = CreateTestProbe("tool-loop-compaction-busy");
-        await sessionManager.Ask<SessionJoined>(new JoinSession(busy)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.ProcessingState
-        }, TestContext.Current.CancellationToken);
-        await busy.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(busy, sessionId, OutputFilter.ProcessingState);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Search for something"
-        }, TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Search for something", null);
 
         // The first LLM call returns a tool call (with 800 token usage).
         // After tool execution completes, the actor should detect that
@@ -181,20 +166,10 @@ public class ToolLoopCompactionTests : LlmSessionTestBase
         _fakeToolExecutor.Results["web_search"] = "same result";
 
         var sessionId = new SessionId("test-channel/cycle-compaction");
-        var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("cycle-compaction-sub");
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Repeat a search across compaction."
-        }, TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Repeat a search across compaction.", null);
 
         await subscriber.ExpectMsgAsync<ToolCallOutput>(cancellationToken: TestContext.Current.CancellationToken);
         await subscriber.ExpectMsgAsync<UsageOutput>(cancellationToken: TestContext.Current.CancellationToken);
@@ -235,20 +210,10 @@ public class ToolLoopCompactionTests : LlmSessionTestBase
         _fakeToolExecutor.Results["load_tool"] = "deferred_probe";
 
         var sessionId = new SessionId("test-channel/schema-compaction");
-        var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("schema-compaction-sub");
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Load a deferred tool before compaction."
-        }, TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Load a deferred tool before compaction.", null);
 
         await subscriber.ExpectMsgAsync<ToolCallOutput>(cancellationToken: TestContext.Current.CancellationToken);
         await subscriber.ExpectMsgAsync<UsageOutput>(cancellationToken: TestContext.Current.CancellationToken);

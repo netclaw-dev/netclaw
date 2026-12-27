@@ -14,21 +14,14 @@ controls.
 
 ## Current implementation status
 
-Discord runtime policy, reminder routing, and init wizard support are in place,
-but the default transport registrations are still placeholders.
-
-- `UnconfiguredDiscordGatewayClient` fails loud on connect
-- `UnconfiguredDiscordReplyClient` fails loud on outbound post
-
-If `Discord.Enabled = true` and you do not register concrete transport clients,
-daemon startup fails by design.
+Discord runtime policy, reminder routing, and init wizard support are in place.
+The daemon registers `DiscordNetGatewayClient` and `DiscordNetReplyClient` as
+the transport clients.
 
 ## Prerequisites
 
 - A Discord bot token
 - Discord snowflake IDs for channels and/or users you plan to allow
-- Concrete implementations of `IDiscordGatewayClient` and
-  `IDiscordReplyClient` registered in daemon DI
 
 ## Configuration
 
@@ -38,7 +31,6 @@ Put non-secret behavior in `~/.netclaw/config/netclaw.json`:
 {
   "Discord": {
     "Enabled": true,
-    "DefaultChannelId": "129847561203948576",
     "AllowDirectMessages": false,
     "AllowedChannelIds": ["129847561203948576", "130111223344556677"],
     "AllowedUserIds": ["120001112223334445"],
@@ -65,7 +57,7 @@ Supported Discord settings:
 
 - `Enabled` - toggles Discord channel startup
 - `BotToken` - bot token used by Discord gateway/reply clients
-- `DefaultChannelId` - optional primary channel allow entry
+- `DefaultChannelId` - an extra allowed channel ID, beside `AllowedChannelIds`. You do not need it for a channel that `AllowedChannelIds` lists. The setup wizard does not write it. The channel editor lists the channel, and it deletes the key when you remove the channel there
 - `AllowDirectMessages` - defaults to `false` (secure by default)
 - `AllowedChannelIds` - allow-list for non-DM channel traffic
 - `AllowedUserIds` - optional user allow-list (empty means no user filter)
@@ -105,7 +97,10 @@ Discord ACL evaluation follows fail-closed rules.
 - DMs are denied unless `AllowDirectMessages = true`.
 - Non-DM traffic is denied unless channel is in `AllowedChannelIds` or matches
   `DefaultChannelId`.
-- If `AllowedUserIds` is non-empty, sender must be listed.
+- If `AllowedUserIds` is non-empty, sender must be listed. This rule applies to messages
+  and to clicks on approval buttons. Netclaw ignores a click from a user who is not listed.
+- If `AllowedUserIds` is empty, any user in a shared channel can answer a prompt that
+  automation raised.
 - Audience is resolved in this order:
   1. explicit channel override from `ChannelAudiences[channelId]`
   2. DM override from `ChannelAudiences["dm"]`

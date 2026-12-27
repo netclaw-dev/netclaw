@@ -26,10 +26,8 @@ public sealed class DiscordReminderTargetResolverTests
     {
         var result = await _resolver.ResolveAsync($"<#{ChannelId}>", TestContext.Current.CancellationToken);
 
-        Assert.True(result.Success);
-        Assert.Equal(ReminderTargetKind.Channel, result.Kind);
-        Assert.Equal(ChannelId, result.ResolvedId);
-        Assert.Null(result.ErrorMessage);
+        var channel = Assert.IsType<ReminderTargetResolution.Channel>(result);
+        Assert.Equal(ChannelId, channel.Id);
     }
 
     [Fact]
@@ -37,10 +35,8 @@ public sealed class DiscordReminderTargetResolverTests
     {
         var result = await _resolver.ResolveAsync($"channel:{ChannelId}", TestContext.Current.CancellationToken);
 
-        Assert.True(result.Success);
-        Assert.Equal(ReminderTargetKind.Channel, result.Kind);
-        Assert.Equal(ChannelId, result.ResolvedId);
-        Assert.Null(result.ErrorMessage);
+        var channel = Assert.IsType<ReminderTargetResolution.Channel>(result);
+        Assert.Equal(ChannelId, channel.Id);
     }
 
     [Fact]
@@ -48,10 +44,8 @@ public sealed class DiscordReminderTargetResolverTests
     {
         var result = await _resolver.ResolveAsync("channel:129847561203948577", TestContext.Current.CancellationToken);
 
-        Assert.False(result.Success);
-        Assert.Equal(ReminderTargetKind.Unknown, result.Kind);
-        Assert.Null(result.ResolvedId);
-        Assert.Contains("allowed channels", result.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+        var unresolved = Assert.IsType<ReminderTargetResolution.Unresolved>(result);
+        Assert.Contains("allowed channels", unresolved.Reason, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
@@ -59,10 +53,8 @@ public sealed class DiscordReminderTargetResolverTests
     {
         var result = await _resolver.ResolveAsync("129847561203948576", TestContext.Current.CancellationToken);
 
-        Assert.False(result.Success);
-        Assert.Equal(ReminderTargetKind.Unknown, result.Kind);
-        Assert.Null(result.ResolvedId);
-        Assert.Contains("ambiguous", result.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+        var unresolved = Assert.IsType<ReminderTargetResolution.Unresolved>(result);
+        Assert.Contains("ambiguous", unresolved.Reason, StringComparison.OrdinalIgnoreCase);
     }
 
     [Theory]
@@ -80,10 +72,8 @@ public sealed class DiscordReminderTargetResolverTests
 
         var result = await resolver.ResolveAsync(input, TestContext.Current.CancellationToken);
 
-        Assert.True(result.Success);
-        Assert.Equal(ReminderTargetKind.User, result.Kind);
-        Assert.Equal("129847561203948576", result.ResolvedId);
-        Assert.Null(result.ErrorMessage);
+        var user = Assert.IsType<ReminderTargetResolution.User>(result);
+        Assert.Equal("129847561203948576", user.Id);
     }
 
     [Fact]
@@ -97,10 +87,8 @@ public sealed class DiscordReminderTargetResolverTests
 
         var result = await resolver.ResolveAsync($"dm:{UserId}", TestContext.Current.CancellationToken);
 
-        Assert.False(result.Success);
-        Assert.Equal(ReminderTargetKind.Unknown, result.Kind);
-        Assert.Null(result.ResolvedId);
-        Assert.Contains("disabled", result.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+        var unresolved = Assert.IsType<ReminderTargetResolution.Unresolved>(result);
+        Assert.Contains("disabled", unresolved.Reason, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
@@ -108,10 +96,8 @@ public sealed class DiscordReminderTargetResolverTests
     {
         var result = await _resolver.ResolveAsync("dm:130111223344556678", TestContext.Current.CancellationToken);
 
-        Assert.False(result.Success);
-        Assert.Equal(ReminderTargetKind.Unknown, result.Kind);
-        Assert.Null(result.ResolvedId);
-        Assert.Contains("allowed users", result.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+        var unresolved = Assert.IsType<ReminderTargetResolution.Unresolved>(result);
+        Assert.Contains("allowed users", unresolved.Reason, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
@@ -119,10 +105,8 @@ public sealed class DiscordReminderTargetResolverTests
     {
         var result = await _resolver.ResolveAsync("dm:not-a-user-id", TestContext.Current.CancellationToken);
 
-        Assert.False(result.Success);
-        Assert.Equal(ReminderTargetKind.Unknown, result.Kind);
-        Assert.Null(result.ResolvedId);
-        Assert.Contains("direct-message", result.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+        var unresolved = Assert.IsType<ReminderTargetResolution.Unresolved>(result);
+        Assert.Contains("direct-message", unresolved.Reason, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
@@ -130,9 +114,7 @@ public sealed class DiscordReminderTargetResolverTests
     {
         var result = await _resolver.ResolveAsync("@aaron", TestContext.Current.CancellationToken);
 
-        Assert.False(result.Success);
-        Assert.Equal(ReminderTargetKind.Unknown, result.Kind);
-        Assert.Null(result.ResolvedId);
-        Assert.Contains("user target", result.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+        var unresolved = Assert.IsType<ReminderTargetResolution.Unresolved>(result);
+        Assert.Contains("user target", unresolved.Reason, StringComparison.OrdinalIgnoreCase);
     }
 }

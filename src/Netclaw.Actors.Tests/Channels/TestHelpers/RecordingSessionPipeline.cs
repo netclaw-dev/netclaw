@@ -23,7 +23,6 @@ public sealed class RecordingSessionPipeline : ISessionPipeline
     private readonly bool _reactive;
     private readonly TaskCompletionSource<SessionPipelineOptions> _created = new(
         TaskCreationOptions.RunContinuationsAsynchronously);
-    private SessionPipelineOptions? _capturedOptions;
     private SharedKillSwitch? _killSwitch;
     private Channel<SessionOutput>? _laterOutputs;
     private TaskCompletionSource? _creationGate;
@@ -55,7 +54,6 @@ public sealed class RecordingSessionPipeline : ISessionPipeline
         _reactive = reactive;
     }
 
-    public SessionPipelineOptions? CapturedOptions => Volatile.Read(ref _capturedOptions);
     public Task<SessionPipelineOptions> Created => _created.Task;
 
     public void InstallCreationGate() =>
@@ -85,6 +83,17 @@ public sealed class RecordingSessionPipeline : ISessionPipeline
     /// </summary>
     public int CreateCount => Volatile.Read(ref _createCount);
     private int _createCount;
+
+    /// <summary>Number of <see cref="MaterializedSession.Rejoin"/> calls.</summary>
+    public int RejoinCount => Volatile.Read(ref _rejoinCount);
+    private int _rejoinCount;
+
+    /// <summary>Number of <see cref="MaterializedSession.RejoinNewSession"/> calls.</summary>
+    public int ActivationCount => Volatile.Read(ref _activationCount);
+    private int _activationCount;
+
+    /// <summary>When set, each <see cref="CreateAsync"/> call checks this gate, as the real pipeline does.</summary>
+    public SessionIngressGate? IngressGate { get; set; }
 
     /// <summary>
     /// When set, <see cref="SendFeedbackAsync"/> throws this exception and
@@ -126,8 +135,8 @@ public sealed class RecordingSessionPipeline : ISessionPipeline
         IMaterializer? materializer = null,
         CancellationToken cancellationToken = default)
     {
+        IngressGate?.ThrowIfClosed();
         var generation = Interlocked.Increment(ref _createCount);
-        Volatile.Write(ref _capturedOptions, options);
         _created.TrySetResult(options);
         if (_creationGate is { } creationGate)
             await creationGate.Task.WaitAsync(cancellationToken);
@@ -210,7 +219,8 @@ public sealed class RecordingSessionPipeline : ISessionPipeline
             }));
         }
 
-        return new MaterializedSession(input, output, killSwitch);
+        return new MaterializedSession(input, output, killSwitch, rejoin: () => Interlocked.Increment(ref _rejoinCount),
+            reportActivated: () => Interlocked.Increment(ref _activationCount));
     }
 
     private async Task ObserveDrainAsync(Task completion)

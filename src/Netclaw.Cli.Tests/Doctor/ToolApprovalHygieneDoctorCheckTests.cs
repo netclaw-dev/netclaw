@@ -92,7 +92,7 @@ public sealed class ToolApprovalHygieneDoctorCheckTests : IDisposable
 
         var check = await new ToolApprovalHygieneDoctorCheck(paths).RunAsync(TestContext.Current.CancellationToken);
         var fixService = new DoctorFixService(paths);
-        var plan = await fixService.BuildPlanAsync(TestContext.Current.CancellationToken);
+        var plan = await fixService.BuildPlanAsync();
         await fixService.ApplyAsync(plan, TestContext.Current.CancellationToken);
 
         Assert.Equal(DoctorSeverity.Warning, check.Severity);

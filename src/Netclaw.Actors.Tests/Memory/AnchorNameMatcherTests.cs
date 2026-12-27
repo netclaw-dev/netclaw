@@ -128,63 +128,6 @@ public sealed class AnchorNameMatcherTests
         Assert.False(AnchorNameMatcher.IsFuzzyMatch(tokensA, tokensB));
     }
 
-    // ── FindFuzzyMatches ────────────────────────────────────────────
-
-    [Fact]
-    public void FindFuzzyMatches_returns_subset_matches()
-    {
-        var existing = new List<string>
-        {
-            "akka-net-release",
-            "user-preferred-color",
-            "akka-net-latest-release",
-            "database-config"
-        };
-
-        // "akka-net-release-1.5.62" tokens = {akka, net, release, 1.5.62}
-        // "akka-net-release" tokens = {akka, net, release} -> subset of proposal -> match
-        // "akka-net-latest-release" tokens = {akka, net, latest, release} -> Jaccard = 3/5 = 0.6,
-        //   unmatched = 2 which is <= MaxTokenDifference(2) -> also matches
-        var matches = AnchorNameMatcher.FindFuzzyMatches("akka-net-release-1.5.62", existing);
-
-        Assert.Contains("akka-net-release", matches);
-        Assert.Contains("akka-net-latest-release", matches);
-        Assert.DoesNotContain("user-preferred-color", matches);
-        Assert.DoesNotContain("database-config", matches);
-    }
-
-    [Fact]
-    public void FindFuzzyMatches_returns_superset_matches()
-    {
-        var existing = new List<string>
-        {
-            "akka-net-release-info",
-            "user-preferred-color",
-            "database-config"
-        };
-
-        // "akka-net-release" tokens = {akka, net, release}
-        // "akka-net-release-info" tokens = {akka, net, release, info} -> "akka-net-release" is a subset -> match
-        var matches = AnchorNameMatcher.FindFuzzyMatches("akka-net-release", existing);
-
-        Assert.Contains("akka-net-release-info", matches);
-        Assert.DoesNotContain("user-preferred-color", matches);
-        Assert.DoesNotContain("database-config", matches);
-    }
-
-    [Fact]
-    public void FindFuzzyMatches_returns_empty_for_no_matches()
-    {
-        var existing = new List<string>
-        {
-            "user-preferred-color",
-            "database-config"
-        };
-
-        var matches = AnchorNameMatcher.FindFuzzyMatches("akka-net-release", existing);
-        Assert.Empty(matches);
-    }
-
     // ── ComputeContentOverlap ───────────────────────────────────────
 
     [Fact]

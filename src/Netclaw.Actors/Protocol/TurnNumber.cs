@@ -16,8 +16,6 @@ namespace Netclaw.Actors.Protocol;
 /// </summary>
 public readonly record struct TurnNumber(int Value)
 {
-    public static explicit operator TurnNumber(int value) => new(value);
-
     public override string ToString() => Value.ToString();
 }
 

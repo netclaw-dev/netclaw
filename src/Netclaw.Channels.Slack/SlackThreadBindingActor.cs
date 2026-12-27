@@ -97,7 +97,6 @@ internal sealed class SlackThreadBindingActor : ChannelSessionBindingActor<Slack
         base.PostStop();
     }
     protected override TimeSpan InitializationTimeout => OperationTimeout;
-    protected override void PersistCursor(CursorAdvanced value, Action<CursorAdvanced> apply) => PersistAsync(value, apply);
     protected override bool IsApprovalRequest(ToolInteractionRequest request) => true;
     protected override string? RenderTextOutput(TextOutput output)
     {

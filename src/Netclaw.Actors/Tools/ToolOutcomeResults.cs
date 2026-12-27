@@ -20,17 +20,6 @@ internal static class ToolOutcomeResults
         => Complete(context, result, new ToolInvocationReceipt.Succeeded(
             [new ToolFileActivity(canonicalPath, kind)], null));
 
-    public static string SuccessFiles(
-        this ToolInvocationContext context,
-        string result,
-        IEnumerable<string> canonicalPaths,
-        ToolFileActivityKind kind)
-        => Complete(
-            context,
-            result,
-            new ToolInvocationReceipt.Succeeded(
-                [.. canonicalPaths.Select(path => new ToolFileActivity(path, kind))], null));
-
     public static string SuccessProject(
         this ToolInvocationContext context,
         string result,
@@ -39,17 +28,6 @@ internal static class ToolOutcomeResults
             context,
             result,
             new ToolInvocationReceipt.Succeeded([], canonicalProjectDirectory));
-
-    public static string SuccessProjectChange(
-        this ToolInvocationContext context,
-        string result,
-        string canonicalChangedPath,
-        string canonicalProjectDirectory)
-        => Complete(
-            context,
-            result,
-            new ToolInvocationReceipt.Succeeded(
-                [new ToolFileActivity(canonicalChangedPath, ToolFileActivityKind.Changed)], canonicalProjectDirectory));
 
     public static string InvalidInput(this ToolInvocationContext context, string result)
         => Complete(context, result, new ToolInvocationReceipt.OtherOutcome(ToolInvocationOutcomeCategory.InvalidInput));

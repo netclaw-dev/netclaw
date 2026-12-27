@@ -7,7 +7,6 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.AI;
-using Microsoft.Extensions.Configuration;
 using Netclaw.Actors.Tools;
 using Netclaw.Cli.Config;
 using Netclaw.Cli.Daemon;
@@ -62,7 +61,7 @@ public sealed class McpGrantAllowListTests : IDisposable
             : new HttpResponseMessage(HttpStatusCode.NotFound));
         var paths = new NetclawPaths(Path.Combine(_dir.Path, Guid.NewGuid().ToString("N")));
         paths.EnsureDirectoriesExist();
-        return new DaemonApi(factory, new ConfigurationBuilder().Build(), paths, DaemonApiTestDependencies.CreateProofProtector(), TimeProvider.System);
+        return new DaemonApi(factory, paths, DaemonApiTestDependencies.CreateProofProtector(), TimeProvider.System);
     }
 
     // The tools the audience can call after the command, by the policy the daemon builds from the file.
@@ -132,6 +131,23 @@ public sealed class McpGrantAllowListTests : IDisposable
         Assert.Equal(0, await RunAsync("--grant", "echo,add", "--audience", "team"));
 
         Assert.Equal(["add", "echo"], Callable(TrustAudience.Team));
+    }
+
+    // The daemon reads [] and "" as no grants, and a server with no grants entry exposes each of its tools.
+    [Theory]
+    [InlineData("[]", "--revoke add", "echo, process-info")]
+    [InlineData("[]", "--grant add", "add, echo, process-info")]
+    [InlineData("[]", "--snapshot", "add, echo, process-info")]
+    [InlineData("\"\"", "--revoke add", "echo, process-info")]
+    public async Task Tools_OverGrantsWithNoSettings_WritesTheGrantsOfTheServer(string grants, string change, string expected)
+    {
+        WriteTeam($"\"AllowedMcpServers\": [ \"dropbox\" ], \"McpServerToolGrants\": {grants}");
+        Assert.Equal(ServerTools, Callable(TrustAudience.Team));
+
+        Assert.Equal(0, await RunAsync([.. change.Split(' '), "--audience", "team"]));
+
+        Assert.Equal(expected, string.Join(", ", Callable(TrustAudience.Team)));
+        Assert.Equal(expected, string.Join(", ", ConfigFileHelper.LoadToolConfig(_paths).AudienceProfiles.Team.McpServerToolGrants!["dropbox"]));
     }
 
     [Fact]

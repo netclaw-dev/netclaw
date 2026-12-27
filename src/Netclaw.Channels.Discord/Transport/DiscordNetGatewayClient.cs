@@ -24,13 +24,6 @@ internal sealed class DiscordNetGatewayClient : IDiscordGatewayClient, IDiscordG
     public event Func<string, Task>? CleanReconnectRequired;
     public event Func<DiscordGatewaySnapshot, Task>? ConnectionRestored;
 
-    internal enum DiscordChannelKind
-    {
-        GuildChannel,
-        Thread,
-        DirectMessage,
-    }
-
     public DiscordNetGatewayClient(
         ActorSystem actorSystem,
         DiscordSocketClient client,
@@ -85,21 +78,6 @@ internal sealed class DiscordNetGatewayClient : IDiscordGatewayClient, IDiscordG
     }
 
     public void Dispose() => _actorSystem.Stop(_lifecycleActor);
-
-    internal static (string ChannelId, string ReplyChannelId, string ThreadOrMessageId) ResolveChannelContext(
-        ulong channelId, ulong messageId,
-        DiscordChannelKind kind,
-        ulong? parentChannelId) =>
-        DiscordNetGatewayLifecycleActor.ResolveChannelContext(
-            channelId,
-            messageId,
-            kind switch
-            {
-                DiscordChannelKind.Thread => DiscordNetGatewayLifecycleActor.DiscordChannelKind.Thread,
-                DiscordChannelKind.DirectMessage => DiscordNetGatewayLifecycleActor.DiscordChannelKind.DirectMessage,
-                _ => DiscordNetGatewayLifecycleActor.DiscordChannelKind.GuildChannel,
-            },
-            parentChannelId);
 
     Task IDiscordGatewayEventSink.PublishMessageAsync(DiscordGatewayMessage message) =>
         MessageReceived?.Invoke(message) ?? Task.CompletedTask;

@@ -56,9 +56,6 @@ public sealed class DiscordStepViewModel : IWizardStepViewModel, IChannelAdapter
     public bool IsApplicable(WizardContext context) => true;
 
     public int CurrentSubStep => _currentSubStep;
-    public int SubStepCount => DiscordEnabled
-        ? (SkipEnableSubStep ? 4 : 5) + (RestrictToSpecificUsers ? 1 : 0)
-        : 1;
 
     public string GetHelpText() => _currentSubStep switch
     {
@@ -198,7 +195,6 @@ public sealed class DiscordStepViewModel : IWizardStepViewModel, IChannelAdapter
         builder.Discord = new DiscordConfigSection
         {
             Enabled = true,
-            DefaultChannelId = resolvedChannelIds.FirstOrDefault(),
             AllowedChannelIds = resolvedChannelIds.Count > 0 ? resolvedChannelIds : null,
             AllowDirectMessages = AllowDirectMessages,
             AllowedUserIds = userIds.Count > 0 ? userIds : null,

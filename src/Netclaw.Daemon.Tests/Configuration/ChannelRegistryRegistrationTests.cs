@@ -232,7 +232,6 @@ public sealed class ChannelRegistryRegistrationTests
             TestContext.Current.CancellationToken);
         Assert.True(tui.IsEnabled);
         Assert.Equal(ChannelHealthStatus.Healthy, tui.Health);
-        Assert.True(tui.IsReady);
     }
 
     [Fact]
@@ -366,7 +365,7 @@ public sealed class ChannelRegistryRegistrationTests
             [new StaticChannelDescriptorProvider(descriptor)],
             Array.Empty<IChannelRuntimeSnapshotProvider>(),
             [resolver]);
-        var request = new ChannelAddressResolutionRequest(key, ChannelAddressKind.User, "jennifer", requireSingleMatch: false);
+        var request = new ChannelAddressResolutionRequest(key, ChannelAddressKind.User, "jennifer");
 
         var result = await registry.ResolveAddressAsync(request, TestContext.Current.CancellationToken);
 
@@ -676,7 +675,7 @@ public sealed class ChannelRegistryRegistrationTests
         public Task<DiscordPostResult> PostReplyAsync(
             DiscordPostMessage message,
             CancellationToken cancellationToken = default)
-            => Task.FromResult(DiscordPostResult.Default);
+            => Task.FromResult(new DiscordPostResult());
 
         public Task SetThreadNameAsync(
             DiscordReplyChannelId threadChannelId,

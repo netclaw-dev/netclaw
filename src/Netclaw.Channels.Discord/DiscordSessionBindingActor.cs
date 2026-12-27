@@ -98,7 +98,6 @@ internal sealed class DiscordSessionBindingActor : ChannelSessionBindingActor<Di
     }
 
     protected override TimeSpan InitializationTimeout => TimeSpan.FromSeconds(15);
-    protected override void PersistCursor(CursorAdvanced value, Action<CursorAdvanced> apply) => Persist(value, apply);
 
     protected override DiscordMessageId ParsePromptId(string value) => new(value);
     protected override string FormatPromptId(DiscordMessageId value) => value.Value;

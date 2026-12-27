@@ -26,8 +26,6 @@ public sealed class IdentityStepView : IWizardStepView
     private IFocusable? _lastFocusedList;
     private TextInputBaseNode? _lastFocusedInput;
 
-    public string StepId => WizardStepIds.Identity;
-
     public ILayoutNode BuildContent(IWizardStepViewModel stepVm, StepViewCallbacks callbacks)
     {
         var vm = (IdentityStepViewModel)stepVm;

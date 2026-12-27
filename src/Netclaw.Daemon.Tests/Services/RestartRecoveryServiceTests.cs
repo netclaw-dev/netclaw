@@ -188,13 +188,11 @@ public sealed class RestartRecoveryServiceTests : IDisposable
             Receive<SaveReminderCommand>(command =>
             {
                 saved.Enqueue(command);
-                Sender.Tell(new ReminderSavedResponse(
+                Sender.Tell(new ReminderSavedResponse.Rejected(
                     command.Definition.Id,
                     command.Definition.Title,
-                    Success: false,
-                    NextFire: null,
-                    Error: ReminderSaveError.Conflict,
-                    ErrorMessage: "The reminder already exists."));
+                    ReminderSaveError.Conflict,
+                    "The reminder already exists."));
             });
         }
     }

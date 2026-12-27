@@ -51,7 +51,6 @@ public static class MattermostActionEndpointExtensions
         app.MapPost("/api/mattermost/actions", async ValueTask<Results<BadRequest<string>, StatusCodeHttpResult, JsonHttpResult<ActionCallbackResponse>>> (
             HttpContext httpContext,
             IRequiredActor<MattermostGatewayActorKey> gatewayActor,
-            TimeProvider timeProvider,
             MattermostChannelOptions options,
             MattermostCallbackActionStore actionStore,
             ILogger<MattermostChannel> logger,
@@ -186,7 +185,6 @@ public static class MattermostActionEndpointExtensions
                 RequesterSenderId: storedAction.RequesterSenderId is { Length: > 0 } requesterSenderId
                     ? new MattermostUserId(requesterSenderId)
                     : null,
-                ReceivedAt: timeProvider.GetUtcNow(),
                 // Trusted post ID (see comment above) — survives passivation of the
                 // per-session binding so the binding can redraw the prompt on the
                 // cold-spawn path. See issue #939.

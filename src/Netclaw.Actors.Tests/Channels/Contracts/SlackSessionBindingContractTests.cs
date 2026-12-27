@@ -34,6 +34,9 @@ public sealed class SlackSessionBindingContractTests(ITestOutputHelper output)
     protected override void ConfigureAkka(AkkaConfigurationBuilder builder, IServiceProvider provider)
     {
         builder.WithInMemoryJournal().WithInMemorySnapshotStore().WithNetclawSerialization().WithSerializationVerification();
+        builder.AddHocon(
+            $"""akka.persistence.journal.inmem.class = "{typeof(CursorGateJournal).AssemblyQualifiedName}" """,
+            HoconAddMode.Prepend);
     }
 
     protected override IActorRef CreateBindingActor(
@@ -57,8 +60,6 @@ public sealed class SlackSessionBindingContractTests(ITestOutputHelper output)
     protected override object CreateInboundMessage(string text, string senderId)
         => new SlackThreadInbound(
             SessionId: new SessionId("ignored"),
-            ChannelId: new SlackChannelId("C-test"),
-            ThreadTs: new SlackThreadTs("1000.1"),
             EventId: new SlackEventId($"evt-{Guid.NewGuid():N}"),
             TurnId: new Netclaw.Actors.Protocol.TurnId(Guid.NewGuid().ToString("N")),
             SenderId: new SenderId(senderId),
@@ -207,7 +208,6 @@ public sealed class SlackSessionBindingContractTests(ITestOutputHelper output)
         return new SlackGatewayDependencies(
             Pipeline: pipeline,
             IngressGate: IngressGate,
-            ActorSystem: Sys,
             TimeProvider: Clock,
             Options: new SlackChannelOptions
             {
@@ -250,6 +250,106 @@ public sealed class SlackSessionBindingContractTests(ITestOutputHelper output)
             Assert.Equal("valid history sentinel", Assert.Single(pipeline.CapturedInputs).ExecutableText),
             cancellationToken: TestContext.Current.CancellationToken);
         Assert.Equal(1, pipeline.CreateCount);
+    }
+
+    /// <summary>
+    /// Slack can deliver an older event after a newer event. The turn end clears the pending cursor, and the journal
+    /// write of the new cursor takes time. An older event that arrives between the two must stay stale.
+    /// Slack is the only channel that drops an older live event, so this is not a contract test for every channel.
+    /// </summary>
+    [Fact]
+    public async Task Older_event_stays_stale_while_the_journal_writes_the_cursor()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var sid = new SessionId("session-slack-stale-during-cursor-write");
+        var pipeline = CompletedTurnPipeline(sid);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cursorWrites = await HoldCursorWritesAsync(release.Task);
+        var actor = CreateActorCore(sid, pipeline,
+            new ConfigurablePromptInjectionDetector(PromptInjectionResult.Safe()));
+
+        try
+        {
+            actor.Tell(CreateInboundAt("1005.1", "newest event"), TestActor);
+            var cursor = await cursorWrites.ExpectMsgAsync<CursorAdvanced>(cancellationToken: ct);
+            Assert.Equal("1005.1", cursor.Cursor);
+
+            // The journal holds the write, so both events reach the mailbox before the journal reply.
+            actor.Tell(CreateInboundAt("1004.1", "older event"), TestActor);
+            actor.Tell(CreateInboundAt("1006.1", "sentinel event"), TestActor);
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+
+        // The binding keeps the event order, so the sentinel proves that it handled the older event.
+        await AwaitAssertAsync(() =>
+            Assert.Contains(pipeline.CapturedInputs, input => input.ExecutableText == "sentinel event"),
+            cancellationToken: ct);
+        Assert.Equal(["newest event", "sentinel event"], pipeline.CapturedInputs.Select(input => input.ExecutableText));
+    }
+
+    /// <summary>
+    /// A mention in an idle thread adopts the thread gap above the cursor. A mention that arrives while the journal
+    /// writes the cursor must read the new cursor. With the old cursor, it adopts messages that the session has.
+    /// </summary>
+    [Fact]
+    public async Task Mention_during_the_cursor_write_does_not_adopt_history_that_the_session_has()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var sid = new SessionId("session-slack-mention-during-cursor-write");
+        var pipeline = CompletedTurnPipeline(sid);
+        var history = new RecordingThreadHistoryFetcher();
+        history.SetHistory(CreateHistoryItems(1));
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cursorWrites = await HoldCursorWritesAsync(release.Task);
+        var dependencies = CreateDependencies(pipeline,
+            new ConfigurablePromptInjectionDetector(PromptInjectionResult.Safe()), history,
+            TestChannelRegistries.SlackWithProcessingRenderer(_replyClient)) with
+        {
+            Options = new SlackChannelOptions
+            {
+                Enabled = true,
+                BotToken = new SensitiveString("xoxb-fake"),
+                MentionRequiredInThreadByChannel = new(StringComparer.Ordinal) { ["C-test"] = true }
+            }
+        };
+
+        try
+        {
+            // The hydration turn delivers the history message, and its end starts the cursor write.
+            var actor = Sys.ActorOf(SlackThreadBindingActor.CreateProps(
+                sid, new SlackChannelId("C-test"), new SlackThreadTs("1000.1"), dependencies));
+            await cursorWrites.ExpectMsgAsync<CursorAdvanced>(cancellationToken: ct);
+            actor.Tell(CreateInboundAt("1006.1", "idle mention"), TestActor);
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+
+        await AwaitAssertAsync(() => Assert.Equal(2, pipeline.CapturedInputs.Count), cancellationToken: ct);
+        var mention = pipeline.CapturedInputs.Last();
+        Assert.Equal("idle mention", mention.ExecutableText);
+        Assert.False(mention.HasAdoptedContext);
+    }
+
+    private static RecordingSessionPipeline CompletedTurnPipeline(SessionId sessionId) => new(_ =>
+    [
+        new TurnCompleted { SessionId = sessionId, TurnNumber = new TurnNumber(1), Outcome = TurnOutcome.Completed, OpenChildRunIds = [] }
+    ], reactive: true);
+
+    private SlackThreadInbound CreateInboundAt(string eventTs, string text)
+        => ((SlackThreadInbound)CreateInboundMessage(text, "user-1")) with { EventId = new SlackEventId($"C-test:{eventTs}") };
+
+    // The returned probe receives each cursor write that the journal holds.
+    private async Task<Akka.TestKit.TestProbe> HoldCursorWritesAsync(Task release)
+    {
+        var observer = CreateTestProbe();
+        await Akka.Persistence.Persistence.Instance.Apply(Sys).JournalFor(null).Ask<Akka.Done>(
+            new CursorGateJournal.Hold(observer, release), TestContext.Current.CancellationToken);
+        return observer;
     }
 
     [Fact]

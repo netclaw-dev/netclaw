@@ -94,7 +94,7 @@ public sealed class SessionKeysSchemaTests : IDisposable
 
         var paths = new NetclawPaths(_temp.Path);
         var service = new DoctorFixService(paths, Path.Combine(_temp.Path, "unused.service"), systemdEnabled: false);
-        var plan = await service.BuildPlanAsync(TestContext.Current.CancellationToken);
+        var plan = await service.BuildPlanAsync();
 
         await service.ApplyAsync(plan, TestContext.Current.CancellationToken);
 

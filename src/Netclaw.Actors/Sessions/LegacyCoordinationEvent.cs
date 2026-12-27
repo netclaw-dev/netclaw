@@ -10,10 +10,8 @@ using Netclaw.Actors.Protocol;
 namespace Netclaw.Actors.Sessions;
 
 /// <summary>A deployed coordination record that needs replay-state validation.</summary>
-public sealed record LegacyCoordinationEvent : SessionProtocol.ISessionEvent
+public sealed record LegacyCoordinationEvent : SessionProtocol.SessionEvent
 {
-    public required SessionId SessionId { get; init; }
-
     public required string Manifest { get; init; }
 
     public required ImmutableArray<byte> Payload { get; init; }
@@ -22,5 +20,5 @@ public sealed record LegacyCoordinationEvent : SessionProtocol.ISessionEvent
 
     public required long RecordedAtMs { get; init; }
 
-    public DateTimeOffset Timestamp => DateTimeOffset.FromUnixTimeMilliseconds(RecordedAtMs);
+    public override DateTimeOffset Timestamp => DateTimeOffset.FromUnixTimeMilliseconds(RecordedAtMs);
 }

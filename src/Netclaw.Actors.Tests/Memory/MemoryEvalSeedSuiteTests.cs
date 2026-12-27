@@ -121,7 +121,7 @@ public sealed class MemoryEvalSeedSuiteTests : IAsyncLifetime
             Confidence: 0.99,
             Title: "save this key");
 
-        var candidates = extractor.Extract(payload, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+        var candidates = extractor.ExtractWithDiagnostics(payload, new HashSet<string>(StringComparer.OrdinalIgnoreCase)).Candidates;
 
         Assert.Empty(candidates);
     }
@@ -148,7 +148,7 @@ public sealed class MemoryEvalSeedSuiteTests : IAsyncLifetime
             RecallMode: "auto",
             Confidence: 0.9);
 
-        var candidates = extractor.Extract(payload, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+        var candidates = extractor.ExtractWithDiagnostics(payload, new HashSet<string>(StringComparer.OrdinalIgnoreCase)).Candidates;
         Assert.Empty(candidates);
     }
 
@@ -177,7 +177,7 @@ public sealed class MemoryEvalSeedSuiteTests : IAsyncLifetime
             Title: "turn-completion",
             UpdateSemantics: "append-document");
 
-        var candidates = extractor.Extract(payload, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+        var candidates = extractor.ExtractWithDiagnostics(payload, new HashSet<string>(StringComparer.OrdinalIgnoreCase)).Candidates;
         Assert.Empty(candidates);
     }
 
@@ -206,7 +206,7 @@ public sealed class MemoryEvalSeedSuiteTests : IAsyncLifetime
             FreshnessAtMs: now,
             Audience: TrustAudience.Public.ToWireValue());
 
-        var candidates = extractor.Extract(payload, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+        var candidates = extractor.ExtractWithDiagnostics(payload, new HashSet<string>(StringComparer.OrdinalIgnoreCase)).Candidates;
         var candidate = Assert.Single(candidates);
 
         Assert.Equal(MemoryClass.Evidence, candidate.MemoryClass);

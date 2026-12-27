@@ -247,14 +247,6 @@ public static class MemoryDomainEnumExtensions
 
     // ── SubjectKind ────────────────────────────────────────────────
 
-    public static string ToWireValue(this SubjectKind value) => value switch
-    {
-        SubjectKind.User => "user",
-        SubjectKind.Assistant => "assistant",
-        SubjectKind.Agent => "agent",
-        _ => throw new ArgumentOutOfRangeException(nameof(value), value, null)
-    };
-
     public static bool TryFromWireValue(string? wire, out SubjectKind value)
     {
         if (string.Equals(wire, "user", StringComparison.OrdinalIgnoreCase))

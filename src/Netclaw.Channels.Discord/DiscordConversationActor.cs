@@ -74,15 +74,13 @@ internal sealed class DiscordConversationActor : ChannelConversationActor<Discor
             threadExists,
             message.ContainsBotMention);
 
-        return decision.Kind switch
+        return decision switch
         {
-            DiscordRoutingDecisionKind.Ignore => ChannelRoutingVerdict.Ignore(
-                // decision.IgnoreReason is non-null here by DiscordRoutingDecision
-                // factory invariant (Ignore-kind is only constructed via Ignore(reason)).
-                decision.IgnoreReason!.Value.ToString(),
-                DiscordRoutingDecision.TelemetryLabelFor(decision.IgnoreReason!.Value)),
-            DiscordRoutingDecisionKind.ContinueOnly => ChannelRoutingVerdict.ContinueOnly,
-            _ => ChannelRoutingVerdict.StartOrContinue,
+            DiscordRoutingDecision.Ignore ignore => new ChannelRoutingVerdict.Ignore(
+                ignore.Reason.ToString(),
+                DiscordRoutingDecision.TelemetryLabelFor(ignore.Reason)),
+            DiscordRoutingDecision.ContinueOnly => new ChannelRoutingVerdict.ContinueOnly(),
+            DiscordRoutingDecision.StartOrContinue => new ChannelRoutingVerdict.StartOrContinue()
         };
     }
 
@@ -102,9 +100,6 @@ internal sealed class DiscordConversationActor : ChannelConversationActor<Discor
         new DiscordThreadInbound(
             SessionId: sessionId,
             ChannelId: _channelId,
-            ReplyChannelId: message.ReplyChannelId,
-            ThreadOrMessageId: message.ThreadOrMessageId,
-            RootMessageId: message.RootMessageId,
             EventId: message.EventId,
             SenderId: message.SenderId,
             Audience: aclDecision.Audience,
@@ -140,6 +135,18 @@ internal sealed class DiscordConversationActor : ChannelConversationActor<Discor
 
     private void HandleGatewayInteraction(DiscordGatewayInteraction interaction)
     {
+        // A click does not pass through the inbound message ACL. The requester check
+        // further down lets any sender answer a prompt that automation raised, so
+        // this check is the only one that applies AllowedUserIds to a click.
+        if (!DiscordAclPolicy.IsAllowedUser(interaction.SenderId, _dependencies.Options))
+        {
+            Log.Info(
+                "interaction_denied sender={0} reason=user_not_allowed",
+                interaction.SenderId.Value);
+            Telemetry.RecordEventDropped("interaction_user_not_allowed");
+            return;
+        }
+
         // Lazy-spawn the session binding when missing. The interaction payload carries
         // everything needed to address the session deterministically; a passivated/cold
         // child must not silently drop the response. See issue #979 for the production
@@ -152,7 +159,8 @@ internal sealed class DiscordConversationActor : ChannelConversationActor<Discor
         var replyChannelId = interaction.ReplyChannelId
             ?? new DiscordReplyChannelId(interaction.ThreadOrMessageId.Value);
         var sessionId = SessionIdFormat.Build(_channelId.Value, interaction.ThreadOrMessageId.Value);
-        var sessionBinding = GetOrCreateSessionBinding(
+        Telemetry.RecordEventRouted("interaction");
+        ForwardToSessionBinding(
             _channelId.Value,
             interaction.ThreadOrMessageId.Value,
             () => SessionBindingProps(
@@ -160,17 +168,15 @@ internal sealed class DiscordConversationActor : ChannelConversationActor<Discor
                 _channelId,
                 replyChannelId,
                 interaction.ThreadOrMessageId,
-                rootMessageId: null));
-
-        Telemetry.RecordEventRouted("interaction");
-        sessionBinding.Forward(new DiscordApprovalResponse(
-            ChannelId: _channelId,
-            ThreadOrMessageId: interaction.ThreadOrMessageId,
-            CallId: new Netclaw.Tools.ToolCallId(interaction.CallId),
-            SelectedKey: interaction.SelectedKey,
-            SenderId: interaction.SenderId,
-            RequesterSenderId: interaction.RequesterSenderId,
-            PromptMessageId: interaction.PromptMessageId));
+                rootMessageId: null),
+            new DiscordApprovalResponse(
+                ChannelId: _channelId,
+                ThreadOrMessageId: interaction.ThreadOrMessageId,
+                CallId: new Netclaw.Tools.ToolCallId(interaction.CallId),
+                SelectedKey: interaction.SelectedKey,
+                SenderId: interaction.SenderId,
+                RequesterSenderId: interaction.RequesterSenderId,
+                PromptMessageId: interaction.PromptMessageId));
     }
 
     private void HandleTrustedSessionTurn(DeliverTrustedSessionTurn message)
@@ -191,7 +197,10 @@ internal sealed class DiscordConversationActor : ChannelConversationActor<Discor
         }
 
         var replyChannelId = new DiscordReplyChannelId(threadOrMessageId.Value);
-        var sessionBinding = GetOrCreateSessionBinding(
+        Log.Debug(
+            "Routing DeliverTrustedSessionTurn session={Session} channel={Channel} threadOrMessage={ThreadOrMessage}",
+            message.SessionId.Value, parsedChannelId.Value, threadOrMessageId.Value);
+        ForwardToSessionBinding(
             _channelId.Value,
             threadOrMessageId.Value,
             () => SessionBindingProps(
@@ -199,12 +208,8 @@ internal sealed class DiscordConversationActor : ChannelConversationActor<Discor
                 _channelId,
                 replyChannelId,
                 threadOrMessageId,
-                rootMessageId: null));
-
-        Log.Debug(
-            "Routing DeliverTrustedSessionTurn session={Session} channel={Channel} threadOrMessage={ThreadOrMessage}",
-            message.SessionId.Value, parsedChannelId.Value, threadOrMessageId.Value);
-        sessionBinding.Forward(message);
+                rootMessageId: null),
+            message);
     }
 
     private void HandleProactiveThread(StartProactiveThread message)
@@ -245,7 +250,8 @@ internal sealed class DiscordConversationActor : ChannelConversationActor<Discor
             return;
         }
 
-        var sessionBinding = GetOrCreateSessionBinding(
+        Log.Debug("Routing proactive thread setup to session binding {0}", message.SessionId.Value);
+        ForwardToSessionBinding(
             message.ChannelId.Value,
             message.ThreadOrMessageId.Value,
             () => SessionBindingProps(
@@ -253,10 +259,8 @@ internal sealed class DiscordConversationActor : ChannelConversationActor<Discor
                 message.ChannelId,
                 message.ReplyChannelId,
                 message.ThreadOrMessageId,
-                message.RootMessageId));
-
-        Log.Debug("Routing proactive thread setup to session binding {0}", message.SessionId.Value);
-        sessionBinding.Forward(message);
+                message.RootMessageId),
+            message);
     }
 
     private Props SessionBindingProps(

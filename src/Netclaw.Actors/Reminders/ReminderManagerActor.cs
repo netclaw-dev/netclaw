@@ -3,6 +3,7 @@
 //      Copyright (C) 2026 - 2026 Petabridge, LLC <https://petabridge.com>
 // </copyright>
 // -----------------------------------------------------------------------
+using System.Diagnostics.CodeAnalysis;
 using System.Text.RegularExpressions;
 using Akka.Actor;
 using Akka.Event;
@@ -24,7 +25,7 @@ public sealed partial class ReminderManagerActor : ReceiveActor, IWithTimers
     public const string ShardRegionName = "netclaw-reminders";
     public const string EntityId = "manager";
 
-    /// <summary>The denial text for a denied run whose outcome carries none. The live settlement and the status pass share it.</summary>
+    /// <summary>The denial text for a stored history row of a denied run that carries none.</summary>
     private const string DeniedToolCallMessage = "A tool call was denied.";
 
     /// <summary>
@@ -197,37 +198,19 @@ public sealed partial class ReminderManagerActor : ReceiveActor, IWithTimers
     {
         var replyTo = Sender;
 
-        static ReminderSavedResponse ValidationFailure(ReminderId id, string title, string message)
-            => new(
-                id,
-                title,
-                Success: false,
-                NextFire: null,
-                Error: ReminderSaveError.Validation,
-                ErrorMessage: message);
+        static ReminderSavedResponse.Rejected ValidationFailure(ReminderId id, string title, string message)
+            => new(id, title, ReminderSaveError.Validation, message);
 
         if (cmd.Definition is null)
         {
-            replyTo.Tell(new ReminderSavedResponse(
-                new ReminderId("unknown"),
-                "unknown",
-                Success: false,
-                NextFire: null,
-                Error: ReminderSaveError.Validation,
-                ErrorMessage: "Reminder definition is required."));
+            replyTo.Tell(ValidationFailure(new ReminderId("unknown"), "unknown", "Reminder definition is required."));
             return;
         }
 
         var title = cmd.Definition.Title?.Trim() ?? string.Empty;
         if (string.IsNullOrWhiteSpace(title))
         {
-            replyTo.Tell(new ReminderSavedResponse(
-                cmd.Definition.Id,
-                string.Empty,
-                Success: false,
-                NextFire: null,
-                Error: ReminderSaveError.Validation,
-                ErrorMessage: "Reminder title is required."));
+            replyTo.Tell(ValidationFailure(cmd.Definition.Id, string.Empty, "Reminder title is required."));
             return;
         }
 
@@ -247,13 +230,11 @@ public sealed partial class ReminderManagerActor : ReceiveActor, IWithTimers
         if (existing is not null && !CanAccessAudience(cmd.Authorization, existing.Audience))
         {
             LogAudienceDenied("save", id, existing.Audience, cmd.Authorization);
-            replyTo.Tell(new ReminderSavedResponse(
+            replyTo.Tell(new ReminderSavedResponse.Rejected(
                 id,
                 title,
-                Success: false,
-                NextFire: null,
-                Error: ReminderSaveError.NotFound,
-                ErrorMessage: $"Reminder '{id.Value}' was not found."));
+                ReminderSaveError.NotFound,
+                $"Reminder '{id.Value}' was not found."));
             return;
         }
 
@@ -262,13 +243,11 @@ public sealed partial class ReminderManagerActor : ReceiveActor, IWithTimers
         if (existing is null && tombstone is not null && !CanAccessAudience(cmd.Authorization, tombstone.Audience))
         {
             LogAudienceDenied("save", id, tombstone.Audience, cmd.Authorization);
-            replyTo.Tell(new ReminderSavedResponse(
+            replyTo.Tell(new ReminderSavedResponse.Rejected(
                 id,
                 title,
-                Success: false,
-                NextFire: null,
-                Error: ReminderSaveError.NotFound,
-                ErrorMessage: $"Reminder '{id.Value}' was not found."));
+                ReminderSaveError.NotFound,
+                $"Reminder '{id.Value}' was not found."));
             return;
         }
 
@@ -276,23 +255,19 @@ public sealed partial class ReminderManagerActor : ReceiveActor, IWithTimers
         {
             // The id of an ended one-shot is free again: only a definition makes an id exist.
             case ReminderWriteMode.CreateOnly when exists:
-                replyTo.Tell(new ReminderSavedResponse(
+                replyTo.Tell(new ReminderSavedResponse.Rejected(
                     id,
                     title,
-                    Success: false,
-                    NextFire: null,
-                    Error: ReminderSaveError.Conflict,
-                    ErrorMessage: $"Reminder '{id.Value}' already exists."));
+                    ReminderSaveError.Conflict,
+                    $"Reminder '{id.Value}' already exists."));
                 return;
 
             case ReminderWriteMode.Replace when !exists && tombstone is null:
-                replyTo.Tell(new ReminderSavedResponse(
+                replyTo.Tell(new ReminderSavedResponse.Rejected(
                     id,
                     title,
-                    Success: false,
-                    NextFire: null,
-                    Error: ReminderSaveError.NotFound,
-                    ErrorMessage: $"Reminder '{id.Value}' was not found."));
+                    ReminderSaveError.NotFound,
+                    $"Reminder '{id.Value}' was not found."));
                 return;
         }
 
@@ -348,25 +323,18 @@ public sealed partial class ReminderManagerActor : ReceiveActor, IWithTimers
 
         normalized.UpdatedAtMs = now.ToUnixTimeMilliseconds();
 
-        if (exists)
-            await CancelScheduleOnlyAsync(id);
-
         DateTimeOffset? nextFire = null;
         if (normalized.Enabled)
         {
+            // No cancel runs before this call. The schedule call replaces the pending entry of the key in
+            // one storage transaction, so a failed schedule keeps the schedule of the stored reminder.
             var scheduleResult = await ScheduleDefinitionAsync(
                 normalized,
                 rescheduleFromNow: exists || cmd.WriteMode is not ReminderWriteMode.CreateOnly);
 
             if (!scheduleResult.IsSuccess)
             {
-                replyTo.Tell(new ReminderSavedResponse(
-                    id,
-                    normalized.Title,
-                    Success: false,
-                    NextFire: null,
-                    Error: ReminderSaveError.Validation,
-                    ErrorMessage: scheduleResult.ErrorMessage));
+                replyTo.Tell(ValidationFailure(id, normalized.Title, scheduleResult.ErrorMessage));
                 return;
             }
 
@@ -401,11 +369,7 @@ public sealed partial class ReminderManagerActor : ReceiveActor, IWithTimers
 
         _log.Info("Saved reminder '{0}' (enabled={1})", normalized.Id, normalized.Enabled);
 
-        replyTo.Tell(new ReminderSavedResponse(
-            id,
-            normalized.Title,
-            Success: true,
-            NextFire: nextFire));
+        replyTo.Tell(new ReminderSavedResponse.Saved(id, normalized.Title, nextFire));
     }
 
     private static ReminderAudienceAuthorizationResult ValidateRequestedAudience(
@@ -462,8 +426,8 @@ public sealed partial class ReminderManagerActor : ReceiveActor, IWithTimers
             if (endedTombstone is not null && CanAccessAudience(cmd.Authorization, endedTombstone.Audience))
             {
                 _log.Info("Cancel reminder '{0}': already ended ({1})", cmd.Id.Value, endedTombstone.Outcome);
-                replyTo.Tell(new ReminderCancelledResponse(
-                    cmd.Id, Found: true, AlreadyEnded: ToEndedInfo(endedTombstone, includeInstructions: false)));
+                replyTo.Tell(new ReminderCancelledResponse.AlreadyEnded(
+                    cmd.Id, ToEndedInfo(endedTombstone, includeInstructions: false)));
                 return;
             }
 
@@ -471,7 +435,7 @@ public sealed partial class ReminderManagerActor : ReceiveActor, IWithTimers
                 LogAudienceDenied("cancel", cmd.Id, endedTombstone.Audience, cmd.Authorization);
 
             _log.Info("Cancel reminder '{0}': not found", cmd.Id.Value);
-            replyTo.Tell(new ReminderCancelledResponse(cmd.Id, Found: false));
+            replyTo.Tell(new ReminderCancelledResponse.NotFound(cmd.Id));
             return;
         }
 
@@ -479,7 +443,7 @@ public sealed partial class ReminderManagerActor : ReceiveActor, IWithTimers
         {
             LogAudienceDenied("cancel", cmd.Id, target.Audience, cmd.Authorization);
             _log.Info("Cancel reminder '{0}': not found", cmd.Id.Value);
-            replyTo.Tell(new ReminderCancelledResponse(cmd.Id, Found: false));
+            replyTo.Tell(new ReminderCancelledResponse.NotFound(cmd.Id));
             return;
         }
 
@@ -489,10 +453,15 @@ public sealed partial class ReminderManagerActor : ReceiveActor, IWithTimers
             return;
         }
 
-        var response = await DisableReminderInternalAsync(cmd.Id);
+        ReminderCancelledResponse response = await DisableReminderInternalAsync(cmd.Id) switch
+        {
+            DisableReminderResponse.Disabled => new ReminderCancelledResponse.Disabled(cmd.Id),
+            DisableReminderResponse.NotFound => new ReminderCancelledResponse.NotFound(cmd.Id),
+        };
 
-        _log.Info("Cancel reminder '{0}': {1}", cmd.Id.Value, response.Found ? "disabled" : "not found");
-        replyTo.Tell(new ReminderCancelledResponse(cmd.Id, response.Found));
+        _log.Info("Cancel reminder '{0}': {1}", cmd.Id.Value,
+            response is ReminderCancelledResponse.Disabled ? "disabled" : "not found");
+        replyTo.Tell(response);
     }
 
     /// <summary>
@@ -505,10 +474,10 @@ public sealed partial class ReminderManagerActor : ReceiveActor, IWithTimers
         var existingTombstone = ReadTombstone(target.Id);
         if (existingTombstone is not null && TombstoneMatches(existingTombstone, target))
         {
-            await FinishEndedOneShotAsync(target, envelope: null, EnvelopeAction.None, nackReason: null);
+            await FinishEndedOneShotAsync(target, new EnvelopeAction.None());
             _log.Info("Cancel reminder '{0}': already ended ({1})", target.Id.Value, existingTombstone.Outcome);
-            return new ReminderCancelledResponse(
-                target.Id, Found: true, AlreadyEnded: ToEndedInfo(existingTombstone, includeInstructions: false));
+            return new ReminderCancelledResponse.AlreadyEnded(
+                target.Id, ToEndedInfo(existingTombstone, includeInstructions: false));
         }
 
         var ended = await EndOneShotAsync(
@@ -516,18 +485,16 @@ public sealed partial class ReminderManagerActor : ReceiveActor, IWithTimers
             ReminderTerminalOutcome.Cancelled,
             lastError: null,
             _timeProvider.GetUtcNow(),
-            envelope: null,
-            EnvelopeAction.None);
+            new EnvelopeAction.None());
         if (!ended)
         {
-            return new ReminderCancelledResponse(
+            return new ReminderCancelledResponse.NotCancelled(
                 target.Id,
-                Found: true,
-                ErrorMessage: $"Reminder '{target.Id.Value}' was not cancelled. Netclaw could not write the end record. The reminder did not change.");
+                Reason: $"Reminder '{target.Id.Value}' was not cancelled. Netclaw could not write the end record. The reminder did not change.");
         }
 
         _log.Info("Cancel reminder '{0}': cancelled and deleted", target.Id.Value);
-        return new ReminderCancelledResponse(target.Id, Found: true, Deleted: true);
+        return new ReminderCancelledResponse.Deleted(target.Id);
     }
 
     private async Task HandlePermanentDeleteAsync(DeleteReminderCommand cmd)
@@ -554,14 +521,14 @@ public sealed partial class ReminderManagerActor : ReceiveActor, IWithTimers
         replyTo.Tell(response);
     }
 
-    private async Task<ReminderStateResponse> DisableReminderInternalAsync(ReminderId id)
+    private async Task<DisableReminderResponse> DisableReminderInternalAsync(ReminderId id)
     {
         var definition = _definitionStore.Get(id);
         if (definition is null)
-            return NotFoundOrEndedState(id);
+            return new DisableReminderResponse.NotFound(id, DescribeMissingDefinition(id));
 
         if (!definition.Enabled)
-            return new ReminderStateResponse(id, Found: true, Enabled: false);
+            return new DisableReminderResponse.Disabled(id);
 
         definition = definition with
         {
@@ -575,7 +542,7 @@ public sealed partial class ReminderManagerActor : ReceiveActor, IWithTimers
         _skipCounts.Remove(id);
 
         _log.Info("Disabled reminder '{0}'", id.Value);
-        return new ReminderStateResponse(id, Found: true, Enabled: false);
+        return new DisableReminderResponse.Disabled(id);
     }
 
     /// <summary>
@@ -607,26 +574,22 @@ public sealed partial class ReminderManagerActor : ReceiveActor, IWithTimers
     }
 
     /// <summary>
-    /// The reply of enable and disable for an id without a definition. An ended one-shot has no definition to
-    /// change, and the reply says so. These commands are operator-only, so no audience gate applies.
+    /// The reason that enable and disable give for an id without a definition. An ended one-shot has no
+    /// definition to change, and the reason says so. These commands are operator-only, so no audience gate applies.
     /// </summary>
-    private ReminderStateResponse NotFoundOrEndedState(ReminderId id)
+    private string DescribeMissingDefinition(ReminderId id)
     {
         var tombstone = ReadTombstone(id);
-        return new ReminderStateResponse(
-            id,
-            Found: false,
-            Enabled: false,
-            ErrorMessage: tombstone is null
-                ? "Reminder not found."
-                : ToEndedInfo(tombstone, includeInstructions: false).DescribeEnd(id));
+        return tombstone is null
+            ? "Reminder not found."
+            : ToEndedInfo(tombstone, includeInstructions: false).DescribeEnd(id);
     }
 
-    private async Task<ReminderStateResponse> EnableReminderInternalAsync(ReminderId id)
+    private async Task<EnableReminderResponse> EnableReminderInternalAsync(ReminderId id)
     {
         var definition = _definitionStore.Get(id);
         if (definition is null)
-            return NotFoundOrEndedState(id);
+            return new EnableReminderResponse.NotFound(id, DescribeMissingDefinition(id));
 
         var candidate = definition with
         {
@@ -639,21 +602,16 @@ public sealed partial class ReminderManagerActor : ReceiveActor, IWithTimers
         var scheduleResult = await ScheduleDefinitionAsync(candidate, rescheduleFromNow: true);
         if (!scheduleResult.IsSuccess)
         {
-            return new ReminderStateResponse(
+            return new EnableReminderResponse.NotScheduled(
                 id,
-                Found: true,
-                Enabled: definition.Enabled,
-                ErrorMessage: scheduleResult.ErrorMessage);
+                StillEnabled: definition.Enabled,
+                Reason: scheduleResult.ErrorMessage);
         }
 
         _definitionStore.Save(candidate);
         _log.Info("Enabled reminder '{0}'", id.Value);
 
-        return new ReminderStateResponse(
-            id,
-            Found: true,
-            Enabled: true,
-            NextFire: scheduleResult.NextFire);
+        return new EnableReminderResponse.Enabled(id, scheduleResult.NextFire);
     }
 
     private async Task HandleListAsync(ListRemindersCommand cmd)
@@ -791,8 +749,7 @@ public sealed partial class ReminderManagerActor : ReceiveActor, IWithTimers
                     ReminderTerminalOutcome.Expired,
                     $"The reminder expired at {expiresAt:u} before it fired.",
                     _timeProvider.GetUtcNow(),
-                    envelope,
-                    EnvelopeAction.Ack);
+                    new EnvelopeAction.Ack(envelope));
                 return;
             }
 
@@ -1011,21 +968,16 @@ public sealed partial class ReminderManagerActor : ReceiveActor, IWithTimers
         var sessionId = definition?.Delivery.Kind == DeliveryKind.CurrentSession
             ? definition.Delivery.SessionId ?? $"reminder/{terminated.Id}/unknown"
             : $"reminder/{terminated.Id}/{execution.Envelope.DueTimeUtc.ToUnixTimeMilliseconds()}";
-        var history = new HistoryRecord(
-            execution.StartedAt,
-            Success: false,
-            DurationMs: (long)(now - execution.StartedAt).TotalMilliseconds,
-            sessionId,
-            reason);
 
         try
         {
             await SettleExecutionOutcomeAsync(new ReminderExecutionCompleted(
                 terminated.ExecutionId,
                 terminated.Id,
-                Success: false,
-                history,
-                reason), execution);
+                new ReminderRunOutcome.Failed(reason),
+                FiredAt: execution.StartedAt,
+                DurationMs: (long)(now - execution.StartedAt).TotalMilliseconds,
+                sessionId), execution);
         }
         catch (Exception ex)
         {
@@ -1036,40 +988,46 @@ public sealed partial class ReminderManagerActor : ReceiveActor, IWithTimers
     }
 
     private async Task SettleExecutionOutcomeAsync(
-        ReminderExecutionCompleted outcome,
+        ReminderExecutionCompleted completed,
         ActiveReminderExecution execution)
     {
-        await AppendHistorySafelyAsync(outcome.Id, outcome.History);
-
-        var definition = _definitionStore.Get(outcome.Id);
+        await AppendHistorySafelyAsync(completed.Id, completed.History);
 
         // Design D5: a settlement ends only the occurrence that it ran. A definition that another save
         // replaced during the run, or that a cancel deleted, is not this occurrence's to change.
-        var endsOneShot = definition is { Schedule.Type: ReminderScheduleType.OneShot }
-                          && SettledOccurrenceIsCurrent(definition, execution.Envelope);
-        var supersededOneShot = definition is { Schedule.Type: ReminderScheduleType.OneShot } && !endsOneShot;
+        var envelope = execution.Envelope;
+        var target = ReminderSettlement.TargetOf(_definitionStore.Get(completed.Id), envelope);
 
-        if (outcome.Success && outcome.History.ToolDenied)
+        if (completed.Outcome is ReminderRunOutcome.Succeeded && target is not SettlementTarget.Superseded)
+            _deniedAlerts.Remove(completed.Id);
+
+        // Each pair of outcome and target has an arm, and the switch has no default arm. A new outcome or a
+        // new target fails the build here.
+        await ((completed.Outcome, target) switch
         {
-            await SettleDeniedExecutionAsync(outcome, execution, definition, endsOneShot);
-            return;
-        }
+            (ReminderRunOutcome.Denied denied, _) =>
+                SettleDeniedExecutionAsync(completed.Id, denied.Reason, envelope, target),
+            (ReminderRunOutcome.Succeeded or ReminderRunOutcome.Failed, SettlementTarget.Superseded superseded) =>
+                SettleSupersededOccurrenceAsync(completed.Id, completed.Outcome, envelope, superseded.Definition),
 
-        if (supersededOneShot)
-        {
-            await SettleSupersededOccurrenceAsync(outcome, execution, definition!);
-            return;
-        }
+            (ReminderRunOutcome.Succeeded, SettlementTarget.Missing) =>
+                AckWithoutDefinitionAsync(completed.Id, envelope),
+            (ReminderRunOutcome.Succeeded, SettlementTarget.OneShot oneShot) =>
+                CompleteOneShotAsync(oneShot.Definition, envelope),
+            (ReminderRunOutcome.Succeeded, SettlementTarget.Series series) =>
+                ResetSeriesAsync(series.Definition, envelope),
 
-        if (outcome.Success)
-        {
-            _deniedAlerts.Remove(outcome.Id);
-            await SettleSuccessfulExecutionAsync(outcome, execution, definition, endsOneShot);
-            return;
-        }
-
-        await SettleFailedExecutionAsync(outcome, execution, definition, endsOneShot);
+            (ReminderRunOutcome.Failed failed, SettlementTarget.Missing) =>
+                FailWithoutDefinitionAsync(completed.Id, envelope, AlertReasonOf(failed)),
+            (ReminderRunOutcome.Failed failed, SettlementTarget.OneShot oneShot) =>
+                FailOneShotAsync(oneShot.Definition, envelope, AlertReasonOf(failed)),
+            (ReminderRunOutcome.Failed failed, SettlementTarget.Series series) =>
+                FailSeriesAsync(series.Definition, envelope, AlertReasonOf(failed)),
+        });
     }
+
+    private static string AlertReasonOf(ReminderRunOutcome.Failed failed) =>
+        string.IsNullOrWhiteSpace(failed.Reason) ? "Reminder execution failed." : failed.Reason;
 
     private async Task AppendHistorySafelyAsync(ReminderId id, HistoryRecord history)
     {
@@ -1089,36 +1047,21 @@ public sealed partial class ReminderManagerActor : ReceiveActor, IWithTimers
     /// schedule alone. A retry of the old occurrence would run the new definition early.
     /// </summary>
     private async Task SettleSupersededOccurrenceAsync(
-        ReminderExecutionCompleted outcome,
-        ActiveReminderExecution execution,
+        ReminderId id,
+        ReminderRunOutcome outcome,
+        ReminderEnvelope<ReminderPayload> envelope,
         ReminderDefinition definition)
     {
         _log.Warning(
             "Reminder '{0}' was set again during a run of the occurrence due {1:u}. The run ended with success={2}. The new definition and its schedule stay.",
-            outcome.Id.Value, execution.Envelope.DueTimeUtc, outcome.Success);
+            id.Value, envelope.DueTimeUtc, outcome is ReminderRunOutcome.Succeeded);
 
         // The run failed even though the definition is new. The owner still gets the failure alert, but the
         // failure does not count against the new definition.
-        if (!outcome.Success)
-        {
-            ReportExecutionFailure(
-                outcome.Id,
-                definition,
-                count: 1,
-                string.IsNullOrWhiteSpace(outcome.ErrorMessage) ? "Reminder execution failed." : outcome.ErrorMessage,
-                willDisable: false);
-        }
+        if (outcome is ReminderRunOutcome.Failed failed)
+            ReportExecutionFailure(id, definition, count: 1, AlertReasonOf(failed), willDisable: false);
 
-        try
-        {
-            var ack = await _client!.AckAsync(execution.Envelope);
-            if (ack.ResponseCode is ReminderAckResponseCode.Error)
-                EmitSettlementFailure(definition, ack.Message ?? $"Reminder acknowledgement returned {ack.ResponseCode}.");
-        }
-        catch (Exception ex)
-        {
-            EmitSettlementFailure(definition, ex.Message, ex);
-        }
+        await AckOccurrenceAsync(definition, envelope);
     }
 
     /// <summary>
@@ -1129,257 +1072,255 @@ public sealed partial class ReminderManagerActor : ReceiveActor, IWithTimers
     /// keeps the <c>denied</c> row.
     /// </summary>
     private async Task SettleDeniedExecutionAsync(
-        ReminderExecutionCompleted outcome,
-        ActiveReminderExecution execution,
-        ReminderDefinition? definition,
-        bool endsOneShot)
+        ReminderId id,
+        string reason,
+        ReminderEnvelope<ReminderPayload> envelope,
+        SettlementTarget target)
     {
-        var reason = outcome.ErrorMessage ?? DeniedToolCallMessage;
-        _log.Warning("Reminder '{0}' ran with a denied tool call: {1}", outcome.Id.Value, reason);
+        _log.Warning("Reminder '{0}' ran with a denied tool call: {1}", id.Value, reason);
 
-        if (!_deniedAlerts.TryGetValue(outcome.Id, out var alerted) || alerted != reason)
+        if (!_deniedAlerts.TryGetValue(id, out var alerted) || alerted != reason)
         {
-            _deniedAlerts[outcome.Id] = reason;
-            var title = definition?.Title ?? outcome.Id.Value;
+            _deniedAlerts[id] = reason;
+            var title = target.StoredDefinition?.Title ?? id.Value;
             _notificationSink.Emit(OperationalAlert.Create(
                 _timeProvider,
                 "reminder.tool_denied",
                 AlertType.ReminderExecutionFailed,
                 $"Reminder '{title}' was denied a tool: {reason}",
                 AlertSeverity.Warning,
-                source: outcome.Id.Value,
+                source: id.Value,
                 context: new Dictionary<string, string>
                 {
-                    ["reminderId"] = outcome.Id.Value,
+                    ["reminderId"] = id.Value,
                     ["title"] = title,
                     ["error"] = reason
                 }));
         }
 
-        if (endsOneShot)
+        if (target is SettlementTarget.OneShot oneShot)
         {
             if (!await EndOneShotAsync(
-                    definition!,
+                    oneShot.Definition,
                     ReminderTerminalOutcome.Failed,
                     reason,
                     _timeProvider.GetUtcNow(),
-                    execution.Envelope,
-                    EnvelopeAction.Ack))
+                    new EnvelopeAction.Ack(envelope)))
             {
-                await AckRunWithoutEndRecordAsync(definition!, execution.Envelope);
+                await AckRunWithoutEndRecordAsync(oneShot.Definition, envelope);
             }
 
             return;
         }
 
-        try
+        await AckOccurrenceAsync(target.StoredDefinition, envelope);
+    }
+
+    private async Task CompleteOneShotAsync(ReminderDefinition definition, ReminderEnvelope<ReminderPayload> envelope)
+    {
+        // The tombstone comes before the ack (design D3). If the ack fails, the matching tombstone
+        // stops the redelivery from running the reminder again.
+        if (await EndOneShotAsync(
+                definition,
+                ReminderTerminalOutcome.Completed,
+                lastError: null,
+                _timeProvider.GetUtcNow(),
+                new EnvelopeAction.Ack(envelope)))
         {
-            var ack = await _client!.AckAsync(execution.Envelope);
-            if (ack.ResponseCode is ReminderAckResponseCode.Error && definition is not null)
-                EmitSettlementFailure(definition, ack.Message ?? $"Reminder acknowledgement returned {ack.ResponseCode}.");
+            _log.Info("Reminder '{0}' execution completed successfully", definition.Id.Value);
         }
-        catch (Exception ex)
+        else
         {
-            if (definition is not null)
-                EmitSettlementFailure(definition, ex.Message, ex);
+            await AckRunWithoutEndRecordAsync(definition, envelope);
         }
     }
 
-    private async Task SettleSuccessfulExecutionAsync(
-        ReminderExecutionCompleted outcome,
-        ActiveReminderExecution execution,
-        ReminderDefinition? definition,
-        bool endsOneShot)
+    private async Task ResetSeriesAsync(ReminderDefinition definition, ReminderEnvelope<ReminderPayload> envelope)
     {
-        if (endsOneShot)
+        var reset = definition with
         {
-            // The tombstone comes before the ack (design D3). If the ack fails, the matching tombstone
-            // stops the redelivery from running the reminder again.
-            if (await EndOneShotAsync(
-                    definition!,
-                    ReminderTerminalOutcome.Completed,
-                    lastError: null,
-                    _timeProvider.GetUtcNow(),
-                    execution.Envelope,
-                    EnvelopeAction.Ack))
-            {
-                _log.Info("Reminder '{0}' execution completed successfully", outcome.Id.Value);
-            }
-            else
-            {
-                await AckRunWithoutEndRecordAsync(definition!, execution.Envelope);
-            }
-
+            ConsecutiveFailures = 0,
+            UpdatedAtMs = _timeProvider.GetUtcNow().ToUnixTimeMilliseconds()
+        };
+        if (!TrySaveSettledDefinition(reset))
             return;
-        }
 
-        if (definition is not null)
-        {
-            try
-            {
-                _definitionStore.Save(definition with
-                {
-                    ConsecutiveFailures = 0,
-                    UpdatedAtMs = _timeProvider.GetUtcNow().ToUnixTimeMilliseconds()
-                });
-            }
-            catch (Exception ex)
-            {
-                EmitSettlementFailure(definition, ex.Message, ex);
-                return;
-            }
-        }
-
-        AkkaReminderProtocol.ReminderAckResponse ack;
-        try
-        {
-            ack = await _client!.AckAsync(execution.Envelope);
-        }
-        catch (Exception ex)
-        {
-            if (definition is not null)
-                EmitSettlementFailure(definition, ex.Message, ex);
-            return;
-        }
-
-        if (ack.ResponseCode is ReminderAckResponseCode.Error)
-        {
-            if (definition is not null)
-            {
-                EmitSettlementFailure(
-                    definition,
-                    ack.Message ?? $"Reminder acknowledgement returned {ack.ResponseCode}.");
-            }
-
-            return;
-        }
-
-        _log.Info("Reminder '{0}' execution completed successfully", outcome.Id.Value);
+        if (await AckOccurrenceAsync(definition, envelope))
+            _log.Info("Reminder '{0}' execution completed successfully", definition.Id.Value);
     }
 
-    private async Task SettleFailedExecutionAsync(
-        ReminderExecutionCompleted outcome,
-        ActiveReminderExecution execution,
-        ReminderDefinition? definition,
-        bool endsOneShot)
+    /// <summary>A cancel deleted the definition during a run that succeeded. Only the envelope remains to settle.</summary>
+    private async Task AckWithoutDefinitionAsync(ReminderId id, ReminderEnvelope<ReminderPayload> envelope)
     {
-        var reason = string.IsNullOrWhiteSpace(outcome.ErrorMessage)
-            ? "Reminder execution failed."
-            : outcome.ErrorMessage;
-        var count = (definition?.ConsecutiveFailures ?? 0) + 1;
-        var thresholdReached = count >= FailurePauseThreshold;
+        if (await AckOccurrenceAsync(alertOwner: null, envelope))
+            _log.Info("Reminder '{0}' execution completed successfully", id.Value);
+    }
 
-        if (definition is not null)
-        {
-            try
-            {
-                // A one-shot that reaches the threshold ends into a tombstone below. It is not saved
-                // as a disabled definition, because its fire time is in the past and enable could never run it.
-                var disables = thresholdReached && !endsOneShot;
-                definition = definition with
-                {
-                    ConsecutiveFailures = count,
-                    Enabled = disables ? false : definition.Enabled,
-                    TerminalOutcome = disables ? ReminderTerminalOutcome.Failed : definition.TerminalOutcome,
-                    UpdatedAtMs = _timeProvider.GetUtcNow().ToUnixTimeMilliseconds()
-                };
-                _definitionStore.Save(definition);
-            }
-            catch (Exception ex)
-            {
-                EmitSettlementFailure(definition, ex.Message, ex);
-                return;
-            }
-        }
+    /// <summary>
+    /// A cancel deleted the definition during a run that failed. No stored count exists, so the alert
+    /// reports this failure as the first one.
+    /// </summary>
+    private async Task FailWithoutDefinitionAsync(
+        ReminderId id,
+        ReminderEnvelope<ReminderPayload> envelope,
+        string reason)
+    {
+        var nack = await NackOccurrenceAsync(alertOwner: null, envelope, reason);
+        var occurrenceEnded = nack?.ResponseCode is ReminderNackResponseCode.Failed or ReminderNackResponseCode.Expired;
 
-        if (endsOneShot && thresholdReached)
+        ReportExecutionFailure(id, definition: null, count: 1, reason, willDisable: occurrenceEnded);
+
+        if (occurrenceEnded)
+            await CancelScheduleOnlyAsync(id);
+    }
+
+    private async Task FailOneShotAsync(
+        ReminderDefinition stored,
+        ReminderEnvelope<ReminderPayload> envelope,
+        string reason)
+    {
+        var counted = ReminderSettlement.CountFailure(stored, _timeProvider.GetUtcNow());
+        var definition = counted.Definition;
+        if (!TrySaveSettledDefinition(definition))
+            return;
+
+        if (counted.ThresholdReached)
         {
             // The tombstone comes first, then the nack, the schedule cancel, and the delete (design D3).
             // If the tombstone cannot be written, no nack goes out. The lease expiry redelivers the
             // occurrence, and the next failure tries again.
-            var ended = await EndOneShotAsync(
-                definition!,
+            var endedAtThreshold = await EndOneShotAsync(
+                definition,
                 ReminderTerminalOutcome.Failed,
                 reason,
                 _timeProvider.GetUtcNow(),
-                execution.Envelope,
-                EnvelopeAction.Nack);
-            ReportExecutionFailure(outcome.Id, definition, count, reason, willDisable: ended);
+                new EnvelopeAction.Nack(envelope, reason));
+            ReportExecutionFailure(definition.Id, definition, counted.Count, reason, willDisable: endedAtThreshold);
             return;
         }
 
-        AkkaReminderProtocol.ReminderNackResponse? nack = null;
+        // An occurrence that Akka.Reminders reports as failed or expired ends a one-shot.
+        var nack = await NackOccurrenceAsync(definition, envelope, reason);
+        if (nack?.ResponseCode is not (ReminderNackResponseCode.Failed or ReminderNackResponseCode.Expired))
+        {
+            ReportExecutionFailure(definition.Id, definition, counted.Count, reason, willDisable: false);
+            return;
+        }
+
+        // Akka.Reminders gave up on the occurrence. The nack reply is the first sign of the end, so
+        // the tombstone follows the nack (design D3). A crash between them leaves an enabled definition with a
+        // past fire time and a terminal durable status, which the startup reconciliation ends.
+        var ended = await EndOneShotAsync(
+            definition,
+            ReminderTerminalOutcome.Failed,
+            reason,
+            _timeProvider.GetUtcNow(),
+            new EnvelopeAction.None());
+        ReportExecutionFailure(definition.Id, definition, counted.Count, reason, willDisable: ended);
+    }
+
+    private async Task FailSeriesAsync(
+        ReminderDefinition stored,
+        ReminderEnvelope<ReminderPayload> envelope,
+        string reason)
+    {
+        var counted = ReminderSettlement.CountFailure(stored, _timeProvider.GetUtcNow());
+        var definition = counted.Definition;
+        if (!TrySaveSettledDefinition(definition))
+            return;
+
+        var nack = await NackOccurrenceAsync(definition, envelope, reason);
+
+        // An expired occurrence does not end a reminder series: Akka.Reminders answers Expired when no
+        // retry fits before the next due time, and the next occurrence is already scheduled. A failed
+        // occurrence and the consecutive failure count are the stop conditions for a series.
+        var occurrenceFailed = nack?.ResponseCode is ReminderNackResponseCode.Failed;
+        var stops = counted.ThresholdReached || occurrenceFailed;
+
+        ReportExecutionFailure(definition.Id, definition, counted.Count, reason, willDisable: stops);
+
+        if (!stops)
+            return;
+
+        // The count rule already saved the series as disabled when the threshold stopped it.
+        if (!counted.ThresholdReached)
+        {
+            TrySaveSettledDefinition(definition with
+            {
+                Enabled = false,
+                TerminalOutcome = ReminderTerminalOutcome.Failed,
+                UpdatedAtMs = _timeProvider.GetUtcNow().ToUnixTimeMilliseconds()
+            });
+        }
+
+        await CancelScheduleOnlyAsync(definition.Id);
+    }
+
+    /// <summary>Saves the definition. A failed save raises the settlement alert and returns false.</summary>
+    private bool TrySaveSettledDefinition(ReminderDefinition definition)
+    {
         try
         {
-            nack = await _client!.NackAsync(execution.Envelope, reason);
+            _definitionStore.Save(definition);
+            return true;
         }
         catch (Exception ex)
         {
-            if (definition is not null)
-                EmitSettlementFailure(definition, ex.Message, ex);
+            EmitSettlementFailure(definition, ex.Message, ex);
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Acknowledges the occurrence. A refused or failed ack raises the settlement alert for
+    /// <paramref name="alertOwner"/>. The alert needs a definition, so no alert goes out when a cancel
+    /// deleted the definition.
+    /// </summary>
+    /// <returns>True when Akka.Reminders took the ack.</returns>
+    private async Task<bool> AckOccurrenceAsync(
+        ReminderDefinition? alertOwner,
+        ReminderEnvelope<ReminderPayload> envelope)
+    {
+        try
+        {
+            if (AckError(await _client!.AckAsync(envelope)) is not { } error)
+                return true;
+
+            if (alertOwner is not null)
+                EmitSettlementFailure(alertOwner, error);
+        }
+        catch (Exception ex)
+        {
+            if (alertOwner is not null)
+                EmitSettlementFailure(alertOwner, ex.Message, ex);
         }
 
-        // An expired occurrence ends a one-shot. It does not end a reminder
-        // series: Akka.Reminders answers Expired when no retry fits before the
-        // next due time, and the next occurrence is already scheduled. The
-        // consecutive failure count is the only stop condition for a series.
-        var isSeries = definition is { Schedule.Type: not ReminderScheduleType.OneShot };
-        var occurrenceTerminal = nack?.ResponseCode is ReminderNackResponseCode.Failed
-            || (nack?.ResponseCode is ReminderNackResponseCode.Expired && !isSeries);
-        if (nack?.ResponseCode is ReminderNackResponseCode.Error)
+        return false;
+    }
+
+    /// <summary>
+    /// Sends the nack of the occurrence. The alert rule is the same as in <see cref="AckOccurrenceAsync"/>.
+    /// </summary>
+    /// <returns>The reply of Akka.Reminders, or null when the call failed.</returns>
+    private async Task<AkkaReminderProtocol.ReminderNackResponse?> NackOccurrenceAsync(
+        ReminderDefinition? alertOwner,
+        ReminderEnvelope<ReminderPayload> envelope,
+        string reason)
+    {
+        try
         {
-            if (definition is not null)
-            {
-                EmitSettlementFailure(
-                    definition,
-                    nack.Message ?? $"Negative acknowledgement returned {nack.ResponseCode}.");
-            }
+            var nack = await _client!.NackAsync(envelope, reason);
+            if (NackError(nack) is { } error && alertOwner is not null)
+                EmitSettlementFailure(alertOwner, error);
+
+            return nack;
         }
-
-        if (endsOneShot && occurrenceTerminal)
+        catch (Exception ex)
         {
-            // Akka.Reminders gave up on the occurrence. The nack reply is the first sign of the end, so
-            // the tombstone follows the nack (design D3). A crash between them leaves an enabled definition with a
-            // past fire time and a terminal durable status, which the startup reconciliation ends.
-            var ended = await EndOneShotAsync(
-                definition!,
-                ReminderTerminalOutcome.Failed,
-                reason,
-                _timeProvider.GetUtcNow(),
-                envelope: null,
-                EnvelopeAction.None);
-            ReportExecutionFailure(outcome.Id, definition, count, reason, willDisable: ended);
-            return;
-        }
+            if (alertOwner is not null)
+                EmitSettlementFailure(alertOwner, ex.Message, ex);
 
-        ReportExecutionFailure(
-            outcome.Id,
-            definition,
-            count,
-            reason,
-            willDisable: thresholdReached || occurrenceTerminal);
-
-        if (thresholdReached || occurrenceTerminal)
-        {
-            if (!thresholdReached && definition is not null)
-            {
-                try
-                {
-                    definition = definition with
-                    {
-                        Enabled = false,
-                        TerminalOutcome = ReminderTerminalOutcome.Failed,
-                        UpdatedAtMs = _timeProvider.GetUtcNow().ToUnixTimeMilliseconds()
-                    };
-                    _definitionStore.Save(definition);
-                }
-                catch (Exception ex)
-                {
-                    EmitSettlementFailure(definition, ex.Message, ex);
-                }
-            }
-
-            await CancelScheduleOnlyAsync(outcome.Id);
+            return null;
         }
     }
 
@@ -1446,8 +1387,10 @@ public sealed partial class ReminderManagerActor : ReceiveActor, IWithTimers
     /// </summary>
     private async Task ReportScheduleFailureAsync(ReminderDefinition definition, string reason)
     {
-        var count = definition.ConsecutiveFailures + 1;
-        var thresholdReached = count >= FailurePauseThreshold;
+        var counted = ReminderSettlement.CountFailure(definition, _timeProvider.GetUtcNow());
+        definition = counted.Definition;
+        var count = counted.Count;
+        var thresholdReached = counted.ThresholdReached;
         var title = definition.Title;
 
         // A one-shot that reaches the threshold ends into a tombstone. A recurring reminder is saved
@@ -1456,13 +1399,6 @@ public sealed partial class ReminderManagerActor : ReceiveActor, IWithTimers
         var ended = true;
         try
         {
-            definition = definition with
-            {
-                ConsecutiveFailures = count,
-                Enabled = thresholdReached && !endsOneShot ? false : definition.Enabled,
-                TerminalOutcome = thresholdReached && !endsOneShot ? ReminderTerminalOutcome.Failed : definition.TerminalOutcome,
-                UpdatedAtMs = _timeProvider.GetUtcNow().ToUnixTimeMilliseconds()
-            };
             _definitionStore.Save(definition);
         }
         catch (Exception ex)
@@ -1480,8 +1416,7 @@ public sealed partial class ReminderManagerActor : ReceiveActor, IWithTimers
                 ReminderTerminalOutcome.Failed,
                 $"The reminder could not be scheduled: {reason}",
                 _timeProvider.GetUtcNow(),
-                envelope: null,
-                EnvelopeAction.None);
+                new EnvelopeAction.None());
         }
         else if (thresholdReached)
         {
@@ -1575,12 +1510,14 @@ public sealed partial class ReminderManagerActor : ReceiveActor, IWithTimers
     }
 
     /// <summary>What the manager does with the Akka.Reminders envelope at the end of a one-shot.</summary>
-    private enum EnvelopeAction
+    private closed record EnvelopeAction
     {
         /// <summary>No envelope is open, or the nack already went out.</summary>
-        None,
-        Ack,
-        Nack
+        public sealed record None : EnvelopeAction;
+
+        public sealed record Ack(ReminderEnvelope<ReminderPayload> Envelope) : EnvelopeAction;
+
+        public sealed record Nack(ReminderEnvelope<ReminderPayload> Envelope, string Reason) : EnvelopeAction;
     }
 
     /// <summary>
@@ -1612,7 +1549,6 @@ public sealed partial class ReminderManagerActor : ReceiveActor, IWithTimers
         ReminderTerminalOutcome outcome,
         string? lastError,
         DateTimeOffset endedAt,
-        ReminderEnvelope<ReminderPayload>? envelope,
         EnvelopeAction action)
     {
         if (definition.Schedule.FireAtMs is not { } fireAtMs)
@@ -1645,7 +1581,7 @@ public sealed partial class ReminderManagerActor : ReceiveActor, IWithTimers
         }
 
         _log.Info("Reminder '{0}' ended as {1}", definition.Id.Value, outcome);
-        await FinishEndedOneShotAsync(definition, envelope, action, nackReason: lastError);
+        await FinishEndedOneShotAsync(definition, action);
         return true;
     }
 
@@ -1654,35 +1590,23 @@ public sealed partial class ReminderManagerActor : ReceiveActor, IWithTimers
     /// the envelope action or the delete raises an alert and does not stop the later steps. The tombstone is
     /// durable, so a redelivery or the next sweep finishes whatever stopped.
     /// </summary>
-    private async Task FinishEndedOneShotAsync(
-        ReminderDefinition definition,
-        ReminderEnvelope<ReminderPayload>? envelope,
-        EnvelopeAction action,
-        string? nackReason)
+    private async Task FinishEndedOneShotAsync(ReminderDefinition definition, EnvelopeAction action)
     {
-        if (envelope is not null)
+        try
         {
-            try
+            // A null error means that Akka.Reminders took the settlement, or that no envelope is open.
+            string? error = action switch
             {
-                switch (action)
-                {
-                    case EnvelopeAction.Ack:
-                        var ack = await _client!.AckAsync(envelope);
-                        if (ack.ResponseCode is ReminderAckResponseCode.Error)
-                            EmitSettlementFailure(definition, ack.Message ?? $"Reminder acknowledgement returned {ack.ResponseCode}.");
-                        break;
-
-                    case EnvelopeAction.Nack:
-                        var nack = await _client!.NackAsync(envelope, nackReason ?? "The reminder ended.");
-                        if (nack.ResponseCode is ReminderNackResponseCode.Error)
-                            EmitSettlementFailure(definition, nack.Message ?? $"Negative acknowledgement returned {nack.ResponseCode}.");
-                        break;
-                }
-            }
-            catch (Exception ex)
-            {
-                EmitSettlementFailure(definition, ex.Message, ex);
-            }
+                EnvelopeAction.None => null,
+                EnvelopeAction.Ack ack => AckError(await _client!.AckAsync(ack.Envelope)),
+                EnvelopeAction.Nack nack => NackError(await _client!.NackAsync(nack.Envelope, nack.Reason)),
+            };
+            if (error is not null)
+                EmitSettlementFailure(definition, error);
+        }
+        catch (Exception ex)
+        {
+            EmitSettlementFailure(definition, ex.Message, ex);
         }
 
         await CancelScheduleOnlyAsync(definition.Id);
@@ -1699,6 +1623,18 @@ public sealed partial class ReminderManagerActor : ReceiveActor, IWithTimers
         }
     }
 
+    /// <summary>The alert text for an ack that Akka.Reminders refused. Null when the ack was taken.</summary>
+    private static string? AckError(AkkaReminderProtocol.ReminderAckResponse ack) =>
+        ack.ResponseCode is ReminderAckResponseCode.Error
+            ? ack.Message ?? $"Reminder acknowledgement returned {ack.ResponseCode}."
+            : null;
+
+    /// <summary>The alert text for a nack that Akka.Reminders refused. Null when the nack was taken.</summary>
+    private static string? NackError(AkkaReminderProtocol.ReminderNackResponse nack) =>
+        nack.ResponseCode is ReminderNackResponseCode.Error
+            ? nack.Message ?? $"Negative acknowledgement returned {nack.ResponseCode}."
+            : null;
+
     /// <summary>
     /// The run of a one-shot succeeded or had a denied tool call, but Netclaw could not write the tombstone
     /// (design D3, owner decision). A repeat of the run is worse than a late tombstone, so the manager still
@@ -1714,16 +1650,7 @@ public sealed partial class ReminderManagerActor : ReceiveActor, IWithTimers
             "Reminder '{0}' ran, but its end record was not written. Acknowledging the occurrence so that the run does not repeat. The definition stays until the next reconciliation.",
             definition.Id.Value);
 
-        try
-        {
-            var ack = await _client!.AckAsync(envelope);
-            if (ack.ResponseCode is ReminderAckResponseCode.Error)
-                EmitSettlementFailure(definition, ack.Message ?? $"Reminder acknowledgement returned {ack.ResponseCode}.");
-        }
-        catch (Exception ex)
-        {
-            EmitSettlementFailure(definition, ex.Message, ex);
-        }
+        await AckOccurrenceAsync(definition, envelope);
     }
 
     /// <summary>
@@ -1784,7 +1711,7 @@ public sealed partial class ReminderManagerActor : ReceiveActor, IWithTimers
         _log.Info(
             "Reminder '{0}' fired after it ended ({1}). Running nothing, and finishing the end.",
             definition.Id.Value, tombstone.Outcome);
-        await FinishEndedOneShotAsync(definition, envelope, EnvelopeAction.Ack, nackReason: null);
+        await FinishEndedOneShotAsync(definition, new EnvelopeAction.Ack(envelope));
         return true;
     }
 
@@ -1860,7 +1787,7 @@ public sealed partial class ReminderManagerActor : ReceiveActor, IWithTimers
             {
                 if (TombstoneMatches(tombstone, definition))
                 {
-                    await FinishEndedOneShotAsync(definition, envelope: null, EnvelopeAction.None, nackReason: null);
+                    await FinishEndedOneShotAsync(definition, new EnvelopeAction.None());
                     endedOneShots++;
                     // The tombstone stays, so the purge below still sees it.
                     tombstones[tombstone.Id] = tombstone;
@@ -1880,8 +1807,7 @@ public sealed partial class ReminderManagerActor : ReceiveActor, IWithTimers
                         terminalOutcome,
                         "The outcome was recorded before the definition was deleted. Netclaw repaired it.",
                         definition.UpdatedAt,
-                        envelope: null,
-                        EnvelopeAction.None))
+                        new EnvelopeAction.None()))
                 {
                     endedOneShots++;
                     RememberTombstone(tombstones, definition.Id);
@@ -1899,8 +1825,7 @@ public sealed partial class ReminderManagerActor : ReceiveActor, IWithTimers
                         ReminderTerminalOutcome.Cancelled,
                         "The outcome was not recorded. The one-shot was disabled when its fire time passed.",
                         endedAt,
-                        envelope: null,
-                        EnvelopeAction.None))
+                        new EnvelopeAction.None()))
                 {
                     endedOneShots++;
                     RememberTombstone(tombstones, definition.Id);
@@ -2041,8 +1966,7 @@ public sealed partial class ReminderManagerActor : ReceiveActor, IWithTimers
             outcome,
             lastError,
             occurrence.CompletedAtUtc ?? now,
-            envelope: null,
-            EnvelopeAction.None);
+            new EnvelopeAction.None());
     }
 
     private void RememberTombstone(Dictionary<ReminderId, ReminderTombstone> tombstones, ReminderId id)
@@ -2526,7 +2450,10 @@ public sealed partial class ReminderManagerActor : ReceiveActor, IWithTimers
         };
     }
 
-    private sealed record ScheduleAttempt(bool IsSuccess, DateTimeOffset? NextFire, string? ErrorMessage) : INoSerializationVerificationNeeded
+    private sealed record ScheduleAttempt(
+        [property: MemberNotNullWhen(false, nameof(ScheduleAttempt.ErrorMessage))] bool IsSuccess,
+        DateTimeOffset? NextFire,
+        string? ErrorMessage) : INoSerializationVerificationNeeded
     {
         public static ScheduleAttempt Ok(DateTimeOffset? nextFire) => new(true, nextFire, null);
         public static ScheduleAttempt Fail(string message) => new(false, null, message);

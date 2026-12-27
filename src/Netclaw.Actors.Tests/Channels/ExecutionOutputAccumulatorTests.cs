@@ -5,6 +5,7 @@
 // -----------------------------------------------------------------------
 using Netclaw.Actors.Channels;
 using Netclaw.Actors.Protocol;
+using Netclaw.Actors.Sessions.Handlers;
 using Netclaw.Configuration;
 using Netclaw.Tools;
 using Xunit;
@@ -143,7 +144,7 @@ public sealed class ExecutionOutputAccumulatorTests
 
     // ── Denied call tests ───────────────────────────────────────────────────
 
-    private ToolResultOutput ToolResult(string tool, string result, string? failureCode = null) => new()
+    private static ToolResultOutput ToolResult(string tool, string result, string? failureCode = null) => new()
     {
         SessionId = TestSessionId,
         CallId = new Netclaw.Tools.ToolCallId($"call-{tool}"),
@@ -253,5 +254,66 @@ public sealed class ExecutionOutputAccumulatorTests
         var result = acc.BuildNotifyFailureMessage(requiresChannelDelivery: true, deliveryRequired: false);
 
         Assert.Contains("channel not found", result);
+    }
+
+    // ── Calls that did not run ──────────────────────────────────────────────
+
+    private static ToolResultOutput NotifyResult(string result, string? failureCode = null)
+        => ToolResult(TestNotifyTool.Value, result, failureCode);
+
+    private static ToolResultOutput RefusedNotifyRepeat()
+        => NotifyResult(ToolCycleMessages.Correction, ToolResultOutput.RepeatRefusedFailureCode);
+
+    [Fact]
+    public void Refused_repeat_does_not_clear_an_earlier_failure()
+    {
+        var acc = new ExecutionOutputAccumulator(TestNotifyTool);
+        acc.ProcessOutput(NotifyResult("Error: channel not found"));
+        acc.ProcessOutput(NotifyResult("Error: channel not found"));
+
+        acc.ProcessOutput(RefusedNotifyRepeat());
+
+        Assert.True(acc.NotifyFailed);
+        Assert.Equal(
+            "Error: channel not found",
+            acc.BuildNotifyFailureMessage(requiresChannelDelivery: true, deliveryRequired: true));
+    }
+
+    [Fact]
+    public void Refused_repeat_does_not_undo_an_earlier_delivery()
+    {
+        var acc = new ExecutionOutputAccumulator(TestNotifyTool);
+        acc.ProcessOutput(NotifyResult("Message sent to channel C1."));
+
+        acc.ProcessOutput(RefusedNotifyRepeat());
+
+        Assert.Null(acc.BuildNotifyFailureMessage(requiresChannelDelivery: true, deliveryRequired: true));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Refused_repeat_alone_is_not_a_delivery(bool deliveryRequired)
+    {
+        var acc = new ExecutionOutputAccumulator(TestNotifyTool);
+
+        acc.ProcessOutput(RefusedNotifyRepeat());
+
+        Assert.Equal(
+            ToolCycleMessages.Correction,
+            acc.BuildNotifyFailureMessage(requiresChannelDelivery: true, deliveryRequired));
+    }
+
+    [Theory]
+    [InlineData(ToolResultOutput.AccessDeniedFailureCode)]
+    [InlineData("invalid_rationale")]
+    public void Notification_call_that_did_not_run_is_a_failure(string failureCode)
+    {
+        const string Refusal = "Tool access denied: send_channel_message needs approval.";
+        var acc = new ExecutionOutputAccumulator(TestNotifyTool);
+
+        acc.ProcessOutput(NotifyResult(Refusal, failureCode));
+
+        Assert.Equal(Refusal, acc.BuildNotifyFailureMessage(requiresChannelDelivery: true, deliveryRequired: true));
     }
 }

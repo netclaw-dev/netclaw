@@ -69,7 +69,7 @@ public sealed class ChildNoticeToolBatchCrashSpecs(ITestOutputHelper output) : C
             var requestsBeforeRecovery = Clients.Parent.ReceivedMessages.Count;
 
             // Act: the recovery runs on the next join.
-            var recoveredSubscriber = await JoinAsync(sessionId);
+            var recoveredSubscriber = await JoinForRecoveredNoticeAsync(sessionId, accepted.Run.RunId);
 
             // Assert: the notice runs once, in a turn that completes.
             await AwaitAssertAsync(() => Assert.True(ConsumptionCount(journal, notice.InputId) > 0,

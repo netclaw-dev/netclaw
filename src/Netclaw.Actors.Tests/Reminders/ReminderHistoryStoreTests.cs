@@ -120,6 +120,37 @@ public class ReminderHistoryStoreTests : IDisposable
         Assert.Equal(status, record.Status);
     }
 
+    // Readers of other versions load these lines, so each outcome keeps its exact bytes.
+    [Fact]
+    public async Task Each_run_outcome_writes_its_exact_history_line()
+    {
+        ReminderRunOutcome[] outcomes =
+        [
+            new ReminderRunOutcome.Succeeded(),
+            new ReminderRunOutcome.Denied("no approval"),
+            new ReminderRunOutcome.Failed("timed out"),
+            // An exception can have a blank message. The row keeps it.
+            new ReminderRunOutcome.Failed("")
+        ];
+
+        foreach (var outcome in outcomes)
+        {
+            var completed = new ReminderExecutionCompleted(
+                Guid.NewGuid(), TestId, outcome, new DateTimeOffset(2026, 10, 7, 8, 0, 3, TimeSpan.Zero), DurationMs: 42, SessionId: "s");
+            await _store.AppendAsync(TestId, completed.History);
+        }
+
+        const string head = """{"firedAt":"2026-10-07T08:00:03+00:00","success":""";
+        Assert.Equal(
+            [
+                head + """true,"durationMs":42,"sessionId":"s","errorMessage":null,"toolDenied":false}""",
+                head + """false,"durationMs":42,"sessionId":"s","errorMessage":"no approval","toolDenied":true}""",
+                head + """false,"durationMs":42,"sessionId":"s","errorMessage":"timed out","toolDenied":false}""",
+                head + """false,"durationMs":42,"sessionId":"s","errorMessage":"","toolDenied":false}"""
+            ],
+            await File.ReadAllLinesAsync(HistoryPath(), TestContext.Current.CancellationToken));
+    }
+
     [Fact]
     public async Task A_denied_run_reads_as_failed_to_a_reader_without_the_denied_flag()
     {

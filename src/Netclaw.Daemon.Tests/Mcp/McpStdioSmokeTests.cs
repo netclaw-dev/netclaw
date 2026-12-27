@@ -43,7 +43,8 @@ public class McpStdioSmokeTests : IAsyncDisposable
 
         // Wrap with our adapter and verify namespacing
         var registry = new ToolRegistry();
-        registry.WithMcpTools("smoke", tools);
+        foreach (var adapter in ToolRegistrationExtensions.PrepareMcpTools("smoke", [.. tools], null, null, 0, 0, null))
+            registry.Register(adapter);
 
         var allTools = registry.GetAllRegistrations();
         Assert.NotEmpty(allTools);
@@ -55,9 +56,8 @@ public class McpStdioSmokeTests : IAsyncDisposable
             Assert.Equal("mcp:smoke", reg.GrantCategory);
         }
 
-        // Tools should NOT be in always-loaded set (MCP tools are dynamic)
-        var alwaysLoaded = registry.GetAlwaysLoadedTools();
-        Assert.Empty(alwaysLoaded);
+        // MCP tools are not core tools (discovery is dynamic)
+        Assert.Empty(registry.GetCoreTools());
     }
 
     [Fact]
@@ -67,7 +67,8 @@ public class McpStdioSmokeTests : IAsyncDisposable
         var tools = await _client.ListToolsAsync(cancellationToken: TestContext.Current.CancellationToken);
 
         var registry = new ToolRegistry();
-        registry.WithMcpTools("smoke", tools);
+        foreach (var adapter in ToolRegistrationExtensions.PrepareMcpTools("smoke", [.. tools], null, null, 0, 0, null))
+            registry.Register(adapter);
 
         // Pick the first tool name and search for it
         var firstTool = tools[0];
@@ -226,9 +227,7 @@ public class McpStdioSmokeTests : IAsyncDisposable
         Assert.NotEmpty(allRegs);
         Assert.All(allRegs, r => Assert.StartsWith("smoke/", r.Tool.Name));
 
-        // GetClient should return a live client
-        var client = harness.Manager.GetClient(new McpServerName("smoke"));
-        Assert.NotNull(client);
+        Assert.NotNull(harness.Manager.GetSnapshot(new McpServerName("smoke"))?.Client);
     }
 
     private async Task<McpClient> CreateClientAsync(string name)

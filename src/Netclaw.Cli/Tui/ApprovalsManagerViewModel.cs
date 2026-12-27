@@ -138,8 +138,7 @@ public sealed class ApprovalsManagerViewModel : ReactiveViewModel
             ApprovalStoreChangeResult.Completed =>
                 "⚠ Entry not found (it may have been removed elsewhere).",
             ApprovalStoreChangeResult.Unavailable unavailable =>
-                $"Approval store unavailable: {unavailable.Failure}.",
-            _ => "Approval store unavailable."
+                $"Approval store unavailable: {unavailable.Failure}."
         };
 
         PendingRevoke = null;

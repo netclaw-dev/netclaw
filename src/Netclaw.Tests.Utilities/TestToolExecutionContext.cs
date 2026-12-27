@@ -75,9 +75,6 @@ internal static class TestToolExecutionContext
 
     private static ToolExecutionContext Create(ToolSessionScope session, TestToolExecutionContextOptions options)
     {
-        var outputs = options.SubAgentActivitySink is null
-            ? new ToolExecutionOutputs()
-            : new ToolExecutionOutputs(options.SubAgentActivitySink);
         var context = new ToolExecutionContext(new ToolRunScope
         {
             Session = session,
@@ -93,7 +90,7 @@ internal static class TestToolExecutionContext
             ProjectDirectory = options.ProjectDirectory,
             InheritedCwd = options.InheritedCwd,
             RecentFiles = options.RecentFiles,
-        }, options.ExecutionTimeout, outputs);
+        }, options.ExecutionTimeout, new ToolExecutionOutputs());
 
         if (options.Cwd is not null)
             context.Approval.SetCwd(options.Cwd);
@@ -137,7 +134,6 @@ internal sealed record TestToolExecutionContextOptions
     internal IReadOnlyList<string> RecentFiles { get; init; } = [];
     internal ToolExecutionTimeout ExecutionTimeout { get; init; } = ToolExecutionTimeout.Default;
     internal string? Cwd { get; init; }
-    internal Action<SubAgentNotificationInfo>? SubAgentActivitySink { get; init; }
 }
 
 /// <summary>

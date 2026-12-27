@@ -84,12 +84,6 @@ internal sealed class SessionToolPipelineTestFixture(
         return this;
     }
 
-    public SessionToolPipelineTestFixture WithInlineOutputBudget(int characters)
-    {
-        _inlineOutputBudget = new InlineOutputBudget(characters);
-        return this;
-    }
-
     public SessionToolPipelineTestFixture WithTimeout(TimeSpan timeout)
     {
         _timeout = new ToolExecutionTimeout(timeout);

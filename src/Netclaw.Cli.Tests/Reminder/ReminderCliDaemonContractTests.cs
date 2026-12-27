@@ -9,7 +9,6 @@ using Akka.Hosting;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Netclaw.Actors.Channels;
 using Netclaw.Actors.Hosting;
@@ -108,7 +107,6 @@ public sealed class ReminderCliDaemonContractTests : IAsyncDisposable
         var file = WriteFile("definition.json", NamedEnumDefinition);
         var api = new DaemonApi(
             new StubHttpClientFactory(new Uri("http://daemon.test"), HttpStatusCode.BadRequest),
-            new ConfigurationBuilder().Build(),
             new NetclawPaths(_dir.Path),
             DaemonApiTestDependencies.CreateProofProtector(),
             TimeProvider.System);
@@ -305,7 +303,6 @@ public sealed class ReminderCliDaemonContractTests : IAsyncDisposable
 
         var api = new DaemonApi(
             new StubHttpClientFactory(app.GetTestClient),
-            new ConfigurationBuilder().Build(),
             new NetclawPaths(_dir.Path),
             DaemonApiTestDependencies.CreateProofProtector(),
             TimeProvider.System);
@@ -337,14 +334,14 @@ public sealed class ReminderCliDaemonContractTests : IAsyncDisposable
                 var exists = state.Saved.ContainsKey(definition.Id);
                 if (exists && cmd.WriteMode is ReminderWriteMode.CreateOnly)
                 {
-                    Sender.Tell(new ReminderSavedResponse(
-                        definition.Id, definition.Title, false, null,
+                    Sender.Tell(new ReminderSavedResponse.Rejected(
+                        definition.Id, definition.Title,
                         ReminderSaveError.Conflict, $"Reminder '{definition.Id.Value}' already exists."));
                     return;
                 }
 
                 state.Saved[definition.Id] = definition;
-                Sender.Tell(new ReminderSavedResponse(definition.Id, definition.Title, true, null));
+                Sender.Tell(new ReminderSavedResponse.Saved(definition.Id, definition.Title, null));
             });
 
             Receive<GetReminderCommand>(cmd =>

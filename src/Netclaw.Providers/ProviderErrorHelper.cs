@@ -10,27 +10,21 @@ namespace Netclaw.Providers;
 /// <summary>
 /// Shared error message extraction for OpenAI-compatible provider error responses.
 /// Parses <c>{"error": {"message": "..."}}</c> and <c>{"error": "..."}</c> formats,
-/// with per-provider status code fallback tables.
+/// with a status code fallback table.
 /// </summary>
 public static class ProviderErrorHelper
 {
     /// <summary>
     /// Extracts a user-friendly error message from an OpenAI-compatible error response body.
-    /// Falls back to <paramref name="statusCodeFallback"/> if the body can't be parsed.
+    /// Falls back to a status code message if the body can't be parsed.
     /// </summary>
     /// <param name="responseBody">The raw HTTP response body (may be null, empty, JSON, or HTML).</param>
     /// <param name="statusCode">The HTTP status code.</param>
     /// <param name="providerLabel">Label for error messages (e.g. "OpenAI Codex", "LLM provider").</param>
-    /// <param name="statusCodeFallback">
-    /// Optional per-provider fallback for specific status codes.
-    /// Called when the body doesn't contain a parseable error message.
-    /// Return null to use the default fallback.
-    /// </param>
     public static string ExtractUserMessage(
         string? responseBody,
         int statusCode,
-        string providerLabel,
-        Func<int, string?>? statusCodeFallback = null)
+        string providerLabel)
     {
         if (!string.IsNullOrWhiteSpace(responseBody))
         {
@@ -59,9 +53,6 @@ public static class ProviderErrorHelper
                 return $"{providerLabel} returned an error (HTTP {statusCode}). Response was not valid JSON.";
             }
         }
-
-        if (statusCodeFallback?.Invoke(statusCode) is { } custom)
-            return custom;
 
         return statusCode switch
         {

@@ -52,7 +52,6 @@ public sealed class MattermostThreadHistoryFetcher : IThreadHistoryFetcher
     private readonly IContentScanner _contentScanner;
     private readonly MattermostChannelOptions _options;
     private readonly string _serverUrl;
-    private readonly string? _botUserId;
     private readonly ToolAudienceProfiles _audienceProfiles;
     private readonly ModelCapabilities _modelCapabilities;
     private readonly ISessionStorageResolver _storageResolver;
@@ -74,7 +73,6 @@ public sealed class MattermostThreadHistoryFetcher : IThreadHistoryFetcher
             contentScanner,
             options,
             serverUrl,
-            botUserIdFactory(), // safe: ConnectAsync resolves BotUserId before this constructor runs
             audienceProfiles,
             modelCapabilities,
             logger,
@@ -88,7 +86,6 @@ public sealed class MattermostThreadHistoryFetcher : IThreadHistoryFetcher
         IContentScanner contentScanner,
         MattermostChannelOptions options,
         string serverUrl,
-        string? botUserId,
         ToolAudienceProfiles audienceProfiles,
         ModelCapabilities modelCapabilities,
         ILogger<MattermostThreadHistoryFetcher> logger,
@@ -99,7 +96,6 @@ public sealed class MattermostThreadHistoryFetcher : IThreadHistoryFetcher
         _contentScanner = contentScanner;
         _options = options;
         _serverUrl = serverUrl.TrimEnd('/');
-        _botUserId = botUserId;
         _audienceProfiles = audienceProfiles;
         _modelCapabilities = modelCapabilities;
         _logger = logger;
@@ -116,7 +112,7 @@ public sealed class MattermostThreadHistoryFetcher : IThreadHistoryFetcher
             return [];
         }
 
-        var audienceResult = ResolveHistoricalAudience(channelId);
+        var audienceResult = ResolveHistoricalAudience(_options, channelId);
         if (audienceResult.Error is { } audienceError)
         {
             _logger.LogWarning(
@@ -391,14 +387,18 @@ public sealed class MattermostThreadHistoryFetcher : IThreadHistoryFetcher
             cancellationToken);
     }
 
-    private AudienceResult ResolveHistoricalAudience(MattermostChannelId channelId)
+    /// <summary>
+    /// The audience rule for Mattermost thread history. The access report
+    /// of the tests calls this method, so the report cannot drift from the fetcher.
+    /// </summary>
+    internal static AudienceResult ResolveHistoricalAudience(MattermostChannelOptions options, MattermostChannelId channelId)
     {
         // DM detection is not available from thread history context, so default to false.
-        var isExplicitChannel = _options.AllowedChannelIds.Contains(channelId.Value, StringComparer.Ordinal);
+        var isExplicitChannel = options.AllowedChannelIds.Contains(channelId.Value, StringComparer.Ordinal);
 
         return AudienceResult.Resolve(
             channelId.Value, isDirectMessage: false,
-            _options.ChannelAudiences,
+            options.ChannelAudiences,
             isExplicitUser: false,
             isExplicitChannel: isExplicitChannel);
     }

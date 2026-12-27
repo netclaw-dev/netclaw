@@ -78,7 +78,6 @@ public sealed class TurnContextTests
         Assert.Equal("slack", sourceKind.Value);
         Assert.Equal(source.DefaultDeliveryTarget, context.DefaultDeliveryTarget);
         Assert.Equal(source.RequestedDeliveryTarget, context.RequestedDeliveryTarget);
-        Assert.Equal(source.RequestedDeliveryTarget, context.EffectiveDeliveryTarget);
         Assert.True(context.HasAdoptedContext);
         Assert.True(context.HasThirdPartyAdoptedContext);
         Assert.Equal(["U12345", "U67890"], context.AdoptedSpeakerIds);

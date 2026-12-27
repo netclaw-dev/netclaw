@@ -346,13 +346,6 @@ internal static class SkillSyncHelpers
         }
     }
 
-    internal static async Task ReplaceTextFileAsync(
-        string parentDirectory,
-        string fileName,
-        string content,
-        CancellationToken cancellationToken)
-        => await ReplaceFileAsync(parentDirectory, fileName, Encoding.UTF8.GetBytes(content), cancellationToken);
-
     internal static async Task ReplaceFileAsync(
         string parentDirectory,
         string fileName,

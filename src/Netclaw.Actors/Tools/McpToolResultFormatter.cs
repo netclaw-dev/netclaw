@@ -120,16 +120,6 @@ public static class McpToolResultFormatter
             []);
     }
 
-    /// <summary>
-    /// Reports whether the MCP server flagged this result as a failure.
-    /// </summary>
-    public static bool TryGetErrorDetail(object? result, out string detail)
-    {
-        var projection = ProjectCore(result, string.Empty, captureArtifacts: false);
-        detail = projection.ErrorDetail;
-        return projection.IsError;
-    }
-
     private static McpToolResultProjection ProjectCallToolResult(
         JsonElement element,
         string toolName,

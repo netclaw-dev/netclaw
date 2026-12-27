@@ -50,6 +50,18 @@ public static partial class SessionProtocol
         DateTimeOffset Timestamp { get; }
     }
 
+    /// <summary>
+    /// The closed family of session journal events. Every event derives from this record, not from
+    /// <see cref="ISessionEvent"/> alone. Replay and serialization match on the family with switch expressions, so an
+    /// event with no replay arm, no manifest, or no wire form does not compile.
+    /// </summary>
+    public closed record SessionEvent : ISessionEvent
+    {
+        public required SessionId SessionId { get; init; }
+
+        public abstract DateTimeOffset Timestamp { get; }
+    }
+
     /// <summary>Marker for a read request received by the session actor, expecting an <see cref="ISessionResponse"/>.</summary>
     public interface ISessionQuery : IWithSessionId
     {

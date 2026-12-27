@@ -58,7 +58,7 @@ public sealed class MemoryRulesFirstExtractorTests
                       + "The user wanted to deploy the agent fleet across the test lab. "
                       + "Decisions: use Kata containers for isolation; PostgreSQL for persistence.";
 
-        var candidate = Assert.Single(_extractor.Extract(MakeCompactionPayload(summary), new HashSet<string>()));
+        var candidate = Assert.Single(_extractor.ExtractWithDiagnostics(MakeCompactionPayload(summary), new HashSet<string>()).Candidates);
 
         Assert.Equal(MemoryClass.Evidence, candidate.MemoryClass);
         Assert.Equal(MemoryRecallMode.Manual, candidate.RecallMode);
@@ -109,7 +109,7 @@ public sealed class MemoryRulesFirstExtractorTests
         var payload = MakeCompactionPayload("Decisions: use Kata containers for isolation.")
             with { Audience = wire };
 
-        var candidate = Assert.Single(_extractor.Extract(payload, new HashSet<string>()));
+        var candidate = Assert.Single(_extractor.ExtractWithDiagnostics(payload, new HashSet<string>()).Candidates);
 
         Assert.Equal(expected, candidate.Audience);
     }

@@ -164,13 +164,11 @@ public abstract class OneShotReminderTestBase : TestKit, IAsyncDisposable
 
     /// <summary>
     /// Stops the manager and starts a new one over the same folders and the same Akka.Reminders
-    /// storage, as a daemon restart does. Files that a test writes in <paramref name="beforeStart"/>
-    /// are what the new manager finds at startup.
+    /// storage, as a daemon restart does.
     /// </summary>
-    protected async Task RestartManagerAsync(Action? beforeStart = null)
+    protected async Task RestartManagerAsync()
     {
         await StopManagerAsync();
-        beforeStart?.Invoke();
         await StartManagerAsync();
     }
 
@@ -306,7 +304,7 @@ public abstract class OneShotReminderTestBase : TestKit, IAsyncDisposable
     protected async Task ScheduleAsync(ReminderDefinition definition)
     {
         var saved = await SaveAsync(definition);
-        Assert.True(saved.Success, saved.ErrorMessage);
+        Assert.IsType<ReminderSavedResponse.Saved>(saved);
     }
 
     // ── Queries ──
@@ -340,6 +338,13 @@ public abstract class OneShotReminderTestBase : TestKit, IAsyncDisposable
     {
         var all = await Client.ListRemindersAsync();
         return all.Reminders.Any(r => r.Message is ReminderPayload p && p.Id == id);
+    }
+
+    /// <summary>The due time of each pending schedule entry of the reminder.</summary>
+    protected async Task<IReadOnlyList<DateTimeOffset>> ScheduledFireTimesAsync(ReminderId id)
+    {
+        var all = await Client.ListRemindersAsync();
+        return [.. all.Reminders.Where(r => r.Message is ReminderPayload p && p.Id == id).Select(r => r.When)];
     }
 
     /// <summary>The durable completion status of the occurrence, or null when none is stored.</summary>
@@ -408,21 +413,20 @@ public abstract class OneShotReminderTestBase : TestKit, IAsyncDisposable
     /// </summary>
     protected async Task CompleteRunAsync(Guid executionId, ReminderId id, RunOutcome outcome)
     {
-        var history = new HistoryRecord(
-            Clock.GetUtcNow(),
-            Success: outcome is RunOutcome.Success or RunOutcome.Denied,
-            DurationMs: 10,
-            SessionId: $"reminder/{executionId:N}",
-            ErrorMessage: outcome switch
-            {
-                RunOutcome.Failure => FailureText,
-                RunOutcome.Denied => DeniedText,
-                _ => null
-            },
-            ToolDenied: outcome is RunOutcome.Denied);
         var accepted = await Manager.Ask<ReminderExecutionAccepted>(
             new ReminderExecutionCompleted(
-                executionId, id, history.Success, history, history.ErrorMessage),
+                executionId,
+                id,
+                outcome switch
+                {
+                    RunOutcome.Success => new ReminderRunOutcome.Succeeded(),
+                    RunOutcome.Failure => new ReminderRunOutcome.Failed(FailureText),
+                    RunOutcome.Denied => new ReminderRunOutcome.Denied(DeniedText),
+                    _ => throw new ArgumentOutOfRangeException(nameof(outcome), outcome, "Unknown run outcome.")
+                },
+                FiredAt: Clock.GetUtcNow(),
+                DurationMs: 10,
+                SessionId: $"reminder/{executionId:N}"),
             AskTimeout, TestContext.Current.CancellationToken);
         Assert.Equal(executionId, accepted.ExecutionId);
     }
@@ -634,7 +638,6 @@ public abstract class OneShotReminderTestBase : TestKit, IAsyncDisposable
     {
         private readonly InMemoryReminderStorage _inner = new();
         private int _failuresLeft;
-        private int _statusQueries;
         private TaskCompletionSource? _nackEntered;
         private TaskCompletionSource? _releaseNack;
 
@@ -647,16 +650,12 @@ public abstract class OneShotReminderTestBase : TestKit, IAsyncDisposable
 
         public void ReleaseNack() => _releaseNack!.TrySetResult();
 
-        /// <summary>The number of occurrence status queries that reached the storage.</summary>
-        public int StatusQueryCount => Volatile.Read(ref _statusQueries);
-
         /// <summary>The next <paramref name="count"/> status queries fail. Zero makes them work again.</summary>
         public void FailNextStatusQueries(int count) => Volatile.Write(ref _failuresLeft, count);
 
         public Task<ReminderOccurrenceStatus?> GetReminderOccurrenceStatusAsync(
             ReminderEntity entity, ReminderKey key, DateTimeOffset dueTimeUtc, CancellationToken ct = default)
         {
-            Interlocked.Increment(ref _statusQueries);
             if (Volatile.Read(ref _failuresLeft) > 0)
             {
                 if (Interlocked.Decrement(ref _failuresLeft) >= 0)

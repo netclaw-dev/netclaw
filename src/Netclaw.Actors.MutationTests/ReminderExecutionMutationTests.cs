@@ -228,29 +228,29 @@ public sealed class ReminderExecutionMutationTests : IAsyncLifetime
         Assert.Equal(started.Execution, terminated);
         Assert.Equal(executionId, outcome.ExecutionId);
         Assert.Equal(_id, outcome.Id);
-        Assert.True(outcome.Success);
-        Assert.Null(outcome.ErrorMessage);
+        Assert.Equal(new ReminderRunOutcome.Succeeded(), outcome.Outcome);
         Assert.Equal(expectedKey, input.ReminderId);
         Assert.NotNull(input.AckTarget);
     }
 
     private async Task<Guid> DispatchAsync()
     {
-        _manager.Tell(new ReminderEnvelope<ReminderPayload>(
+        // The health reply comes after the manager handles the fire. A fire that starts no run fails
+        // the test at once, so no mutant can make the test wait for a dispatch that never comes.
+        var reply = await _barrier.Ask<BarrierReply>(new ReminderEnvelope<ReminderPayload>(
             new ReminderEntity(ReminderManagerActor.ShardRegionName, ReminderManagerActor.EntityId),
             new ReminderKey(_id.Value), _now.AddSeconds(++_occurrence), ReminderDeadline.Infinite,
-            new ReminderPayload { Id = _id }));
-        var executionId = await _dispatches.Reader.ReadAsync().AsTask().WaitAsync(ReadyTimeout);
-        Assert.Equal(1, (await HealthAsync()).ActiveExecutions);
-        return executionId;
+            new ReminderPayload { Id = _id }), ReadyTimeout);
+        Assert.Equal(1, reply.Health.ActiveExecutions);
+        return await _dispatches.Reader.ReadAsync().AsTask().WaitAsync(ReadyTimeout);
     }
 
     private async Task CompleteAsync(Guid executionId, bool success)
     {
         var reply = await _barrier.Ask<BarrierReply>(new ReminderExecutionCompleted(
-            executionId, _id, success,
-            new HistoryRecord(_now, success, 10, $"reminder/{executionId:N}", success ? null : "probe failure"),
-            success ? null : "probe failure"), ReadyTimeout);
+            executionId, _id,
+            success ? new ReminderRunOutcome.Succeeded() : new ReminderRunOutcome.Failed("probe failure"),
+            _now, DurationMs: 10, SessionId: $"reminder/{executionId:N}"), ReadyTimeout);
         Assert.Equal(executionId, reply.Accepted?.ExecutionId);
     }
 
@@ -399,7 +399,7 @@ public sealed class ReminderExecutionMutationTests : IAsyncLifetime
                 .Concat(Source.Maybe<SessionOutput>().MapMaterializedValue(_ => NotUsed.Instance))
                 .Via(killSwitch.Flow<SessionOutput>());
 
-            return Task.FromResult(new MaterializedSession(input, output, killSwitch));
+            return Task.FromResult(new MaterializedSession(input, output, killSwitch, rejoin: () => { }, reportActivated: () => { }));
         }
 
         public Task SendFeedbackAsync(IWithSessionId feedback, CancellationToken ct = default) =>

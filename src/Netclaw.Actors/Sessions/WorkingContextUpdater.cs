@@ -47,28 +47,6 @@ internal static class WorkingContextUpdater
         return updated;
     }
 
-    public static WorkingContext UpdateFromToolReceipts(
-        WorkingContext current,
-        IReadOnlyList<SerializableChatMessage> orderedResults,
-        IReadOnlyDictionary<string, ToolInvocationReceipt> receipts)
-    {
-        var updated = current;
-        foreach (var result in orderedResults)
-        {
-            if (result.ToolCallId is not { } callId
-                || !receipts.TryGetValue(callId.Value, out var receipt)
-                || receipt is not ToolInvocationReceipt.Succeeded success)
-            {
-                continue;
-            }
-
-            foreach (var activity in success.FileActivity)
-                updated = updated.AddRecentFile(activity.CanonicalPath);
-        }
-
-        return updated;
-    }
-
     public static WorkingContext UpdateFromToolReceipt(
         WorkingContext current,
         ToolInvocationReceipt? receipt)

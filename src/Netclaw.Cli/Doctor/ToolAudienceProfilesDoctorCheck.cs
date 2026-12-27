@@ -28,17 +28,19 @@ public sealed class ToolAudienceProfilesDoctorCheck(NetclawPaths paths) : IDocto
                 "Config file is missing; strict tool trust defaults are active.",
                 "Run `netclaw init` to choose a security posture."));
 
-        if (root["Tools"] is not JsonObject)
+        // The binder ignores a scalar where it expects an object, so report it here.
+        if (root.FirstOrDefault(static pair => string.Equals(pair.Key, "Tools", StringComparison.OrdinalIgnoreCase)).Value
+            is not (null or JsonObject))
         {
             return Task.FromResult(DoctorCheckResult.Error(
                 "Tool Audience Profiles",
-                "Tools section is missing; tool trust policy cannot be evaluated.",
-                "Run `netclaw init` again to write the security posture and the Tools section."));
+                "Tools is not an object, so the daemon ignores it and applies the posture defaults.",
+                "Fix the Tools value, or remove it to use the posture defaults."));
         }
 
         // Bind the same way as the daemon: the Tools section on top of the posture defaults. An
-        // absent profile or list is the posture default, which is the normal state after
-        // `netclaw init`, so it is not a warning. Doctor reads only netclaw.json.
+        // absent section, profile, or list is the posture default, which is a normal state, so it is
+        // not a warning. Doctor reads only netclaw.json.
         PolicyConfiguration policyConfiguration;
         try
         {

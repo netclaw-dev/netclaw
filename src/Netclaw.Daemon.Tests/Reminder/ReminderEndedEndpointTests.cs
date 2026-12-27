@@ -60,17 +60,7 @@ public sealed class ReminderEndedEndpointTests : IAsyncDisposable
     private static GetReminderResponse EndedGet(object? ended)
         => (GetReminderResponse)Build(typeof(GetReminderResponse), ("Reminder", null), ("Ended", ended));
 
-    private static ReminderCancelledResponse Cancelled(
-        bool found, object? alreadyEnded = null, bool deleted = false)
-    {
-        // Pass only what the case needs, so a case that needs no new member does not depend on one.
-        var named = new Dictionary<string, object?> { ["Id"] = new ReminderId("check-pr-42"), ["Found"] = found };
-        if (alreadyEnded is not null)
-            named["AlreadyEnded"] = alreadyEnded;
-        if (deleted)
-            named["Deleted"] = true;
-        return (ReminderCancelledResponse)ReminderEndedProtocol.Construct(typeof(ReminderCancelledResponse), named);
-    }
+    private static readonly ReminderId CancelId = new("check-pr-42");
 
     private static string Property(JsonElement element, string name)
         => element.EnumerateObject().Single(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase)).Value.ToString();
@@ -153,7 +143,7 @@ public sealed class ReminderEndedEndpointTests : IAsyncDisposable
     [Fact]
     public async Task Cancel_that_ended_a_oneshot_says_cancelled_and_deleted()
     {
-        _answers.Cancel = Cancelled(found: true, deleted: true);
+        _answers.Cancel = new ReminderCancelledResponse.Deleted(CancelId);
         await using var app = await StartAsync();
 
         var response = await app.GetTestClient().DeleteAsync(
@@ -167,7 +157,7 @@ public sealed class ReminderEndedEndpointTests : IAsyncDisposable
     [Fact]
     public async Task Cancel_of_a_recurring_reminder_says_cancelled_disabled()
     {
-        _answers.Cancel = Cancelled(found: true);
+        _answers.Cancel = new ReminderCancelledResponse.Disabled(CancelId);
         await using var app = await StartAsync();
 
         var response = await app.GetTestClient().DeleteAsync(
@@ -181,7 +171,7 @@ public sealed class ReminderEndedEndpointTests : IAsyncDisposable
     [Fact]
     public async Task Cancel_of_an_ended_oneshot_is_200_and_says_that_it_already_ended()
     {
-        _answers.Cancel = Cancelled(found: true, alreadyEnded: Ended("Completed"));
+        _answers.Cancel = new ReminderCancelledResponse.AlreadyEnded(CancelId, (ReminderEndedInfo)Ended("Completed"));
         await using var app = await StartAsync();
 
         var response = await app.GetTestClient().DeleteAsync(
@@ -196,7 +186,7 @@ public sealed class ReminderEndedEndpointTests : IAsyncDisposable
     [Fact]
     public async Task Cancel_of_an_unknown_reminder_is_404()
     {
-        _answers.Cancel = Cancelled(found: false);
+        _answers.Cancel = new ReminderCancelledResponse.NotFound(CancelId);
         await using var app = await StartAsync();
 
         var response = await app.GetTestClient().DeleteAsync(
@@ -246,7 +236,7 @@ public sealed class ReminderEndedEndpointTests : IAsyncDisposable
         {
             Receive<GetReminderCommand>(_ => Sender.Tell(answers.Get ?? new GetReminderResponse(null)));
             Receive<GetReminderStatusQuery>(_ => Sender.Tell(answers.Status!));
-            Receive<CancelReminderCommand>(command => Sender.Tell(answers.Cancel ?? new ReminderCancelledResponse(command.Id, Found: false)));
+            Receive<CancelReminderCommand>(command => Sender.Tell(answers.Cancel ?? new ReminderCancelledResponse.NotFound(command.Id)));
         }
     }
 

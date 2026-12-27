@@ -61,9 +61,6 @@ public sealed class StepViewCallbacks
 /// </summary>
 public interface IWizardStepView
 {
-    /// <summary>The step ID this view is paired with.</summary>
-    string StepId { get; }
-
     /// <summary>
     /// When true, the page skips <see cref="ClearFocusState"/> before <see cref="BuildContent"/>.
     /// Use for views that manage their own cursor/focus across invalidations.

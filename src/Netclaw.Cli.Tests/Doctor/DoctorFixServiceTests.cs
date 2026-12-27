@@ -50,7 +50,7 @@ public sealed class DoctorFixServiceTests : IDisposable
             """, TestContext.Current.CancellationToken);
 
         var service = ConfigOnlyService(paths);
-        var plan = await service.BuildPlanAsync(TestContext.Current.CancellationToken);
+        var plan = await service.BuildPlanAsync();
         await service.ApplyAsync(plan, TestContext.Current.CancellationToken);
 
         using var document = JsonDocument.Parse(await File.ReadAllTextAsync(
@@ -78,7 +78,7 @@ public sealed class DoctorFixServiceTests : IDisposable
             """, TestContext.Current.CancellationToken);
 
         var service = ConfigOnlyService(paths);
-        var plan = await service.BuildPlanAsync(TestContext.Current.CancellationToken);
+        var plan = await service.BuildPlanAsync();
 
         Assert.True(plan.HasChanges);
         Assert.Single(plan.Fixes);
@@ -99,7 +99,7 @@ public sealed class DoctorFixServiceTests : IDisposable
             """, TestContext.Current.CancellationToken);
 
         var service = ConfigOnlyService(paths);
-        var plan = await service.BuildPlanAsync(TestContext.Current.CancellationToken);
+        var plan = await service.BuildPlanAsync();
 
         await service.ApplyAsync(plan, TestContext.Current.CancellationToken);
 
@@ -126,7 +126,7 @@ public sealed class DoctorFixServiceTests : IDisposable
             """, TestContext.Current.CancellationToken);
 
         var service = ConfigOnlyService(paths);
-        var plan = await service.BuildPlanAsync(TestContext.Current.CancellationToken);
+        var plan = await service.BuildPlanAsync();
 
         Assert.True(plan.HasChanges);
         Assert.Single(plan.Fixes);
@@ -156,7 +156,7 @@ public sealed class DoctorFixServiceTests : IDisposable
         await File.WriteAllTextAsync(paths.NetclawConfigPath, config, TestContext.Current.CancellationToken);
 
         var service = ConfigOnlyService(paths);
-        var plan = await service.BuildPlanAsync(TestContext.Current.CancellationToken);
+        var plan = await service.BuildPlanAsync();
         await service.ApplyAsync(plan, TestContext.Current.CancellationToken);
 
         var after = await File.ReadAllTextAsync(paths.NetclawConfigPath, TestContext.Current.CancellationToken);
@@ -185,7 +185,7 @@ public sealed class DoctorFixServiceTests : IDisposable
             """, TestContext.Current.CancellationToken);
 
         var service = ConfigOnlyService(paths);
-        var plan = await service.BuildPlanAsync(TestContext.Current.CancellationToken);
+        var plan = await service.BuildPlanAsync();
 
         Assert.True(plan.HasChanges);
         Assert.Single(plan.Fixes);
@@ -221,7 +221,7 @@ public sealed class DoctorFixServiceTests : IDisposable
             """, TestContext.Current.CancellationToken);
 
         var service = ConfigOnlyService(paths);
-        var plan = await service.BuildPlanAsync(TestContext.Current.CancellationToken);
+        var plan = await service.BuildPlanAsync();
 
         var fix = Assert.Single(plan.Fixes);
         using var updated = JsonDocument.Parse(fix.UpdatedText);
@@ -257,7 +257,7 @@ public sealed class DoctorFixServiceTests : IDisposable
             }
             """, TestContext.Current.CancellationToken);
 
-        var plan = await ConfigOnlyService(paths).BuildPlanAsync(TestContext.Current.CancellationToken);
+        var plan = await ConfigOnlyService(paths).BuildPlanAsync();
 
         var fix = Assert.Single(plan.Fixes);
         using var updated = JsonDocument.Parse(fix.UpdatedText);
@@ -279,7 +279,7 @@ public sealed class DoctorFixServiceTests : IDisposable
             """, TestContext.Current.CancellationToken);
 
         var service = ConfigOnlyService(paths);
-        var plan = await service.BuildPlanAsync(TestContext.Current.CancellationToken);
+        var plan = await service.BuildPlanAsync();
 
         Assert.True(plan.HasChanges);
         Assert.Contains("configVersion", plan.Fixes[0].Description, StringComparison.Ordinal);
@@ -296,7 +296,7 @@ public sealed class DoctorFixServiceTests : IDisposable
         // No netclaw.json and no env file on disk.
 
         var service = new DoctorFixService(paths, unitPath, systemdEnabled: true);
-        var plan = await service.BuildPlanAsync(TestContext.Current.CancellationToken);
+        var plan = await service.BuildPlanAsync();
 
         var fix = Assert.Single(plan.Fixes);
         Assert.Equal(paths.DaemonEnvironmentFilePath, fix.FilePath);
@@ -313,7 +313,7 @@ public sealed class DoctorFixServiceTests : IDisposable
             TestContext.Current.CancellationToken);
 
         var service = new DoctorFixService(paths, unitPath, systemdEnabled: true);
-        var plan = await service.BuildPlanAsync(TestContext.Current.CancellationToken);
+        var plan = await service.BuildPlanAsync();
 
         var fix = Assert.Single(plan.Fixes, f => f.FilePath == paths.DaemonEnvironmentFilePath);
         Assert.Equal("PATH=/usr/bin\n", fix.OriginalText);
@@ -337,7 +337,7 @@ public sealed class DoctorFixServiceTests : IDisposable
         }
 
         var service = new DoctorFixService(paths, unitPath, systemdEnabled: true);
-        var plan = await service.BuildPlanAsync(TestContext.Current.CancellationToken);
+        var plan = await service.BuildPlanAsync();
         await service.ApplyAsync(plan, TestContext.Current.CancellationToken);
 
         var lines = (await File.ReadAllTextAsync(paths.DaemonEnvironmentFilePath, TestContext.Current.CancellationToken))
@@ -366,7 +366,7 @@ public sealed class DoctorFixServiceTests : IDisposable
             TestContext.Current.CancellationToken);
 
         var service = new DoctorFixService(paths, unitPath, systemdEnabled: true);
-        var plan = await service.BuildPlanAsync(TestContext.Current.CancellationToken);
+        var plan = await service.BuildPlanAsync();
 
         Assert.DoesNotContain(plan.Fixes, f => f.FilePath == paths.DaemonEnvironmentFilePath);
     }
@@ -381,7 +381,7 @@ public sealed class DoctorFixServiceTests : IDisposable
             $"[Service]\nExecStart={InstallDir}/netclawd\nEnvironment=PATH=/opt/x:/usr/bin\n");
 
         var service = new DoctorFixService(paths, unitPath, systemdEnabled: true);
-        var plan = await service.BuildPlanAsync(TestContext.Current.CancellationToken);
+        var plan = await service.BuildPlanAsync();
 
         Assert.DoesNotContain(plan.Fixes, f => f.FilePath == paths.DaemonEnvironmentFilePath);
     }
@@ -393,7 +393,7 @@ public sealed class DoctorFixServiceTests : IDisposable
         var unitPath = WriteWiredUnit(paths);
 
         var service = new DoctorFixService(paths, unitPath, systemdEnabled: true);
-        var plan = await service.BuildPlanAsync(TestContext.Current.CancellationToken);
+        var plan = await service.BuildPlanAsync();
         await service.ApplyAsync(plan, TestContext.Current.CancellationToken);
 
         Assert.True(File.Exists(paths.DaemonEnvironmentFilePath));
@@ -411,7 +411,7 @@ public sealed class DoctorFixServiceTests : IDisposable
         Directory.Delete(Path.GetDirectoryName(paths.DaemonEnvironmentFilePath)!, recursive: true);
 
         var service = new DoctorFixService(paths, unitPath, systemdEnabled: true);
-        var plan = await service.BuildPlanAsync(TestContext.Current.CancellationToken);
+        var plan = await service.BuildPlanAsync();
         await service.ApplyAsync(plan, TestContext.Current.CancellationToken);
 
         Assert.True(File.Exists(paths.DaemonEnvironmentFilePath));
@@ -426,7 +426,7 @@ public sealed class DoctorFixServiceTests : IDisposable
         var unitPath = WriteRawUnit("[Service]\nExecStart=/opt/netclaw/netclawd\nEnvironmentFile=-/bad\0path\n");
 
         var service = new DoctorFixService(paths, unitPath, systemdEnabled: true);
-        var plan = await service.BuildPlanAsync(TestContext.Current.CancellationToken);
+        var plan = await service.BuildPlanAsync();
 
         Assert.DoesNotContain(plan.Fixes, f => f.FilePath == paths.DaemonEnvironmentFilePath);
     }
@@ -457,7 +457,7 @@ public sealed class DoctorFixServiceTests : IDisposable
             var service = ConfigOnlyService(paths);
 
             var exception = await Assert.ThrowsAsync<ModelConfigurationException>(
-                () => service.BuildPlanAsync(TestContext.Current.CancellationToken));
+                () => service.BuildPlanAsync());
 
             Assert.Contains(envVar, exception.Message, StringComparison.Ordinal);
             Assert.Equal(config, await File.ReadAllTextAsync(
@@ -499,7 +499,7 @@ public sealed class DoctorFixServiceTests : IDisposable
             Environment.SetEnvironmentVariable(envVar, "65536");
             var service = ConfigOnlyService(paths);
 
-            var plan = await service.BuildPlanAsync(TestContext.Current.CancellationToken);
+            var plan = await service.BuildPlanAsync();
 
             Assert.DoesNotContain(plan.Fixes, fix => fix.FilePath == paths.NetclawConfigPath);
         }
@@ -560,7 +560,7 @@ public sealed class DoctorFixServiceTests : IDisposable
         var before = SerializeBound(BindDaemonToolConfig(paths, out _));
 
         var service = ConfigOnlyService(paths);
-        var plan = await service.BuildPlanAsync(TestContext.Current.CancellationToken);
+        var plan = await service.BuildPlanAsync();
         await service.ApplyAsync(plan, TestContext.Current.CancellationToken);
 
         Assert.Contains(plan.Fixes, fix => fix.Description.Contains(FixName, StringComparison.Ordinal));
@@ -601,7 +601,7 @@ public sealed class DoctorFixServiceTests : IDisposable
         await File.WriteAllTextAsync(paths.NetclawConfigPath, original, TestContext.Current.CancellationToken);
 
         var service = ConfigOnlyService(paths);
-        var plan = await service.BuildPlanAsync(TestContext.Current.CancellationToken);
+        var plan = await service.BuildPlanAsync();
         await service.ApplyAsync(plan, TestContext.Current.CancellationToken);
 
         Assert.DoesNotContain(plan.Fixes, fix => fix.Description.Contains(FixName, StringComparison.Ordinal));
@@ -619,7 +619,7 @@ public sealed class DoctorFixServiceTests : IDisposable
                 .Replace("\"Allowlist\"", "\"All\"", StringComparison.Ordinal),
             TestContext.Current.CancellationToken);
 
-        var plan = await ConfigOnlyService(paths).BuildPlanAsync(TestContext.Current.CancellationToken);
+        var plan = await ConfigOnlyService(paths).BuildPlanAsync();
 
         Assert.DoesNotContain(plan.Fixes, fix => fix.Description.Contains(FixName, StringComparison.Ordinal));
     }
@@ -656,10 +656,10 @@ public sealed class DoctorFixServiceTests : IDisposable
         var service = ConfigOnlyService(paths);
 
         await service.ApplyAsync(
-            await service.BuildPlanAsync(TestContext.Current.CancellationToken),
+            await service.BuildPlanAsync(),
             TestContext.Current.CancellationToken);
         var fixedText = await File.ReadAllTextAsync(paths.NetclawConfigPath, TestContext.Current.CancellationToken);
-        var secondPlan = await service.BuildPlanAsync(TestContext.Current.CancellationToken);
+        var secondPlan = await service.BuildPlanAsync();
         await service.ApplyAsync(secondPlan, TestContext.Current.CancellationToken);
 
         Assert.Equal("older backup", await File.ReadAllTextAsync(firstBackup, TestContext.Current.CancellationToken));
@@ -671,6 +671,77 @@ public sealed class DoctorFixServiceTests : IDisposable
         Assert.False(File.Exists(paths.NetclawConfigPath + ".legacy-tool-defaults.3.bak"));
     }
 
+    // Each step that deletes or moves user data selects one backup, and the plan prints the same paths.
+    [Fact]
+    public async Task Steps_that_apply_together_write_each_backup_once_in_the_order_of_the_steps()
+    {
+        var paths = NewPaths();
+        await File.WriteAllTextAsync(paths.NetclawConfigPath, AllBackupStepsConfig(), TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(paths.SecretsPath, """{ "Providers": { "codex": {} } }""", TestContext.Current.CancellationToken);
+        var service = ConfigOnlyService(paths);
+
+        var plan = await service.BuildPlanAsync();
+        var fix = Assert.Single(plan.Fixes);
+        var planned = DoctorFixService.PlannedBackups(fix);
+        var written = await service.ApplyAsync(plan, TestContext.Current.CancellationToken);
+
+        Assert.Equal(
+            "Apply safe configuration autofixes (standard letter case of setting names, named model definitions, "
+            + "remove copied default audience tool lists, move retired OAuthTokenExpiry keys to secrets.json, "
+            + "move notification webhook URLs and headers to secrets.json, "
+            + "Removed disallowed property /Slack/CommentA, Removed disallowed property /Slack/CommentB).",
+            fix.Description);
+        Assert.Equal(
+            [
+                paths.NetclawConfigPath + ".legacy-models.bak",
+                paths.NetclawConfigPath + ".legacy-tool-defaults.bak",
+                paths.NetclawConfigPath + ".retired-oauth-expiry.bak",
+                paths.NetclawConfigPath + ".notification-webhook-secrets.bak",
+                paths.SecretsPath + ".notification-webhook-secrets.bak",
+                paths.NetclawConfigPath + ".removed-keys.bak",
+            ],
+            planned);
+        Assert.Equal(planned, written);
+
+        var secrets = JsonNode.Parse(await File.ReadAllTextAsync(paths.SecretsPath, TestContext.Current.CancellationToken))!;
+        Assert.NotNull(secrets["Providers"]!["codex"]!["OAuthTokenExpiry"]);
+        Assert.NotNull(secrets["Notifications"]!["Webhooks"]!["ops"]!["Url"]);
+    }
+
+    // secrets.json can change between the plan and the apply. A backup or a partial write must not remain.
+    [Fact]
+    public async Task Apply_refuses_before_any_backup_when_secrets_json_cannot_take_the_webhook_secrets()
+    {
+        var paths = NewPaths();
+        var original = AllBackupStepsConfig();
+        await File.WriteAllTextAsync(paths.NetclawConfigPath, original, TestContext.Current.CancellationToken);
+        var service = ConfigOnlyService(paths);
+        var plan = await service.BuildPlanAsync();
+        const string listShape = """{ "Notifications": { "Webhooks": [ { "Url": "https://hand.example.test/hook" } ] } }""";
+        await File.WriteAllTextAsync(paths.SecretsPath, listShape, TestContext.Current.CancellationToken);
+
+        await Assert.ThrowsAsync<ConfigWriteRefusedException>(() => service.ApplyAsync(plan, TestContext.Current.CancellationToken));
+
+        Assert.Empty(Directory.GetFiles(paths.ConfigDirectory, "*.bak"));
+        Assert.Equal(original, await File.ReadAllTextAsync(paths.NetclawConfigPath, TestContext.Current.CancellationToken));
+        Assert.Equal(listShape, await File.ReadAllTextAsync(paths.SecretsPath, TestContext.Current.CancellationToken));
+    }
+
+    private static string AllBackupStepsConfig()
+    {
+        var tools = ToolAudienceProfileDefaults.CurrentDefaultAllowedTools(TrustAudience.Team).Select(static tool => $"\"{tool}\"");
+        return $$"""
+            {
+              "configVersion": 1,
+              "Models": { "Main": { "Provider": "codex", "ModelId": "a" } },
+              "Providers": { "codex": { "Type": "openai", "OAuthTokenExpiry": "2026-06-01T00:00:00+00:00" } },
+              "Tools": { "AudienceProfiles": { "Team": { "ToolsMode": "Allowlist", "AllowedTools": [{{string.Join(", ", tools)}}] } } },
+              "Slack": { "enabled": false, "CommentA": "one", "CommentB": "two" },
+              "Notifications": { "Webhooks": [ { "Name": "ops", "Url": "https://alerts.example.test/hook", "Format": "Generic" } ] }
+            }
+            """;
+    }
+
     [Fact]
     public async Task Failed_backup_blocks_the_allowlist_deletion()
     {
@@ -680,7 +751,7 @@ public sealed class DoctorFixServiceTests : IDisposable
         Directory.CreateDirectory(paths.NetclawConfigPath + ".legacy-tool-defaults.bak");
 
         var service = ConfigOnlyService(paths);
-        var plan = await service.BuildPlanAsync(TestContext.Current.CancellationToken);
+        var plan = await service.BuildPlanAsync();
 
         var failure = await Record.ExceptionAsync(() => service.ApplyAsync(plan, TestContext.Current.CancellationToken));
         Assert.True(failure is IOException or UnauthorizedAccessException, $"Unexpected failure: {failure}");

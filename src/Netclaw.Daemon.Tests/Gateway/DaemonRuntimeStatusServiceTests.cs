@@ -584,8 +584,6 @@ public sealed class DaemonRuntimeStatusServiceTests : IAsyncLifetime
     {
         public ChannelType ChannelType => channelType;
 
-        public string DisplayName => channelType.ToString();
-
         public ValueTask<ChannelHealth> GetHealthAsync(CancellationToken cancellationToken = default)
         {
             return ValueTask.FromResult(health);

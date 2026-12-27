@@ -3,11 +3,9 @@
 //      Copyright (C) 2026 - 2026 Petabridge, LLC <https://petabridge.com>
 // </copyright>
 // -----------------------------------------------------------------------
-using Netclaw.Channels.Slack;
 using Netclaw.Cli.Daemon;
 using Netclaw.Cli.Config;
 using Netclaw.Cli.Tui.Sections;
-using Netclaw.Cli.Discord;
 using Netclaw.Cli.Tui.Wizard;
 using Netclaw.Cli.Tui.Wizard.Steps;
 using Netclaw.Configuration;
@@ -54,8 +52,6 @@ public partial class InitWizardViewModel : ReactiveViewModel
     public InitWizardViewModel(
         NetclawPaths paths,
         ProviderDescriptorRegistry registry,
-        ISlackProbe slackProbe,
-        IDiscordProbe discordProbe,
         ChatNavigationState? navigationState = null,
         DeviceFlowServiceFactory? oauthFactory = null,
         DaemonManager? daemonManager = null,
@@ -63,7 +59,7 @@ public partial class InitWizardViewModel : ReactiveViewModel
         IClipboardService? clipboardService = null,
         TimeProvider? timeProvider = null,
         SectionEditorRegistry? sectionEditors = null)
-        : this(paths, registry, registry, slackProbe, discordProbe,
+        : this(paths, registry, registry,
             navigationState: navigationState,
             oauthFactory: oauthFactory, daemonManager: daemonManager, daemonApi: daemonApi,
             clipboardService: clipboardService, timeProvider: timeProvider, sectionEditors: sectionEditors)
@@ -77,8 +73,6 @@ public partial class InitWizardViewModel : ReactiveViewModel
         NetclawPaths paths,
         ProviderDescriptorRegistry registry,
         IProviderProbe probe,
-        ISlackProbe slackProbe,
-        IDiscordProbe discordProbe,
         ChatNavigationState? navigationState = null,
         DeviceFlowServiceFactory? oauthFactory = null,
         DaemonManager? daemonManager = null,
@@ -106,7 +100,7 @@ public partial class InitWizardViewModel : ReactiveViewModel
         var identityStep = new IdentityStepViewModel();
         var securityPostureStep = new SecurityPostureStepViewModel();
         var featureSelectionStep = new FeatureSelectionStepViewModel();
-        _healthCheckStep = new HealthCheckStepViewModel(daemonManager, daemonApi, navigationState, timeProvider);
+        _healthCheckStep = new HealthCheckStepViewModel(daemonManager, daemonApi, timeProvider);
 
         var steps = new List<IWizardStepViewModel>
         {

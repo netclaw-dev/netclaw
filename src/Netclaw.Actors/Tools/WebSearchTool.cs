@@ -48,8 +48,7 @@ public sealed partial class WebSearchTool : NetclawTool<WebSearchTool.Params>
             SearchBackendResult.Success success
                 => FormatResults(success.Results, args.Query),
             SearchBackendResult.Error error
-                => $"Error: {error.Message}",
-            _ => "Error: Unexpected search backend result."
+                => $"Error: {error.Message}"
         };
     }
 

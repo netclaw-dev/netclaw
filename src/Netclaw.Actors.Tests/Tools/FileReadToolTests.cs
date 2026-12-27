@@ -107,7 +107,7 @@ public class FileReadToolTests : IDisposable
         var result = await _tool.ExecuteAsync(ToolInput.Create("Path", filePath), context, CancellationToken.None);
 
         Assert.Contains("Image loaded for model-visible inspection", result);
-        var modelInput = Assert.Single(context.ModelInputFiles);
+        var modelInput = Assert.Single(context.Outputs.ModelInputFiles);
         Assert.Equal(filePath, modelInput.FilePath);
         Assert.Equal("diagram.png", modelInput.FileName);
         Assert.Equal("image/png", modelInput.MimeType.Value);
@@ -123,7 +123,7 @@ public class FileReadToolTests : IDisposable
         var result = await _tool.ExecuteAsync(ToolInput.Create("Path", filePath), context, CancellationToken.None);
 
         Assert.Contains("current model has no image modality", result);
-        Assert.Empty(context.ModelInputFiles);
+        Assert.Empty(context.Outputs.ModelInputFiles);
     }
 
     [Fact]
@@ -136,7 +136,7 @@ public class FileReadToolTests : IDisposable
         var result = await _tool.ExecuteAsync(ToolInput.Create("Path", filePath), context, CancellationToken.None);
 
         Assert.Contains("application/octet-stream", result);
-        Assert.Empty(context.ModelInputFiles);
+        Assert.Empty(context.Outputs.ModelInputFiles);
     }
 
     [Fact]

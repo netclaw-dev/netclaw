@@ -248,9 +248,6 @@ public sealed class WaitingReminderIdleAbandonmentBackgroundJobTests : ApprovalW
         public Task<string> ExecuteAsync(FunctionCallContent toolCall, ToolExecutionContext? context = null, CancellationToken ct = default)
             => _inner.ExecuteAsync(toolCall, context, ct);
 
-        public Task AuthorizeAsync(FunctionCallContent toolCall, ToolExecutionContext? context = null, CancellationToken ct = default)
-            => _inner.AuthorizeAsync(toolCall, context, ct);
-
         public Task<ShellProcessLaunch> PrepareShellLaunchAsync(
             FunctionCallContent toolCall, ToolExecutionContext context, CancellationToken ct)
             => Task.FromResult(new ShellProcessLaunch(

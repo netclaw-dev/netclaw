@@ -34,20 +34,16 @@ public sealed class DiscordGatewayActor : ChannelGatewayActor<DiscordChannelId>
                 return;
             }
 
-            var conversation = GetOrCreateConversation(message.ChannelId);
-
             Log.Debug("Routing Discord event {0} to conversation {1}", message.EventId.Value, message.ChannelId);
-            conversation.Forward(message);
+            ForwardToConversation(message.ChannelId, message);
         });
 
         Receive<DiscordGatewayInteraction>(interaction =>
         {
             ChannelTelemetry.For(ChannelType.Discord).RecordEventReceived("interaction");
 
-            var conversation = GetOrCreateConversation(interaction.ChannelId);
-
             Log.Debug("Routing Discord interaction to conversation {0}", interaction.ChannelId);
-            conversation.Forward(interaction);
+            ForwardToConversation(interaction.ChannelId, interaction);
         });
 
         // Proactively-posted thread: the message is already in Discord; route
@@ -55,10 +51,8 @@ public sealed class DiscordGatewayActor : ChannelGatewayActor<DiscordChannelId>
         // the ProactiveThreadAck reply flows back to the original asker.
         Receive<StartProactiveThread>(message =>
         {
-            var conversation = GetOrCreateConversation(message.ChannelId);
-
             Log.Debug("Routing proactive thread to conversation {0}", message.ChannelId.Value);
-            conversation.Forward(message);
+            ForwardToConversation(message.ChannelId, message);
         });
     }
 

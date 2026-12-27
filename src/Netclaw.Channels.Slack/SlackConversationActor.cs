@@ -6,6 +6,7 @@
 using Akka.Actor;
 using Akka.Event;
 using Netclaw.Actors.Channels;
+using Netclaw.Actors.Hosting;
 using Netclaw.Actors.Protocol;
 using Netclaw.Channels.Telemetry;
 using Netclaw.Configuration;
@@ -18,6 +19,9 @@ public sealed class SlackConversationActor : ReceiveActor
     private readonly SlackChannelId _conversationId;
     private readonly SlackGatewayDependencies _dependencies;
     private readonly ILoggingAdapter _log;
+    private readonly StoppableChildren _threads = new(Context);
+
+    protected override SupervisorStrategy SupervisorStrategy() => _threads.SupervisorStrategy;
 
     public SlackConversationActor(SlackChannelId conversationId, SlackGatewayDependencies dependencies)
     {
@@ -50,9 +54,7 @@ public sealed class SlackConversationActor : ReceiveActor
 
             var containsMention = ContainsBotMention(message.Text);
             var threadTs = message.ThreadTs ?? SlackThreadTs.FromEventTs(message.EventTs);
-            var threadActorName = Uri.EscapeDataString(threadTs.Value);
-            var existingThread = Context.Child(threadActorName);
-            var threadExists = !existingThread.IsNobody();
+            var threadExists = !Context.Child(ThreadActorName(threadTs)).IsNobody();
 
             var decision = SlackRoutingPolicy.Evaluate(
                 message,
@@ -63,21 +65,26 @@ public sealed class SlackConversationActor : ReceiveActor
                 threadExists,
                 containsMention);
 
-            if (decision.Kind is SlackRoutingDecisionKind.Ignore)
+            if (decision is SlackRoutingDecision.Ignore ignore)
             {
-                // decision.IgnoreReason is non-null here by SlackRoutingDecision
-                // factory invariant (Ignore-kind is only constructed via Ignore(reason)).
-                var ignoreReason = decision.IgnoreReason!.Value;
                 _log.Info(
                     "event_filtered event={0} reason=routing_policy_ignore ignoreReason={1}",
                     message.EventId,
-                    ignoreReason);
+                    ignore.Reason);
                 ChannelTelemetry.For(ChannelType.Slack).RecordEventFiltered(
-                    SlackRoutingDecision.TelemetryLabelFor(ignoreReason));
+                    SlackRoutingDecision.TelemetryLabelFor(ignore.Reason));
                 return;
             }
 
-            if (decision.Kind is SlackRoutingDecisionKind.ContinueOnly && !threadExists)
+            // The switch has an arm for each case and no default arm. A new decision case fails
+            // the build here, so it cannot reach a thread binding by default.
+            var mayReachBinding = decision switch
+            {
+                SlackRoutingDecision.Ignore => false,
+                SlackRoutingDecision.ContinueOnly => threadExists,
+                SlackRoutingDecision.StartOrContinue => true
+            };
+            if (!mayReachBinding)
             {
                 _log.Info("event_dropped event={0} reason=thread_not_initialized", message.EventId);
                 ChannelTelemetry.For(ChannelType.Slack).RecordEventDropped("thread_not_initialized");
@@ -93,11 +100,7 @@ public sealed class SlackConversationActor : ReceiveActor
                 return;
             }
 
-            var thread = existingThread.IsNobody()
-                ? Context.ActorOf(CreateThreadProps(message.ChannelId, threadTs), threadActorName)
-                : existingThread;
-            if (existingThread.IsNobody())
-                Context.Watch(thread);
+            _threads.GetOrCreate(ThreadActorName(threadTs), () => CreateThreadProps(message.ChannelId, threadTs));
 
             var normalized = NormalizeInboundText(message.Text);
             if (string.IsNullOrWhiteSpace(normalized) && message.Files is not { Count: > 0 })
@@ -122,10 +125,8 @@ public sealed class SlackConversationActor : ReceiveActor
                 message.Files is { Count: > 0 },
                 normalized.Length);
 
-            thread.Forward(new SlackThreadInbound(
+            ForwardToThread(message.ChannelId, threadTs, new SlackThreadInbound(
                 SessionId: sessionId,
-                ChannelId: message.ChannelId,
-                ThreadTs: threadTs,
                 EventId: message.EventId,
                 TurnId: new Netclaw.Actors.Protocol.TurnId(turnId),
                 SenderId: new Netclaw.Actors.Protocol.SenderId(message.UserId?.Value ?? "slack-user"),
@@ -165,34 +166,30 @@ public sealed class SlackConversationActor : ReceiveActor
                 return;
             }
 
-            var threadActorName = Uri.EscapeDataString(message.ThreadTs.Value);
-            var existingThread = Context.Child(threadActorName);
-
-            var thread = existingThread.IsNobody()
-                ? Context.ActorOf(CreateThreadProps(message.ChannelId, message.ThreadTs), threadActorName)
-                : existingThread;
-            if (existingThread.IsNobody())
-                Context.Watch(thread);
-
             _log.Debug("Routing proactive thread setup to thread actor {0}", message.ThreadTs);
-            thread.Forward(message);
+            ForwardToThread(message.ChannelId, message.ThreadTs, message);
         });
 
         Receive<SlackApprovalResponse>(message =>
         {
+            // A click does not pass through the inbound message ACL. The requester check
+            // further down lets any sender answer a prompt that automation raised, so
+            // this check is the only one that applies AllowedUserIds to a click.
+            if (!SlackAclPolicy.IsAllowedUser(new SlackUserId(message.SenderId.Value), _dependencies.Options))
+            {
+                _log.Info(
+                    "interaction_denied sender={0} reason=user_not_allowed",
+                    message.SenderId.Value);
+                ChannelTelemetry.For(ChannelType.Slack).RecordEventDropped("interaction_user_not_allowed");
+                return;
+            }
+
             // Lazy-spawn the thread binding when missing. The button click carries everything
             // needed to address the session deterministically (channel + thread => SessionId),
             // so a passivated/cold child must not silently drop the response — the per-thread
             // binding then forwards to the session actor, which is the authority on pending
             // calls. See issue #979 for the production passivation incident.
-            var threadActorName = Uri.EscapeDataString(message.ThreadTs.Value);
-            var thread = Context.Child(threadActorName)
-                .GetOrElse(() => Context.ActorOf(
-                    CreateThreadProps(message.ChannelId, message.ThreadTs),
-                    threadActorName));
-            Context.Watch(thread);
-
-            thread.Forward(message);
+            ForwardToThread(message.ChannelId, message.ThreadTs, message);
         });
 
         // No ACL call — audience was validated at reminder mint time.
@@ -208,30 +205,39 @@ public sealed class SlackConversationActor : ReceiveActor
                 return;
             }
 
-            var threadActorName = Uri.EscapeDataString(threadTs.Value);
-            var existingThread = Context.Child(threadActorName);
-            var thread = existingThread.IsNobody()
-                ? Context.ActorOf(CreateThreadProps(_conversationId, threadTs), threadActorName)
-                : existingThread;
-            if (existingThread.IsNobody())
-                Context.Watch(thread);
-
             _log.Debug(
                 "Routing DeliverTrustedSessionTurn to thread binding session={Session} thread={Thread}",
                 message.SessionId.Value, threadTs.Value);
-            thread.Forward(message);
+            ForwardToThread(_conversationId, threadTs, message);
         });
 
+        Receive<StopRequest>(_ => _threads.Grant(Sender));
+        Receive<StopWithdrawn>(_ => _threads.Release(Sender));
         Receive<Terminated>(msg =>
         {
             _log.Debug("Slack thread binding stopped: {0}", msg.ActorRef.Path.Name);
+            _threads.Release(msg.ActorRef);
+            if (!Context.GetChildren().Any())
+                Context.Parent.Tell(StopRequest.Instance);
+        });
+        Receive<StopGranted>(_ =>
+        {
             if (Context.GetChildren().Any())
+            {
+                Context.Parent.Tell(StopWithdrawn.Instance);
                 return;
+            }
 
             _log.Info("Last session binding stopped; stopping conversation actor");
             Context.Stop(Self);
         });
     }
+
+    private static string ThreadActorName(SlackThreadTs threadTs) => Uri.EscapeDataString(threadTs.Value);
+
+    // A message for a thread binding that stops waits for the next binding.
+    private void ForwardToThread(SlackChannelId channelId, SlackThreadTs threadTs, object message) =>
+        _threads.Forward(ThreadActorName(threadTs), () => CreateThreadProps(channelId, threadTs), message);
 
     public static Props CreateProps(SlackChannelId conversationId, SlackGatewayDependencies dependencies) =>
         Props.Create(() => new SlackConversationActor(conversationId, dependencies));

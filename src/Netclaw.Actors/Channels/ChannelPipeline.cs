@@ -89,15 +89,21 @@ public static class MessageSourceFactory
 public sealed class MaterializedSession : IAsyncDisposable
 {
     private readonly SharedKillSwitch _killSwitch;
+    private readonly Action _rejoin;
+    private readonly Action _reportActivated;
 
     internal MaterializedSession(
         Sink<ChannelInput, NotUsed> input,
         Source<SessionOutput, NotUsed> output,
-        SharedKillSwitch killSwitch)
+        SharedKillSwitch killSwitch,
+        Action rejoin,
+        Action reportActivated)
     {
         Input = input;
         Output = output;
         _killSwitch = killSwitch;
+        _rejoin = rejoin;
+        _reportActivated = reportActivated;
     }
 
     /// <summary>
@@ -122,6 +128,22 @@ public sealed class MaterializedSession : IAsyncDisposable
     /// </code>
     /// </summary>
     public Source<SessionOutput, NotUsed> Output { get; }
+
+    /// <summary>
+    /// Asserts the subscription of <see cref="Output"/> again. <see cref="Input"/> does this for each input. A caller
+    /// does it before feedback that starts work, because a new session actor has no subscriber.
+    /// </summary>
+    public void Rejoin() => _rejoin();
+
+    /// <summary>
+    /// Continues these streams with a new session actor, after the old one stopped. The lifecycle observer saw the old
+    /// one stop, so it must see the new one start.
+    /// </summary>
+    public void RejoinNewSession()
+    {
+        _reportActivated();
+        _rejoin();
+    }
 
     /// <summary>
     /// Gracefully shuts down both inbound and outbound streams
@@ -289,16 +311,14 @@ public sealed class SessionPipeline : ISessionPipeline
         _lifecycleObserver?.OnSessionActivated(sessionId, options.ChannelType);
 
         // Join the session — subscriber starts receiving output
-        sessionManager.Tell(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = options.Filter
-        }, ActorRefs.NoSender);
+        sessionManager.Tell(joinMsg, ActorRefs.NoSender);
 
         return new MaterializedSession(
             inputSink,
             outputSource,
-            killSwitch);
+            killSwitch,
+            rejoin: () => sessionManager.Tell(joinMsg, ActorRefs.NoSender),
+            reportActivated: () => _lifecycleObserver?.OnSessionActivated(sessionId, options.ChannelType));
     }
 
     public async Task SendFeedbackAsync(IWithSessionId feedback, CancellationToken ct = default)

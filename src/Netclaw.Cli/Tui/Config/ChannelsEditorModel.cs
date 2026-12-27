@@ -147,13 +147,10 @@ internal static class ChannelsEditorFieldPaths
 {
     internal const string SlackBotToken = "Slack.BotToken";
     internal const string SlackAppToken = "Slack.AppToken";
-    internal const string SlackAllowedChannelIds = "Slack.AllowedChannelIds";
     internal const string DiscordBotToken = "Discord.BotToken";
-    internal const string DiscordAllowedChannelIds = "Discord.AllowedChannelIds";
     internal const string MattermostServerUrl = "Mattermost.ServerUrl";
     internal const string MattermostBotToken = "Mattermost.BotToken";
     internal const string MattermostCallbackUrl = "Mattermost.CallbackUrl";
-    internal const string MattermostAllowedChannelIds = "Mattermost.AllowedChannelIds";
 }
 
 internal static class ChannelsEditorValidationMessages
@@ -169,16 +166,13 @@ internal static class ChannelsEditorValidationMessages
     internal const string MattermostCallbackUrlAbsoluteHttp = "Mattermost callback URL must be an absolute http:// or https:// URL.";
 }
 
-internal sealed record ChannelsEditorValidationIssue(string? FieldId, string Message, ConfigValidationSeverity Severity);
+internal sealed record ChannelsEditorValidationIssue(string? FieldId, string Message);
 
 internal sealed record ChannelsEditorValidationResult(IReadOnlyList<ChannelsEditorValidationIssue> Issues)
 {
     public static readonly ChannelsEditorValidationResult Empty = new([]);
 
-    public bool HasErrors => Issues.Any(static issue => issue.Severity == ConfigValidationSeverity.Error);
-
-    public IReadOnlyList<ChannelsEditorValidationIssue> IssuesFor(string fieldId)
-        => [.. Issues.Where(issue => string.Equals(issue.FieldId, fieldId, StringComparison.Ordinal))];
+    public bool HasErrors => Issues.Count > 0;
 }
 
 internal sealed class ChannelsEditorValidationAdapter
@@ -194,7 +188,7 @@ internal sealed class ChannelsEditorValidationAdapter
         var failures = result.Failures ?? [];
         var issues = new List<ChannelsEditorValidationIssue>();
         foreach (var failure in failures)
-            issues.Add(new ChannelsEditorValidationIssue(FieldForMessage(failure), failure, ConfigValidationSeverity.Error));
+            issues.Add(new ChannelsEditorValidationIssue(FieldForMessage(failure), failure));
 
         return new ChannelsEditorValidationResult(issues);
     }

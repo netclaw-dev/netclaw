@@ -6,26 +6,19 @@
 namespace Netclaw.Actors.Reminders;
 
 /// <summary>
-/// Canonical target kind resolved from a user- or LLM-supplied notification target.
+/// Result of the resolution of a reminder notification target that a user or an LLM supplies.
 /// </summary>
-public enum ReminderTargetKind
+public closed record ReminderTargetResolution
 {
-    Unknown = 0,
-    Channel = 1,
-    User = 2
-}
+    /// <summary>The target is a channel. <paramref name="Id"/> is the canonical routing identifier of the transport.</summary>
+    public sealed record Channel(string Id) : ReminderTargetResolution;
 
-/// <summary>
-/// Result of resolving a user- or LLM-supplied reminder notification target.
-/// On success, <see cref="ResolvedId"/> holds the canonical routing identifier
-/// (channel or user) for the target transport, and <see cref="Kind"/>
-/// indicates how the target should be used.
-/// </summary>
-public sealed record ReminderTargetResolution(
-    bool Success,
-    string? ResolvedId,
-    ReminderTargetKind Kind,
-    string? ErrorMessage);
+    /// <summary>The target is a user. <paramref name="Id"/> is the canonical routing identifier of the transport.</summary>
+    public sealed record User(string Id) : ReminderTargetResolution;
+
+    /// <summary>The resolver did not accept the target. The model reads <paramref name="Reason"/>.</summary>
+    public sealed record Unresolved(string Reason) : ReminderTargetResolution;
+}
 
 /// <summary>
 /// Resolves a user- or LLM-supplied reminder notification target

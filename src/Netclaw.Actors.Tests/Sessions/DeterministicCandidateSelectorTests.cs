@@ -23,8 +23,7 @@ public sealed class DeterministicCandidateSelectorTests
         AnchorHints: anchorHints ?? [],
         CandidateLimit: 30,
         AllowedMemoryClasses: [MemoryClass.DurableFact.ToWireValue(), MemoryClass.Evidence.ToWireValue()],
-        ExcludedSensitivity: [MemorySensitivity.Secret.ToWireValue()],
-        ExcludeExpired: true);
+        ExcludedSensitivity: [MemorySensitivity.Secret.ToWireValue()]);
 
     private static SQLiteMemoryHydratedItem MakeItem(
         string id,
@@ -54,7 +53,7 @@ public sealed class DeterministicCandidateSelectorTests
         var plan = MakePlan(lexicalTerms: ["session"]);
         var item = MakeItem("doc-1", "User Identity Profile", "Aaron runs Petabridge.");
 
-        var result = selector.Select(plan, [item]);
+        var result = selector.SelectWithScores(plan, [item]);
 
         Assert.Empty(result);
     }
@@ -66,7 +65,7 @@ public sealed class DeterministicCandidateSelectorTests
         var plan = MakePlan(lexicalTerms: ["petabridge"]);
         var item = MakeItem("doc-1", "Company Profile", "Petabridge builds Akka.NET.");
 
-        var result = selector.Select(plan, [item]);
+        var result = selector.SelectWithScores(plan, [item]);
 
         Assert.Single(result);
     }
@@ -97,7 +96,7 @@ public sealed class DeterministicCandidateSelectorTests
 
         var evidence = MakeItem("doc-evidence", "Reel.Farm Research", "ReelFarm costs $39/mo.", memoryClass: "evidence");
 
-        var result = selector.Select(plan, [evidence]);
+        var result = selector.SelectWithScores(plan, [evidence]);
 
         Assert.Single(result);
     }

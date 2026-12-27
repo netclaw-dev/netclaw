@@ -30,8 +30,6 @@ namespace Netclaw.Actors.Tests.Tools;
 /// </summary>
 public sealed class ToolAccessPolicyRequiredDependenciesTests
 {
-    public static bool IsPosix => !OperatingSystem.IsWindows();
-
     private static ToolConfig ShellConfig()
         => new() { ShellMode = ShellExecutionMode.HostAllowed };
 

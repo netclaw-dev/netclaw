@@ -12,7 +12,6 @@ namespace Netclaw.Cli.Tui.Config;
 
 internal sealed record InboundWebhookRouteSummary(int Total, int Enabled, int Disabled, int Invalid)
 {
-    public int Valid => Total - Invalid;
 }
 
 internal sealed class InboundWebhooksConfigViewModel : ReactiveViewModel
@@ -36,7 +35,6 @@ internal sealed class InboundWebhooksConfigViewModel : ReactiveViewModel
     }
 
     internal Action<string>? RouteRequested { get; set; }
-    internal bool ShutdownRequestedForTest { get; private set; }
 
     public ReactiveProperty<bool> Enabled { get; }
     public ReactiveProperty<string> TimeoutDraft { get; }
@@ -153,7 +151,6 @@ internal sealed class InboundWebhooksConfigViewModel : ReactiveViewModel
 
     public void RequestQuit()
     {
-        ShutdownRequestedForTest = true;
         Shutdown();
     }
 

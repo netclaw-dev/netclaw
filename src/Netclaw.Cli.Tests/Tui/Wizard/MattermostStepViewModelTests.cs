@@ -17,18 +17,6 @@ public sealed class MattermostStepViewModelTests : WizardStepTestBase
 {
     private readonly FakeMattermostProbe _probe = new();
 
-    [Theory]
-    [InlineData(false, false, 1)]
-    [InlineData(true, false, 7)]
-    [InlineData(true, true, 8)]
-    public void SubStepCount_MatchesState(bool enabled, bool restrict, int expected)
-    {
-        using var step = new MattermostStepViewModel(_probe);
-        step.MattermostEnabled = enabled;
-        if (restrict) step.RestrictToSpecificUsers = true;
-        Assert.Equal(expected, step.SubStepCount);
-    }
-
     [Fact]
     public void TryAdvance_ThroughAllSubSteps_NoRestrict()
     {
@@ -180,7 +168,7 @@ public sealed class MattermostStepViewModelTests : WizardStepTestBase
         Assert.True(builder.Mattermost!.Enabled);
         Assert.Equal("https://mm.example.com", builder.Mattermost.ServerUrl);
         Assert.Equal("http://netclaw-host:5199/api/mattermost/actions", builder.Mattermost.CallbackUrl);
-        Assert.Equal("4xp9p3onpins8", builder.Mattermost.DefaultChannelId);
+        Assert.Equal("4xp9p3onpins8", Assert.Single(builder.Mattermost.AllowedChannelIds!));
         Assert.True(builder.Mattermost.AllowDirectMessages);
         Assert.Equal("9rp7q1abcdef", Assert.Single(builder.Mattermost.AllowedUserIds!));
     }

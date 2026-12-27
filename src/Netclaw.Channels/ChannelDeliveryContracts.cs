@@ -7,7 +7,6 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Netclaw.Actors.Channels;
 using Netclaw.Actors.Protocol;
-using Netclaw.Channels.Telemetry;
 using static Netclaw.Actors.Sessions.SessionProtocol;
 
 namespace Netclaw.Channels;
@@ -71,18 +70,14 @@ public enum ChannelToolIntentKind
 {
     SendMessage,
     LookupUser,
-    LookupDestination
 }
 
 public enum ChannelOutputEffectKind
 {
     TextMessage,
-    MessageUpdate,
     InteractiveApproval,
     FileAttachment,
     ProcessingIndicator,
-    Reaction,
-    ThreadRename
 }
 
 public sealed record ChannelDescriptor(
@@ -193,15 +188,13 @@ public sealed record ChannelAddressResolutionRequest
     public ChannelAddressResolutionRequest(
         ChannelDescriptorKey channelKey,
         ChannelAddressKind addressKind,
-        string query,
-        bool requireSingleMatch = true)
+        string query)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(query);
 
         ChannelKey = channelKey;
         AddressKind = addressKind;
         Query = query;
-        RequireSingleMatch = requireSingleMatch;
     }
 
     public ChannelDescriptorKey ChannelKey { get; init; }
@@ -209,8 +202,6 @@ public sealed record ChannelAddressResolutionRequest
     public ChannelAddressKind AddressKind { get; init; }
 
     public string Query { get; init; }
-
-    public bool RequireSingleMatch { get; init; }
 }
 
 public enum ChannelAddressResolutionStatus
@@ -397,25 +388,10 @@ public interface IChannelOutboundClient
     Task<string> SendMessageAsync(ChannelSendRequest request, CancellationToken ct = default);
 }
 
-public sealed record ChannelPrincipal(
-    string StableId,
-    string? DisplayName = null);
-
-public sealed record ChannelActivitySnapshot(
-    DateTimeOffset? LastInputAtUtc = null,
-    DateTimeOffset? LastOutputAtUtc = null,
-    long? InputCount = null,
-    long? OutputCount = null);
-
 public sealed record ChannelRuntimeSnapshot(
-    ChannelDescriptorKey Key,
     bool IsEnabled,
     ChannelHealthStatus Health,
-    string? HealthDetail = null,
-    bool? IsConnected = null,
-    bool? IsReady = null,
-    ChannelPrincipal? Principal = null,
-    ChannelActivitySnapshot? Activity = null);
+    string? HealthDetail = null);
 
 public interface IChannelDescriptorProvider
 {
@@ -464,10 +440,6 @@ public interface IChannelRegistry
     ValueTask<ChannelRuntimeSnapshot> GetSnapshotAsync(
         ChannelDescriptorKey key,
         CancellationToken cancellationToken = default);
-
-    IChannelAddressResolver GetResolver(ChannelDescriptorKey key, ChannelAddressKind addressKind);
-
-    IChannelOutputRenderer GetOutputRenderer(ChannelDescriptorKey key);
 
     /// <summary>
     /// Returns the proactive outbound send client for the channel. Throws
@@ -554,16 +526,6 @@ public sealed class ChannelRegistry : IChannelRegistry
 
         throw new InvalidOperationException(
             $"No channel address resolver is registered for key '{key}' and address kind '{addressKind}'.");
-    }
-
-    public IChannelOutputRenderer GetOutputRenderer(ChannelDescriptorKey key)
-    {
-        _ = GetChannel(key);
-
-        if (_outputRenderers.TryGetValue(key, out var renderer))
-            return renderer;
-
-        throw new InvalidOperationException($"No channel output renderer is registered for key '{key}'.");
     }
 
     public IChannelOutboundClient GetOutboundClient(ChannelDescriptorKey key)
@@ -735,44 +697,24 @@ public sealed class DescriptorChannelRuntimeSnapshotProvider : IChannelRuntimeSn
         if (!_descriptor.IsEnabled)
         {
             return new ChannelRuntimeSnapshot(
-                _descriptor.Key,
                 IsEnabled: false,
                 ChannelHealthStatus.Degraded,
-                HealthDetail: $"{_descriptor.DisplayName} connector is disabled in configuration.",
-                IsConnected: false,
-                IsReady: false,
-                Activity: BuildActivitySnapshot(_descriptor.ChannelType));
+                HealthDetail: $"{_descriptor.DisplayName} connector is disabled in configuration.");
         }
 
         var channel = ResolveRuntimeChannel();
         if (channel is null)
         {
             return _descriptor.Kind == ChannelKind.LocalInteractiveClient
-                ? new ChannelRuntimeSnapshot(
-                    _descriptor.Key,
-                    IsEnabled: true,
-                    ChannelHealthStatus.Healthy,
-                    IsReady: true,
-                    Activity: BuildActivitySnapshot(_descriptor.ChannelType))
+                ? new ChannelRuntimeSnapshot(IsEnabled: true, ChannelHealthStatus.Healthy)
                 : new ChannelRuntimeSnapshot(
-                    _descriptor.Key,
                     IsEnabled: true,
                     ChannelHealthStatus.Disconnected,
-                    HealthDetail: $"{_descriptor.DisplayName} connector is enabled but was not registered.",
-                    IsConnected: false,
-                    IsReady: false,
-                    Activity: BuildActivitySnapshot(_descriptor.ChannelType));
+                    HealthDetail: $"{_descriptor.DisplayName} connector is enabled but was not registered.");
         }
 
         var health = await channel.GetHealthAsync(cancellationToken);
-        return new ChannelRuntimeSnapshot(
-            _descriptor.Key,
-            IsEnabled: true,
-            health.Status,
-            HealthDetail: health.Detail,
-            IsConnected: health.Status != ChannelHealthStatus.Disconnected,
-            IsReady: health.Status == ChannelHealthStatus.Healthy,
-            Activity: BuildActivitySnapshot(_descriptor.ChannelType));
+        return new ChannelRuntimeSnapshot(IsEnabled: true, health.Status, HealthDetail: health.Detail);
     }
 
     private IChannel? ResolveRuntimeChannel()
@@ -790,19 +732,6 @@ public sealed class DescriptorChannelRuntimeSnapshotProvider : IChannelRuntimeSn
         }
 
         return match;
-    }
-
-    private static ChannelActivitySnapshot? BuildActivitySnapshot(ChannelType channelType)
-    {
-        var metrics = ChannelTelemetry.GetAllSnapshots()
-            .FirstOrDefault(snapshot => snapshot.ChannelType == channelType);
-
-        if (metrics is null)
-            return null;
-
-        return new ChannelActivitySnapshot(
-            InputCount: metrics.EventsReceived,
-            OutputCount: metrics.RepliesPosted);
     }
 }
 
@@ -839,16 +768,6 @@ public static class ChannelRegistryServiceCollectionExtensions
             new DescriptorChannelRuntimeSnapshotProvider(
                 descriptor,
                 () => sp.GetServices<IChannel>()));
-        return services;
-    }
-
-    public static IServiceCollection AddChannelAddressResolver<TResolver>(this IServiceCollection services)
-        where TResolver : class, IChannelAddressResolver
-    {
-        ArgumentNullException.ThrowIfNull(services);
-
-        services.AddSingleton<TResolver>();
-        services.AddSingleton<IChannelAddressResolver>(sp => sp.GetRequiredService<TResolver>());
         return services;
     }
 

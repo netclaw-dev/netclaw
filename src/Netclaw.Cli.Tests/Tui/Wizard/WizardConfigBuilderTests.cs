@@ -5,6 +5,9 @@
 // -----------------------------------------------------------------------
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Microsoft.Extensions.Configuration;
+using Netclaw.Actors.Channels;
+using Netclaw.Cli.Tests.Tui.Config;
 using Netclaw.Cli.Tui;
 using Netclaw.Cli.Tui.Sections;
 using Netclaw.Cli.Tui.Wizard;
@@ -111,11 +114,34 @@ public sealed class WizardConfigBuilderTests : WizardStepTestBase
 
         var slack = (Dictionary<string, object>)config["Slack"];
         Assert.Equal(true, slack["Enabled"]);
-        Assert.Equal(true, slack["SocketMode"]);
         Assert.Equal(true, slack["AllowDirectMessages"]);
         Assert.Equal("C123", ((string[])slack["AllowedChannelIds"])[0]);
-        Assert.Equal("C123", slack["DefaultChannelId"]);
         Assert.Equal("U789", ((string[])slack["AllowedUserIds"])[0]);
+    }
+
+    // The daemon must admit each listed channel without the copies of defaults that init wrote before.
+    [Fact]
+    public void Channel_sections_hold_no_default_copies_and_the_daemon_admits_each_listed_channel()
+    {
+        new WizardConfigBuilder(Context.Paths)
+        {
+            Slack = new SlackConfigSection { Enabled = true, AllowedChannelIds = ["C1", "C2"] },
+            Discord = new DiscordConfigSection { Enabled = true, AllowedChannelIds = ["D1", "D2"] },
+            Mattermost = new MattermostConfigSection { Enabled = true, AllowedChannelIds = ["M1", "M2"] }
+        }.WriteConfigFile();
+
+        var text = File.ReadAllText(Context.Paths.NetclawConfigPath);
+        Assert.DoesNotContain("DefaultChannelId", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("SocketMode", text, StringComparison.Ordinal);
+
+        var access = DaemonChannelAccess.Load(Context.Paths);
+        Assert.True(access.Slack.SocketMode);
+        Assert.All((string[])["C1", "C2"], id => Assert.True(access.Allows(ChannelType.Slack, id)));
+        Assert.All((string[])["D1", "D2"], id => Assert.True(access.Allows(ChannelType.Discord, id)));
+        Assert.All((string[])["M1", "M2"], id => Assert.True(access.Allows(ChannelType.Mattermost, id)));
+        Assert.All(
+            (ChannelType[])[ChannelType.Slack, ChannelType.Discord, ChannelType.Mattermost],
+            type => Assert.False(access.Allows(type, "not-listed")));
     }
 
     [Fact]
@@ -139,7 +165,6 @@ public sealed class WizardConfigBuilderTests : WizardStepTestBase
             Discord = new DiscordConfigSection
             {
                 Enabled = true,
-                DefaultChannelId = "129847561203948576",
                 AllowedChannelIds = ["129847561203948576"],
                 AllowDirectMessages = true,
                 AllowedUserIds = ["130111223344556677"],
@@ -151,7 +176,6 @@ public sealed class WizardConfigBuilderTests : WizardStepTestBase
 
         var discord = (Dictionary<string, object>)config["Discord"];
         Assert.Equal(true, discord["Enabled"]);
-        Assert.Equal("129847561203948576", discord["DefaultChannelId"]);
         Assert.Equal(true, discord["AllowDirectMessages"]);
         Assert.Equal("129847561203948576", ((string[])discord["AllowedChannelIds"])[0]);
         Assert.Equal("130111223344556677", ((string[])discord["AllowedUserIds"])[0]);
@@ -180,7 +204,6 @@ public sealed class WizardConfigBuilderTests : WizardStepTestBase
                 Enabled = true,
                 ServerUrl = "https://mm.example.com",
                 CallbackUrl = "http://netclaw-host:5199/api/mattermost/actions",
-                DefaultChannelId = "4xp9p3onpins8",
                 AllowedChannelIds = ["4xp9p3onpins8"],
                 AllowDirectMessages = true,
                 AllowedUserIds = ["9rp7q1abcdef"],
@@ -194,7 +217,6 @@ public sealed class WizardConfigBuilderTests : WizardStepTestBase
         Assert.Equal(true, mattermost["Enabled"]);
         Assert.Equal("https://mm.example.com", mattermost["ServerUrl"]);
         Assert.Equal("http://netclaw-host:5199/api/mattermost/actions", mattermost["CallbackUrl"]);
-        Assert.Equal("4xp9p3onpins8", mattermost["DefaultChannelId"]);
         Assert.Equal(true, mattermost["AllowDirectMessages"]);
         Assert.Equal("4xp9p3onpins8", ((string[])mattermost["AllowedChannelIds"])[0]);
         Assert.Equal("9rp7q1abcdef", ((string[])mattermost["AllowedUserIds"])[0]);
@@ -253,87 +275,6 @@ public sealed class WizardConfigBuilderTests : WizardStepTestBase
     }
 
     [Fact]
-    public void BuildConfigDictionary_OmitsSearch_WhenDuckDuckGo()
-    {
-        var builder = new WizardConfigBuilder(Context.Paths)
-        {
-            Search = new SearchConfigSection { Backend = SearchBackend.DuckDuckGo }
-        };
-
-        var config = builder.BuildConfigDictionary();
-
-        Assert.False(config.ContainsKey("Search"));
-    }
-
-    [Fact]
-    public void BuildConfigDictionary_IncludesSearch_WhenBrave()
-    {
-        var builder = new WizardConfigBuilder(Context.Paths)
-        {
-            Search = new SearchConfigSection { Backend = SearchBackend.Brave }
-        };
-
-        var config = builder.BuildConfigDictionary();
-
-        var search = (Dictionary<string, object>)config["Search"];
-        Assert.Equal("brave", search["Backend"]);
-    }
-
-    [Fact]
-    public void BuildConfigDictionary_IncludesExternalSkills_WhenSet()
-    {
-        var builder = new WizardConfigBuilder(Context.Paths)
-        {
-            ExternalSkillSources =
-            [
-                new ExternalSkillSource
-                {
-                    Name = "claude-code",
-                    WellKnown = "claude-code",
-                    Enabled = true,
-                    AllowSymlinks = true
-                },
-                new ExternalSkillSource
-                {
-                    Name = "custom",
-                    Path = "/opt/team/skills",
-                    Enabled = true,
-                    AllowSymlinks = false
-                }
-            ]
-        };
-
-        var config = builder.BuildConfigDictionary();
-
-        Assert.True(config.ContainsKey("ExternalSkills"));
-        var section = (Dictionary<string, object>)config["ExternalSkills"];
-        var sources = (object[])section["Sources"];
-        Assert.Equal(2, sources.Length);
-
-        var first = (Dictionary<string, object>)sources[0];
-        Assert.Equal("claude-code", first["Name"]);
-        Assert.Equal("claude-code", first["WellKnown"]);
-        Assert.Equal(true, first["Enabled"]);
-        Assert.Equal(true, first["AllowSymlinks"]);
-        Assert.False(first.ContainsKey("Path"));
-
-        var second = (Dictionary<string, object>)sources[1];
-        Assert.Equal("custom", second["Name"]);
-        Assert.Equal("/opt/team/skills", second["Path"]);
-        Assert.False(second.ContainsKey("WellKnown"));
-    }
-
-    [Fact]
-    public void BuildConfigDictionary_OmitsExternalSkills_WhenNull()
-    {
-        var builder = new WizardConfigBuilder(Context.Paths);
-
-        var config = builder.BuildConfigDictionary();
-
-        Assert.False(config.ContainsKey("ExternalSkills"));
-    }
-
-    [Fact]
     public void WriteSecretsFile_ExistingSection_OverwritesContributedSecretsAndPreservesUnrelatedValues()
     {
         // WizardSecretsBuilder.WriteSecretsFile now derives its protector from its paths, so this
@@ -341,7 +282,8 @@ public sealed class WizardConfigBuilderTests : WizardStepTestBase
         // all — every encrypt/decrypt below uses this explicit, paths-bound protector.
         var protector = SecretsProtection.CreateProtector(Context.Paths);
 
-        SecretsFileWriter.Write(Context.Paths.SecretsPath,
+        // The daemon does not load this file, so the writer would refuse it.
+        File.WriteAllText(Context.Paths.SecretsPath,
             """
             {
               "Discord": {
@@ -353,8 +295,7 @@ public sealed class WizardConfigBuilderTests : WizardStepTestBase
                 "BraveApiKey": "keep-search"
               }
             }
-            """,
-            protector);
+            """);
 
         var builder = new WizardSecretsBuilder(Context.Paths);
         builder.AddSection("Discord", new Dictionary<string, object>
@@ -466,39 +407,16 @@ public sealed class WizardConfigBuilderTests : WizardStepTestBase
     }
 
     [Fact]
-    public void BuildConfigDictionary_DaemonWithBetaChannelAndNonLocalMode_WritesBoth()
+    public void BuildConfigDictionary_DaemonWithNullChannel_OmitsDaemonSection()
     {
         var builder = new WizardConfigBuilder(Context.Paths)
         {
-            Daemon = new DaemonConfigSection
-            {
-                ExposureMode = ExposureMode.TailscaleServe,
-                UpdateChannel = UpdateChannel.Beta,
-            }
+            Daemon = new DaemonConfigSection()
         };
 
         var config = builder.BuildConfigDictionary();
 
-        var daemon = (Dictionary<string, object>)config["Daemon"];
-        Assert.Equal("tailscale-serve", daemon["ExposureMode"]);
-        Assert.Equal("beta", daemon["UpdateChannel"]);
-    }
-
-    [Fact]
-    public void BuildConfigDictionary_DaemonWithNullChannel_OmitsUpdateChannel()
-    {
-        var builder = new WizardConfigBuilder(Context.Paths)
-        {
-            Daemon = new DaemonConfigSection
-            {
-                ExposureMode = ExposureMode.TailscaleServe,
-            }
-        };
-
-        var config = builder.BuildConfigDictionary();
-
-        var daemon = (Dictionary<string, object>)config["Daemon"];
-        Assert.False(daemon.ContainsKey("UpdateChannel"));
+        Assert.False(config.ContainsKey("Daemon"));
     }
 
     [Fact]
@@ -522,6 +440,63 @@ public sealed class WizardConfigBuilderTests : WizardStepTestBase
             File.ReadAllText(Context.Paths.NetclawConfigPath));
         var daemon = written.GetProperty("Daemon");
         Assert.Equal("beta", daemon.GetProperty("UpdateChannel").GetString());
+    }
+
+    // A wizard run on an install with a non-stable channel must not reset the exposure settings.
+    // A lost ExposureMode moves the daemon back to local mode, and remote clients lose access.
+    [Fact]
+    public void WriteConfigFile_KeepsExposureSettings_WhenItPreservesANonStableChannel()
+    {
+        File.WriteAllText(Context.Paths.NetclawConfigPath, """
+            {
+              "configVersion": 1,
+              "Daemon": {
+                "UpdateChannel": "beta",
+                "ExposureMode": "reverse-proxy",
+                "Host": "10.0.0.5",
+                "TrustedProxies": ["10.0.0.1"]
+              }
+            }
+            """);
+
+        var builder = new WizardConfigBuilder(Context.Paths)
+        {
+            Security = new SecurityConfigSection()
+        };
+
+        builder.WriteConfigFile();
+
+        var daemon = JsonSerializer.Deserialize<JsonElement>(
+            File.ReadAllText(Context.Paths.NetclawConfigPath)).GetProperty("Daemon");
+        Assert.Equal("beta", daemon.GetProperty("UpdateChannel").GetString());
+        Assert.Equal("reverse-proxy", daemon.GetProperty("ExposureMode").GetString());
+        Assert.Equal("10.0.0.5", daemon.GetProperty("Host").GetString());
+        Assert.Equal("10.0.0.1", Assert.Single(daemon.GetProperty("TrustedProxies").EnumerateArray()).GetString());
+    }
+
+    // The daemon ignores the letter case of a key, so a section named "daemon" holds the same settings.
+    [Fact]
+    public void WriteConfigFile_KeepsExposureSettings_WhenTheSectionIsInLowerCase()
+    {
+        File.WriteAllText(Context.Paths.NetclawConfigPath, """
+            {
+              "configVersion": 1,
+              "daemon": {
+                "updateChannel": "beta",
+                "exposureMode": "reverse-proxy",
+                "host": "10.0.0.5",
+                "trustedProxies": ["10.0.0.1"]
+              }
+            }
+            """);
+
+        new WizardConfigBuilder(Context.Paths) { Security = new SecurityConfigSection() }.WriteConfigFile();
+
+        var daemon = new ConfigurationBuilder().AddJsonFile(Context.Paths.NetclawConfigPath).Build().GetSection("Daemon");
+        Assert.Equal("beta", daemon["UpdateChannel"]);
+        Assert.Equal("reverse-proxy", daemon["ExposureMode"]);
+        Assert.Equal("10.0.0.5", daemon["Host"]);
+        Assert.Equal("10.0.0.1", daemon["TrustedProxies:0"]);
     }
 
     [Fact]

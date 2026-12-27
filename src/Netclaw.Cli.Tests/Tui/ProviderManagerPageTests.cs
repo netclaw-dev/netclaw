@@ -5,7 +5,6 @@
 // -----------------------------------------------------------------------
 using System.Net;
 using System.Text.Json;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Netclaw.Cli.Daemon;
 using Netclaw.Cli.Provider;
@@ -203,7 +202,6 @@ public sealed class ProviderManagerPageTests : IDisposable
         });
         var daemonApi = new DaemonApi(
             factory,
-            new ConfigurationBuilder().Build(),
             _paths,
             DaemonApiTestDependencies.CreateProofProtector(),
             TimeProvider.System);

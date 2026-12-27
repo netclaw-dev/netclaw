@@ -34,9 +34,6 @@ public sealed class FakeChatClient : IChatClient
     /// <summary>Snapshot of the messages passed to the most recent call.</summary>
     public IReadOnlyList<ChatMessage>? LastReceivedMessages { get; private set; }
 
-    /// <summary>The <see cref="ChatOptions"/> passed to the most recent call.</summary>
-    public ChatOptions? LastReceivedOptions { get; private set; }
-
     /// <summary>Snapshot of the messages passed to every call, in order.</summary>
     public IReadOnlyList<IReadOnlyList<ChatMessage>> ReceivedMessagesByCall
     {
@@ -89,7 +86,6 @@ public sealed class FakeChatClient : IChatClient
         lock (_gate)
         {
             LastReceivedMessages = snapshot;
-            LastReceivedOptions = options;
             _receivedMessagesByCall.Add(snapshot);
         }
 

@@ -24,11 +24,7 @@ public sealed class MattermostReminderTargetResolver : IReminderTargetResolver
     {
         if (string.IsNullOrWhiteSpace(target))
         {
-            return Task.FromResult(new ReminderTargetResolution(
-                Success: false,
-                ResolvedId: null,
-                Kind: ReminderTargetKind.Unknown,
-                ErrorMessage: "Target is required."));
+            return Task.FromResult<ReminderTargetResolution>(new ReminderTargetResolution.Unresolved("Target is required."));
         }
 
         var raw = target.Trim();
@@ -43,18 +39,11 @@ public sealed class MattermostReminderTargetResolver : IReminderTargetResolver
                 // so the bare ID is indistinguishable downstream — the reminder
                 // prompt builder and send_channel_message dispatcher need the
                 // prefix to know whether to target a channel or open a DM.
-                return Task.FromResult(new ReminderTargetResolution(
-                    Success: true,
-                    ResolvedId: $"channel:{channelId}",
-                    Kind: ReminderTargetKind.Channel,
-                    ErrorMessage: null));
+                return Task.FromResult<ReminderTargetResolution>(new ReminderTargetResolution.Channel($"channel:{channelId}"));
             }
 
-            return Task.FromResult(new ReminderTargetResolution(
-                Success: false,
-                ResolvedId: null,
-                Kind: ReminderTargetKind.Unknown,
-                ErrorMessage: "Invalid Mattermost channel ID. Use channel:<channelId>."));
+            return Task.FromResult<ReminderTargetResolution>(new ReminderTargetResolution.Unresolved(
+                "Invalid Mattermost channel ID. Use channel:<channelId>."));
         }
 
         if (raw.StartsWith('@', StringComparison.Ordinal))
@@ -66,18 +55,11 @@ public sealed class MattermostReminderTargetResolver : IReminderTargetResolver
                 // the canonical form so the prompt builder and the DM-open path
                 // can distinguish a user target from a channel target. Without
                 // this the bare ID looks identical to a channel ID.
-                return Task.FromResult(new ReminderTargetResolution(
-                    Success: true,
-                    ResolvedId: $"@{userId}",
-                    Kind: ReminderTargetKind.User,
-                    ErrorMessage: null));
+                return Task.FromResult<ReminderTargetResolution>(new ReminderTargetResolution.User($"@{userId}"));
             }
 
-            return Task.FromResult(new ReminderTargetResolution(
-                Success: false,
-                ResolvedId: null,
-                Kind: ReminderTargetKind.Unknown,
-                ErrorMessage: $"Could not resolve Mattermost target '{target}'. Use @<userId> with a 26-character Mattermost user ID."));
+            return Task.FromResult<ReminderTargetResolution>(new ReminderTargetResolution.Unresolved(
+                $"Could not resolve Mattermost target '{target}'. Use @<userId> with a 26-character Mattermost user ID."));
         }
 
         // A bare ID carries no user-vs-channel signal. Mattermost user IDs and
@@ -86,19 +68,13 @@ public sealed class MattermostReminderTargetResolver : IReminderTargetResolver
         // explicit prefix instead of guessing.
         if (MattermostIdentifierFormat.IsMattermostId(raw))
         {
-            return Task.FromResult(new ReminderTargetResolution(
-                Success: false,
-                ResolvedId: null,
-                Kind: ReminderTargetKind.Unknown,
-                ErrorMessage: $"Ambiguous Mattermost target '{target}': a bare ID could be a user or a channel. "
-                    + "Use @<userId> for a direct message or channel:<channelId> for a channel."));
+            return Task.FromResult<ReminderTargetResolution>(new ReminderTargetResolution.Unresolved(
+                $"Ambiguous Mattermost target '{target}': a bare ID could be a user or a channel. "
+                + "Use @<userId> for a direct message or channel:<channelId> for a channel."));
         }
 
-        return Task.FromResult(new ReminderTargetResolution(
-            Success: false,
-            ResolvedId: null,
-            Kind: ReminderTargetKind.Unknown,
-            ErrorMessage: $"Could not resolve Mattermost target '{target}'. Use @<userId> or channel:<channelId>."));
+        return Task.FromResult<ReminderTargetResolution>(new ReminderTargetResolution.Unresolved(
+            $"Could not resolve Mattermost target '{target}'. Use @<userId> or channel:<channelId>."));
     }
 
 }

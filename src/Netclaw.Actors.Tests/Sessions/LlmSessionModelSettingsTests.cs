@@ -92,20 +92,10 @@ public sealed class LlmSessionModelSettingsTests : LlmSessionTestBase
     public async Task Session_turn_request_carries_mapped_model_settings()
     {
         var sessionId = new SessionId("test-channel/model-settings");
-        var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("model-settings-sub");
-        await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full,
-        }, TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
 
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = UserText,
-        }, TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, UserText, null);
         await subscriber.FishForMessageAsync(
             message => message is TurnCompleted,
             max: TimeSpan.FromSeconds(10),

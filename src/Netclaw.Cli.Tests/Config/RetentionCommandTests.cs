@@ -262,16 +262,14 @@ public sealed class RetentionCommandTests : IDisposable
     }
 
     [Fact]
-    public void A_duplicate_from_the_final_version_assignment_is_refused_before_persistence()
+    public void The_version_key_is_matched_without_case()
     {
-        const string content = """{"configversion":1}""";
-        File.WriteAllText(_paths.NetclawConfigPath, content);
+        File.WriteAllText(_paths.NetclawConfigPath, """{"configversion":1}""");
 
-        Assert.Equal(1, Run("--logs-days", "9"));
+        Assert.Equal(0, Run("--logs-days", "9"));
 
-        Assert.StartsWith("Could not use netclaw.json: The new netclaw.json would not load:", _error.ToString(), StringComparison.Ordinal);
-        Assert.Equal(content, File.ReadAllText(_paths.NetclawConfigPath));
-        Assert.Equal("1", new ConfigurationBuilder().AddJsonFile(_paths.NetclawConfigPath).Build()["configVersion"]);
+        Assert.Equal(9, RetentionConfigStore.Read(_paths, RetentionSettings.Logs).Days);
+        Assert.DoesNotContain("configVersion", File.ReadAllText(_paths.NetclawConfigPath), StringComparison.Ordinal);
     }
 
     [Fact]

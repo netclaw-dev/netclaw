@@ -62,7 +62,7 @@ public sealed class ReminderRestartNoOpAckTests : ApprovalWaitTestBase
             "A no-op restart acknowledgement must settle the run at once. The run is still open, and it waits for a "
             + "terminal turn that will never come. Virtual time did not move after the run started, so the run did not reach the stall timeout.");
         var completed = (ReminderExecutionCompleted)settled!;
-        Assert.True(completed.Success, completed.ErrorMessage);
+        Assert.Equal(new ReminderRunOutcome.Succeeded(), completed.Outcome);
     }
 
     [Fact]
@@ -95,7 +95,7 @@ public sealed class ReminderRestartNoOpAckTests : ApprovalWaitTestBase
         resumeGate.TrySetResult();
         var completed = await probe.ExpectMsgAsync<ReminderExecutionCompleted>(
             TimeSpan.FromSeconds(10), cancellationToken: TestContext.Current.CancellationToken);
-        Assert.True(completed.Success, completed.ErrorMessage);
+        Assert.Equal(new ReminderRunOutcome.Succeeded(), completed.Outcome);
     }
 
     /// <summary>
@@ -136,7 +136,7 @@ public sealed class ReminderRestartNoOpAckTests : ApprovalWaitTestBase
                 "A restart ack that only queues the interrupted input must settle the run at once. The run still waits "
                 + "for a terminal turn with its own reminder ID, and no such turn will come.");
             var completed = (ReminderExecutionCompleted)settled!;
-            Assert.True(completed.Success, completed.ErrorMessage);
+            Assert.Equal(new ReminderRunOutcome.Succeeded(), completed.Outcome);
         }
         finally
         {

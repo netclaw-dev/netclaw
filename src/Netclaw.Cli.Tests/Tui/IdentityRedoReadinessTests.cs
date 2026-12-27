@@ -7,7 +7,6 @@ using System.Globalization;
 using System.Net;
 using System.Reflection;
 using System.Threading.Channels;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Time.Testing;
 using Netclaw.Cli.Daemon;
 using Netclaw.Cli.Tui;
@@ -168,7 +167,7 @@ internal sealed class DaemonReadinessFixture : IDisposable, IHttpClientFactory
             return Task.FromResult(response);
         }));
         Step = new HealthCheckStepViewModel(new DaemonManager(paths, Clock),
-            new DaemonApi(this, new ConfigurationBuilder().Build(), paths, DaemonApiTestDependencies.CreateProofProtector(), TimeProvider.System), timeProvider: Clock);
+            new DaemonApi(this, paths, DaemonApiTestDependencies.CreateProofProtector(), TimeProvider.System), timeProvider: Clock);
     }
     public HttpClient CreateClient(string name) => _http;
     public void Dispose() { Step.Dispose(); _http.Dispose(); _lock.Dispose(); }

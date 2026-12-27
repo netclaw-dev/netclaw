@@ -139,25 +139,6 @@ public sealed class ProviderStepViewModelTests : IDisposable
     }
 
     [Fact]
-    public void ClearFromProvider_ResetsAllState()
-    {
-        using var step = new ProviderStepViewModel(_registry, _fakeProbe);
-        step.SelectedProviderType = "openai";
-        step.SelectedAuthMethod = AuthMethod.ApiKey;
-        step.ApiKeyInput = "sk-test";
-        step.EndpointInput = "https://api.openai.com";
-        step.SelectedModelId = "gpt-4.1";
-
-        step.ClearFromProvider();
-
-        Assert.Equal(AuthMethod.None, step.SelectedAuthMethod);
-        Assert.Null(step.ApiKeyInput);
-        Assert.Null(step.EndpointInput);
-        Assert.Null(step.SelectedModelId);
-        Assert.Empty(step.DiscoveredModels);
-    }
-
-    [Fact]
     public async Task ProbeProvider_StoresDiscoveredModels()
     {
         using var step = new ProviderStepViewModel(_registry, _fakeProbe);
@@ -551,8 +532,6 @@ public sealed class ProviderStepViewModelTests : IDisposable
     private sealed class FakeProviderProbe : IProviderProbe
     {
         public ProviderProbeResult NextResult { get; set; } = new(false, "not configured", []);
-        public string? LastProviderType { get; private set; }
-        public string? LastApiKey { get; private set; }
 
         // When set, the ProviderEntry probe blocks (observing the token) until completed — used to
         // stage overlapping probes for the CTS-lifecycle race test. Null returns immediately.
@@ -562,28 +541,15 @@ public sealed class ProviderStepViewModelTests : IDisposable
             string providerType, string? endpoint, string? apiKey,
             CancellationToken ct = default)
         {
-            LastProviderType = providerType;
-            LastApiKey = apiKey;
             return Task.FromResult(NextResult);
         }
 
         public async Task<ProviderProbeResult> ProbeAsync(
             ProviderEntry entry, CancellationToken ct = default)
         {
-            LastProviderType = entry.Type;
-            LastApiKey = entry.ApiKey?.Value ?? entry.OAuthAccessToken?.Value;
             if (Gate is not null)
                 await Gate.Task.WaitAsync(ct);
             return NextResult;
-        }
-
-        public Task<ProviderProbeResult> ProbeAsync(
-            string providerType, string? endpoint, string? credential,
-            AuthMethod authMethod, CancellationToken ct = default)
-        {
-            LastProviderType = providerType;
-            LastApiKey = credential;
-            return Task.FromResult(NextResult);
         }
     }
 }

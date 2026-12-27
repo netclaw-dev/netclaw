@@ -24,8 +24,6 @@ public sealed class FakeDiscordProbe : IDiscordProbe
 
     public IReadOnlyList<string>? LastResolvedIds { get; private set; }
 
-    public TimeSpan? DelayBeforeResult { get; set; }
-
     /// <summary>
     /// Optional gate. When set, <see cref="ResolveChannelIdsAsync"/> blocks (observing the
     /// cancellation token) until the gate is completed — used to stage an in-flight channel-name
@@ -33,13 +31,11 @@ public sealed class FakeDiscordProbe : IDiscordProbe
     /// </summary>
     public TaskCompletionSource? ResolveGate { get; set; }
 
-    public async Task<DiscordProbeResult> ProbeAsync(string botToken, CancellationToken ct = default)
+    public Task<DiscordProbeResult> ProbeAsync(string botToken, CancellationToken ct = default)
     {
         ProbeCallCount++;
         LastBotToken = botToken;
-        if (DelayBeforeResult.HasValue)
-            await Task.Delay(DelayBeforeResult.Value, ct);
-        return NextProbeResult;
+        return Task.FromResult(NextProbeResult);
     }
 
     public async Task<DiscordChannelResolutionResult> ResolveChannelIdsAsync(
@@ -50,8 +46,6 @@ public sealed class FakeDiscordProbe : IDiscordProbe
         LastResolvedIds = channelIds;
         if (ResolveGate is not null)
             await ResolveGate.Task.WaitAsync(ct);
-        if (DelayBeforeResult.HasValue)
-            await Task.Delay(DelayBeforeResult.Value, ct);
         return NextResolutionResult ?? new DiscordChannelResolutionResult(
             true,
             null,

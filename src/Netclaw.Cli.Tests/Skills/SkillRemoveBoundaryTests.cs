@@ -6,7 +6,6 @@
 using System.Net;
 using System.Net.Http.Json;
 using Microsoft.AspNetCore.DataProtection;
-using Microsoft.Extensions.Configuration;
 using Netclaw.Cli.Config;
 using Netclaw.Cli.Daemon;
 using Netclaw.Cli.Skills;
@@ -174,7 +173,7 @@ public sealed class SkillRemoveBoundaryTests : IDisposable
             _requests++;
             return new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(detail) };
         });
-        return new DaemonApi(handler, new ConfigurationBuilder().Build(), paths,
+        return new DaemonApi(handler, paths,
             new LocalControlPairingProofProtector(new EphemeralDataProtectionProvider()), TimeProvider.System);
     }
 

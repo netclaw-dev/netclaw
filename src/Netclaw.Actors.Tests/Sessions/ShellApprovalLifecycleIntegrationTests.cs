@@ -391,13 +391,7 @@ public sealed class ShellApprovalLifecycleIntegrationTests : LlmSessionTestBase
         var manager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe($"approval-{Guid.NewGuid():N}");
 
-        await manager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(
-            cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
         await manager.Ask<CommandAck>(new SendUserMessage
         {
             SessionId = sessionId,

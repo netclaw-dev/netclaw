@@ -313,14 +313,6 @@ internal sealed partial class SessionToolWorkflow
         => TryGetPending(callId, out var pending)
            && pending.CanRecoverAfterRestart;
 
-    private bool HasResolved(string callId)
-        => _calls.TryGetValue(callId, out var call) && call is ResolvedToolApproval;
-
-    private bool RemovePending(string callId)
-        => _calls.TryGetValue(callId, out var call)
-           && call is PendingToolApproval
-           && _calls.Remove(callId);
-
     private bool Resolve(
         string callId,
         ConsentAnswer answer,

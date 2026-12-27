@@ -300,11 +300,8 @@ internal sealed class BoundedConcurrencyGate
         if (maxConcurrency <= 0)
             throw new ArgumentOutOfRangeException(nameof(maxConcurrency), maxConcurrency, "Must be positive.");
 
-        MaxConcurrency = maxConcurrency;
         _semaphore = new SemaphoreSlim(maxConcurrency, maxConcurrency);
     }
-
-    public int MaxConcurrency { get; }
 
     /// <summary>Highest number of calls ever observed executing inside <see cref="RunAsync{T}"/> concurrently.</summary>
     public int PeakObservedConcurrency => Volatile.Read(ref _peakObserved);

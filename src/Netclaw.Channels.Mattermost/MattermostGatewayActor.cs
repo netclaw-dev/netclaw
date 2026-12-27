@@ -33,30 +33,24 @@ public sealed class MattermostGatewayActor : ChannelGatewayActor<MattermostChann
                 return;
             }
 
-            var conversation = GetOrCreateConversation(message.ChannelId);
-
             Log.Debug("Routing Mattermost event {0} to conversation {1}", message.EventId.Value, message.ChannelId);
-            conversation.Forward(message);
+            ForwardToConversation(message.ChannelId, message);
         });
 
         Receive<MattermostGatewayInteraction>(interaction =>
         {
             ChannelTelemetry.For(ChannelType.Mattermost).RecordEventReceived("interaction");
 
-            var conversation = GetOrCreateConversation(interaction.ChannelId);
-
             Log.Debug("Routing Mattermost interaction to conversation {0}", interaction.ChannelId);
-            conversation.Forward(interaction);
+            ForwardToConversation(interaction.ChannelId, interaction);
         });
 
         Receive<StartMattermostProactiveThread>(message =>
         {
-            var conversation = GetOrCreateConversation(message.ChannelId);
-
             Log.Debug(
                 "Routing StartMattermostProactiveThread session={Session} channel={Channel} rootPost={RootPost}",
                 message.SessionId.Value, message.ChannelId.Value, message.RootPostId.Value);
-            conversation.Forward(message);
+            ForwardToConversation(message.ChannelId, message);
         });
     }
 
@@ -103,7 +97,6 @@ public sealed record MattermostGatewayDependencies(
     ISessionStorageResolver StorageResolver,
     string? ServerUrl = null,
     string? CallbackUrl = null,
-    MattermostUserId? BotUserId = null,
     string? BotUsername = null,
     IPromptInjectionDetector? PromptInjectionDetector = null,
     IThreadHistoryFetcher? ThreadHistoryFetcher = null,

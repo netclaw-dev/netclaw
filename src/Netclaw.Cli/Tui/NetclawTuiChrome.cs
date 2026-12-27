@@ -11,9 +11,9 @@ namespace Netclaw.Cli.Tui;
 
 internal static class NetclawTuiChrome
 {
-    internal static ILayoutNode BuildPageFrame(string title, ILayoutNode content, Color? borderColor = null)
+    internal static ILayoutNode BuildPageFrame(string title, ILayoutNode content)
         => Layouts.Vertical()
-            .WithChild(BuildPanel(title, content, borderColor ?? Color.Cyan).Fill());
+            .WithChild(BuildPanel(title, content, Color.Cyan).Fill());
 
     internal static PanelNode BuildPanel(string title, ILayoutNode content, Color borderColor)
         => new PanelNode()

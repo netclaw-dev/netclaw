@@ -26,15 +26,34 @@ public sealed class ToolAudienceProfilesDoctorCheckTests : IDisposable
     public void Dispose() => _dir.Dispose();
 
     [Fact]
-    public async Task MissingToolsSection_IsError()
+    public async Task MissingToolsSection_HasTheSameResultAsAnEmptySection()
     {
         WriteConfig(new { configVersion = 1 });
-        var check = new ToolAudienceProfilesDoctorCheck(_paths);
+        var missing = await new ToolAudienceProfilesDoctorCheck(_paths).RunAsync(TestContext.Current.CancellationToken);
+        WriteConfig("""{ "configVersion": 1, "Tools": {} }""");
+        var empty = await new ToolAudienceProfilesDoctorCheck(_paths).RunAsync(TestContext.Current.CancellationToken);
 
-        var result = await check.RunAsync(TestContext.Current.CancellationToken);
+        Assert.NotEqual(DoctorSeverity.Error, missing.Severity);
+        Assert.Equal(empty, missing);
+    }
+
+    [Theory]
+    [InlineData("Tools")]
+    [InlineData("tools")]
+    public async Task ToolsThatIsNotAnObject_IsError(string key)
+    {
+        WriteConfig($$"""{ "configVersion": 1, "{{key}}": "HostAllowed" }""");
+
+        var result = await new ToolAudienceProfilesDoctorCheck(_paths).RunAsync(TestContext.Current.CancellationToken);
 
         Assert.Equal(DoctorSeverity.Error, result.Severity);
-        Assert.Contains("Tools section is missing", result.Message);
+        Assert.Contains("Tools is not an object", result.Message, StringComparison.Ordinal);
+
+        // The message says that the daemon applies the posture defaults. Its binder must agree.
+        var ignored = ConfigFileHelper.LoadPolicyConfiguration(_paths);
+        WriteConfig(new { configVersion = 1 });
+        var absent = ConfigFileHelper.LoadPolicyConfiguration(_paths);
+        Assert.Equal(JsonSerializer.Serialize(absent.Tools), JsonSerializer.Serialize(ignored.Tools));
     }
 
     [Fact]

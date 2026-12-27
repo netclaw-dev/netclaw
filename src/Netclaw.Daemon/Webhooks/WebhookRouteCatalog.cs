@@ -52,18 +52,6 @@ public sealed class WebhookRouteCatalog
         return _routes.TryGetValue(routeName, out route!);
     }
 
-    public IReadOnlyCollection<RegisteredWebhookRoute> Routes
-    {
-        get
-        {
-            if (!_config.Enabled)
-                return [];
-
-            RefreshAllRoutes();
-            return _routes.Values.OrderBy(x => x.Name, StringComparer.OrdinalIgnoreCase).ToList();
-        }
-    }
-
     /// <summary>
     /// Returns per-state route tallies for stats reporting. Disabled routes sit on
     /// disk but are removed from the live catalog during refresh, so we enumerate
@@ -191,7 +179,7 @@ public sealed class WebhookRouteCatalog
             ?? throw new InvalidOperationException($"Webhook route '{routeName}' could not be parsed.");
 
         ValidateRoute(routeName, route);
-        return new RegisteredWebhookRoute(routeName, filePath, new DateTimeOffset(lastWriteUtc, TimeSpan.Zero), route);
+        return new RegisteredWebhookRoute(routeName, new DateTimeOffset(lastWriteUtc, TimeSpan.Zero), route);
     }
 
     private static void ValidateRoute(string routeName, WebhookRouteConfig route)

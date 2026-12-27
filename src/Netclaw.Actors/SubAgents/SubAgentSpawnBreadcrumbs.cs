@@ -52,22 +52,6 @@ internal static class SubAgentSpawnBreadcrumbs
                 agentName);
     }
 
-    public static void ChildSpawnFailed(ILogger? logger, ToolInvocationContext context, string agentName, SubAgentRunId runId, Exception ex)
-    {
-        using (BeginSessionScope(logger, context.SessionId))
-            logger?.LogError(
-                ex, "SubAgent [{AgentName}] failed to spawn child actor (runId={RunId})",
-                agentName, runId.Value);
-    }
-
-    public static void RunFailed(ILogger? logger, ToolInvocationContext context, string agentName, SubAgentRunId runId, Exception ex)
-    {
-        using (BeginSessionScope(logger, context.SessionId))
-            logger?.LogError(
-                ex, "SubAgent [{AgentName}] run failed (runId={RunId})",
-                agentName, runId.Value);
-    }
-
     public static void SpawnRefused(ILogger? logger, ToolInvocationContext context, string agentName, TrustAudience audience, bool subsystemEnabled)
     {
         using (BeginSessionScope(logger, context.SessionId))

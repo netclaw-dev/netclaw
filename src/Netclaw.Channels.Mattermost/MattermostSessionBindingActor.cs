@@ -125,7 +125,6 @@ internal sealed class MattermostSessionBindingActor : ChannelSessionBindingActor
     protected override void BeforeDrain() => StopTypingPulses();
     protected override void BeforePipelineReinitialize() => StopTypingPulses();
     protected override TimeSpan InitializationTimeout => TimeSpan.FromSeconds(15);
-    protected override void PersistCursor(CursorAdvanced value, Action<CursorAdvanced> apply) => Persist(value, apply);
 
     protected override MattermostPostId ParsePromptId(string value) => new(value);
     protected override string FormatPromptId(MattermostPostId value) => value.Value;

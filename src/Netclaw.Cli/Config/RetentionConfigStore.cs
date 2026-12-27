@@ -94,18 +94,16 @@ internal static class RetentionConfigStore
     // because a blank or null value is still a key the daemon loads.
     private static string PathToWrite(Dictionary<string, object> existing, IConfiguration configuration, RetentionSetting setting)
     {
-        var nested = ConfigFileHelper.ResolveExistingKeyPath(existing, setting.FilePath);
-        if (ConfigFileHelper.TryGetPathValue(existing, nested, out _))
-            return nested;
+        if (ConfigFileHelper.PathPresent(existing, setting.FilePath))
+            return setting.FilePath;
 
-        var flat = existing.Keys.FirstOrDefault(key => string.Equals(key, setting.ConfigKey, StringComparison.OrdinalIgnoreCase));
-        if (flat is not null)
-            return flat;
+        if (existing.ContainsKey(setting.ConfigKey))
+            return setting.ConfigKey;
 
         if (HasKey(configuration, setting.ConfigKey))
             throw new InvalidOperationException($"{setting.ConfigKey} is set in a spelling this command cannot edit. Edit netclaw.json by hand.");
 
-        return nested;
+        return setting.FilePath;
     }
 
     /// <summary>"keep 14 days", "keep 1 day", or "keep forever".</summary>

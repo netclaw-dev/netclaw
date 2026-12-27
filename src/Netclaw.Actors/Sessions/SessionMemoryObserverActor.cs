@@ -383,19 +383,11 @@ public sealed class SessionMemoryObserverActor : ReceivePersistentActor
                         parseResult.Preview);
                     break;
             }
-            var proposals = parseResult.Proposals;
-            var newAnchors = proposals
-                .Where(p => p.Anchor is not null)
-                .Select(p => p.Anchor!.CanonicalName)
-                .Where(a => !string.IsNullOrWhiteSpace(a))
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .ToArray();
 
             self.Tell(new DistillationRunCompleted(
                 runId,
                 contentVersion,
-                proposals,
-                newAnchors,
+                parseResult.Proposals,
                 inputTokens,
                 outputTokens,
                 null));
@@ -405,7 +397,6 @@ public sealed class SessionMemoryObserverActor : ReceivePersistentActor
             self.Tell(new DistillationRunCompleted(
                 runId,
                 contentVersion,
-                [],
                 [],
                 inputTokens,
                 outputTokens,
@@ -761,7 +752,6 @@ public sealed class SessionMemoryObserverActor : ReceivePersistentActor
         long RunId,
         long ContentVersion,
         IReadOnlyList<MemoryProposal> Proposals,
-        IReadOnlyList<string> Anchors,
         long? InputTokens,
         long? OutputTokens,
         string? FailureReason) : INotInfluenceReceiveTimeout, INoSerializationVerificationNeeded;

@@ -56,7 +56,6 @@ internal sealed class DeliveryRetryHandler
 
     public TurnNumber? EligibleTurnNumber => _eligibleTurnNumber;
     public int RetryCount => _retryCount;
-    public bool ChainActive => _chainActive;
 
     /// <summary>
     /// Clear all delivery retry state. Called at the start of a new user turn

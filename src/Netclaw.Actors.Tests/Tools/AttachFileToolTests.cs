@@ -193,7 +193,7 @@ public class AttachFileToolTests : IDisposable
 
         await _tool.ExecuteAsync(args, context, CancellationToken.None);
 
-        var attachment = Assert.Single(context.FileAttachments);
+        var attachment = Assert.Single(context.Outputs.FileAttachments);
         Assert.Equal(filePath, attachment.FilePath);
         Assert.Equal("chart.png", attachment.FileName);
         Assert.Equal("image/png", attachment.MimeType.Value);
@@ -208,7 +208,7 @@ public class AttachFileToolTests : IDisposable
         var result = await _tool.ExecuteAsync(args, context, CancellationToken.None);
 
         Assert.Contains("Error", result);
-        Assert.Empty(context.FileAttachments);
+        Assert.Empty(context.Outputs.FileAttachments);
     }
 
     [Fact]
@@ -236,7 +236,7 @@ public class AttachFileToolTests : IDisposable
 
             Assert.Contains("Error", result);
             Assert.Contains("configured roots", result, StringComparison.OrdinalIgnoreCase);
-            Assert.Empty(context.FileAttachments);
+            Assert.Empty(context.Outputs.FileAttachments);
         }
         finally
         {
@@ -272,7 +272,7 @@ public class AttachFileToolTests : IDisposable
             // The shared path decision rejects linked paths outright (#1724).
             Assert.Contains("Error", result);
             Assert.Contains("symlinked paths", result, StringComparison.OrdinalIgnoreCase);
-            Assert.Empty(context.FileAttachments);
+            Assert.Empty(context.Outputs.FileAttachments);
         }
         catch (UnauthorizedAccessException)
         {
@@ -312,7 +312,7 @@ public class AttachFileToolTests : IDisposable
         Assert.Contains("File attached", result);
         Assert.Contains("copied into current session", result, StringComparison.OrdinalIgnoreCase);
 
-        var attachment = Assert.Single(context.FileAttachments);
+        var attachment = Assert.Single(context.Outputs.FileAttachments);
         Assert.StartsWith(Path.Combine(currentSessionDir, "attachments"), attachment.FilePath, StringComparison.OrdinalIgnoreCase);
         Assert.True(File.Exists(attachment.FilePath));
         Assert.Equal("Copied Report.png", attachment.FileName);
@@ -355,7 +355,7 @@ public class AttachFileToolTests : IDisposable
 
         Assert.Equal(before, Directory.GetFiles(outside, "*", SearchOption.AllDirectories));
         Assert.Equal(ToolInvocationOutcomeCategory.AccessDenied, context.Receipt?.Category);
-        Assert.Empty(context.FileAttachments);
+        Assert.Empty(context.Outputs.FileAttachments);
         Assert.Equal("source marker", await File.ReadAllTextAsync(source, TestContext.Current.CancellationToken));
         if (boundary != "attachments")
             Assert.False(Directory.Exists(attachments));
@@ -376,7 +376,7 @@ public class AttachFileToolTests : IDisposable
         await _tool.ExecuteAsync(ToolInput.Create("Path", source, "DisplayName", "Report.txt"), context,
             TestContext.Current.CancellationToken);
 
-        var attachment = Assert.Single(context.FileAttachments);
+        var attachment = Assert.Single(context.Outputs.FileAttachments);
         Assert.Equal(Path.Combine(attachments, "report-1.txt"), attachment.FilePath);
         Assert.Equal("Report.txt", attachment.FileName);
         Assert.Equal("text/plain", attachment.MimeType.Value);
@@ -384,7 +384,7 @@ public class AttachFileToolTests : IDisposable
         Assert.Equal("previous report", await File.ReadAllTextAsync(previous, TestContext.Current.CancellationToken));
         var direct = TestToolExecutionContext.CreateBound("current", session, TrustAudience.Personal);
         await _tool.ExecuteAsync(ToolInput.Create("Path", attachment.FilePath), direct, TestContext.Current.CancellationToken);
-        Assert.Equal(attachment.FilePath, Assert.Single(direct.FileAttachments).FilePath);
+        Assert.Equal(attachment.FilePath, Assert.Single(direct.Outputs.FileAttachments).FilePath);
         Assert.Equal(2, Directory.GetFiles(attachments).Length);
     }
 
@@ -406,7 +406,7 @@ public class AttachFileToolTests : IDisposable
         await tool.ExecuteAsync(ToolInput.Create("Path", source), context, TestContext.Current.CancellationToken);
 
         Assert.Equal(ToolInvocationOutcomeCategory.Success, context.Receipt?.Category);
-        var copy = Assert.Single(context.FileAttachments).FilePath;
+        var copy = Assert.Single(context.Outputs.FileAttachments).FilePath;
         Assert.Equal("report", await File.ReadAllTextAsync(copy, TestContext.Current.CancellationToken));
         var write = TestToolExecutionContext.CreateBound("current", session, audience);
         await new FileWriteTool(config, new NetclawPaths(_dir.Path), new ToolPathPolicy([])).ExecuteAsync(
@@ -445,7 +445,7 @@ public class AttachFileToolTests : IDisposable
 
         Assert.StartsWith("Error:", result);
         Assert.Equal(ToolInvocationOutcomeCategory.AccessDenied, context.Receipt?.Category);
-        Assert.Empty(context.FileAttachments);
+        Assert.Empty(context.Outputs.FileAttachments);
         Assert.False(File.Exists(suffix));
         Assert.Equal("source marker", await File.ReadAllTextAsync(source, TestContext.Current.CancellationToken));
         if (boundary == "protected-suffix")
@@ -493,7 +493,7 @@ public class AttachFileToolTests : IDisposable
         var result = await _tool.ExecuteAsync(args, context, CancellationToken.None);
 
         Assert.Contains("Public trust context may only access files inside the current session directory", result);
-        Assert.Empty(context.FileAttachments);
+        Assert.Empty(context.Outputs.FileAttachments);
     }
 
     [Fact]
@@ -526,7 +526,7 @@ public class AttachFileToolTests : IDisposable
 
             Assert.Contains("Error", result);
             Assert.Contains("session", result, StringComparison.OrdinalIgnoreCase);
-            Assert.Empty(context.FileAttachments);
+            Assert.Empty(context.Outputs.FileAttachments);
         }
         catch (UnauthorizedAccessException)
         {

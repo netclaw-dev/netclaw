@@ -35,7 +35,6 @@ internal static class LlmSessionTestExtensions
             sp.GetService<IReadOnlyList<IContextLayerProvider>>() ?? Array.Empty<IContextLayerProvider>(),
             sp.GetRequiredService<IWorkingContextSnapshotProvider>(),
             sp.GetRequiredService<TimeProvider>(),
-            sp.GetRequiredService<NetclawPaths>(),
             sp.GetRequiredService<ISessionStorageResolver>()));
 
         services.TryAddSingleton(sp => new SessionMemoryServices(

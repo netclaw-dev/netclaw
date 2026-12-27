@@ -359,7 +359,6 @@ public enum ReminderWriteMode
 
 public enum ReminderSaveError
 {
-    None,
     Conflict,
     NotFound,
     Validation,
@@ -469,33 +468,64 @@ public static partial class ReminderProtocol
 
     // ===== Responses =====
 
-    public sealed record ReminderSavedResponse(
-        ReminderId Id,
-        string Title,
-        bool Success,
-        DateTimeOffset? NextFire,
-        ReminderSaveError Error = ReminderSaveError.None,
-        string? ErrorMessage = null) : IReminderResponse, INoSerializationVerificationNeeded;
+    /// <summary>The reply to <see cref="SaveReminderCommand"/>.</summary>
+    public closed record ReminderSavedResponse(ReminderId Id, string Title) : IReminderResponse, INoSerializationVerificationNeeded
+    {
+        /// <summary>The manager stored the definition. <paramref name="NextFire"/> is null when the reminder is disabled.</summary>
+        public sealed record Saved(ReminderId Id, string Title, DateTimeOffset? NextFire) : ReminderSavedResponse(Id, Title);
 
-    /// <param name="Id">The reminder id.</param>
-    /// <param name="Found">False for an unknown id and for an id outside the caller's audience.</param>
-    /// <param name="AlreadyEnded">Set when the id is an ended one-shot in the caller's audience. Nothing changed.</param>
-    /// <param name="ErrorMessage">Set when the cancel could not finish. The reminder is unchanged.</param>
-    /// <param name="Deleted">True when this cancel ended a one-shot. False when it disabled a recurring reminder.</param>
-    public sealed record ReminderCancelledResponse(
-        ReminderId Id,
-        bool Found,
-        ReminderEndedInfo? AlreadyEnded = null,
-        string? ErrorMessage = null,
-        bool Deleted = false) : IReminderResponse, INoSerializationVerificationNeeded;
+        /// <summary>The manager did not store the definition.</summary>
+        public sealed record Rejected(ReminderId Id, string Title, ReminderSaveError Error, string Reason) : ReminderSavedResponse(Id, Title);
+    }
+
+    /// <summary>The reply to <see cref="CancelReminderCommand"/>.</summary>
+    public closed record ReminderCancelledResponse(ReminderId Id) : IReminderResponse, INoSerializationVerificationNeeded
+    {
+        /// <summary>No reminder that the caller can see has this id. This is the reply for an unknown id and for
+        /// an id outside the caller's audience, so the reply does not disclose that the reminder exists.</summary>
+        public sealed record NotFound(ReminderId Id) : ReminderCancelledResponse(Id);
+
+        /// <summary>The id is an ended one-shot in the caller's audience. The cancel did not change its outcome.</summary>
+        public sealed record AlreadyEnded(ReminderId Id, ReminderEndedInfo Ended) : ReminderCancelledResponse(Id);
+
+        /// <summary>The cancel disabled a recurring reminder. The definition and the history stay.</summary>
+        public sealed record Disabled(ReminderId Id) : ReminderCancelledResponse(Id);
+
+        /// <summary>The cancel ended a one-shot and deleted its definition.</summary>
+        public sealed record Deleted(ReminderId Id) : ReminderCancelledResponse(Id);
+
+        /// <summary>The cancel could not finish. The reminder did not change.</summary>
+        public sealed record NotCancelled(ReminderId Id, string Reason) : ReminderCancelledResponse(Id);
+    }
+
     public sealed record ReminderDeletedResponse(ReminderId Id, bool Found) : IReminderResponse, INoSerializationVerificationNeeded;
 
-    public sealed record ReminderStateResponse(
-        ReminderId Id,
-        bool Found,
-        bool Enabled,
-        DateTimeOffset? NextFire = null,
-        string? ErrorMessage = null) : IReminderResponse, INoSerializationVerificationNeeded;
+    /// <summary>The reply to <see cref="DisableReminderCommand"/>.</summary>
+    public closed record DisableReminderResponse(ReminderId Id) : IReminderResponse, INoSerializationVerificationNeeded
+    {
+        /// <summary>The reminder is disabled. This is also the reply for a reminder that was already disabled.</summary>
+        public sealed record Disabled(ReminderId Id) : DisableReminderResponse(Id);
+
+        /// <summary>No definition has this id. <paramref name="Reason"/> says that the id is unknown, or
+        /// that it is an ended one-shot.</summary>
+        public sealed record NotFound(ReminderId Id, string Reason) : DisableReminderResponse(Id);
+    }
+
+    /// <summary>The reply to <see cref="EnableReminderCommand"/>.</summary>
+    public closed record EnableReminderResponse(ReminderId Id) : IReminderResponse, INoSerializationVerificationNeeded
+    {
+        /// <summary>The manager scheduled the reminder and stored it as enabled.</summary>
+        public sealed record Enabled(ReminderId Id, DateTimeOffset? NextFire) : EnableReminderResponse(Id);
+
+        /// <summary>No definition has this id. <paramref name="Reason"/> says that the id is unknown, or
+        /// that it is an ended one-shot.</summary>
+        public sealed record NotFound(ReminderId Id, string Reason) : EnableReminderResponse(Id);
+
+        /// <summary>The manager did not schedule the reminder, and the reminder did not change.
+        /// <paramref name="StillEnabled"/> is the enabled flag from before the command. A true value is not
+        /// a success: the reminder has its old schedule state.</summary>
+        public sealed record NotScheduled(ReminderId Id, bool StillEnabled, string Reason) : EnableReminderResponse(Id);
+    }
 
     public sealed record ReminderListResponse(IReadOnlyList<ReminderInfo> Reminders) : IReminderResponse, INoSerializationVerificationNeeded;
     public sealed record GetReminderResponse(ReminderInfo? Reminder, ReminderEndedInfo? Ended = null) : IReminderResponse, INoSerializationVerificationNeeded;
@@ -586,9 +616,19 @@ public sealed record ReminderInfo(
 internal sealed record ReminderExecutionCompleted(
     Guid ExecutionId,
     ReminderId Id,
-    bool Success,
-    HistoryRecord History,
-    string? ErrorMessage = null) : INoSerializationVerificationNeeded;
+    ReminderRunOutcome Outcome,
+    DateTimeOffset FiredAt,
+    long DurationMs,
+    string SessionId) : INoSerializationVerificationNeeded
+{
+    /// <summary>The history row of the run. It comes from <see cref="Outcome"/>, so the two cannot disagree.</summary>
+    public HistoryRecord History => Outcome switch
+    {
+        ReminderRunOutcome.Succeeded => new HistoryRecord(FiredAt, Success: true, DurationMs, SessionId, ErrorMessage: null),
+        ReminderRunOutcome.Denied denied => new HistoryRecord(FiredAt, Success: false, DurationMs, SessionId, denied.Reason, ToolDenied: true),
+        ReminderRunOutcome.Failed failed => new HistoryRecord(FiredAt, Success: false, DurationMs, SessionId, failed.Reason),
+    };
+}
 
 internal sealed record ReminderExecutionAccepted(Guid ExecutionId) : INoSerializationVerificationNeeded;
 

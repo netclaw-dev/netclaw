@@ -4,6 +4,7 @@
 // </copyright>
 // -----------------------------------------------------------------------
 
+using Netclaw.Actors.Protocol;
 using Netclaw.Actors.Sessions;
 using Netclaw.Tools;
 using Xunit;
@@ -42,6 +43,7 @@ public sealed class AuthorizationAttemptIdTests
     {
         var legacy = new ToolApprovalRequested
         {
+            SessionId = new SessionId("test-channel/attempt-id"),
             CallId = "legacy-call",
             ToolName = "shell_execute"
         };
@@ -60,6 +62,7 @@ public sealed class AuthorizationAttemptIdTests
     {
         var pending = new ToolApprovalRequested
         {
+            SessionId = new SessionId("test-channel/attempt-id"),
             CallId = "malformed-call",
             ToolName = "shell_execute",
             AuthorizationAttemptId = malformedValue
@@ -77,6 +80,7 @@ public sealed class AuthorizationAttemptIdTests
         var expected = AuthorizationAttemptId.New();
         var current = new ToolApprovalRequested
         {
+            SessionId = new SessionId("test-channel/attempt-id"),
             CallId = "current-call",
             ToolName = "shell_execute",
             AuthorizationAttemptId = expected.Value

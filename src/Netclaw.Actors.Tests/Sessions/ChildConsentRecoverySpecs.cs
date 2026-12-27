@@ -535,43 +535,6 @@ public sealed class ChildConsentRestartResumeSpecs(ITestOutputHelper output) : C
         }
     }
 
-    /// <summary>
-    /// Round 6, N3. A restart message finds a pending input whose authority record is damaged. The session answers
-    /// with a CommandNack and does not throw. The spec covers an idle session, where the damaged input is the first
-    /// input that the restart message resumes. In Processing, the restart message resumes no leading inputs, so it
-    /// sends no nack (#2576). RestartSlashResumeQueueTests covers that path.
-    /// </summary>
-    [Fact]
-    public async Task A_restart_message_with_a_damaged_pending_input_gets_a_nack()
-    {
-        // Arrange: the journal stores Alice's input with a damaged authority record. The daemon drains for a restart.
-        var sessionId = new SessionId("consent/restart-damaged-input-ready");
-        var journal = await JournalAsync();
-        ScriptParent();
-        ScriptChildren();
-        await JoinAsync(sessionId);
-        var busy = NewGate();
-
-        try
-        {
-            journal.DamageNextAdmission(admitted => admitted.UserMessage.Content == AliceText);
-            await StartBusyAliceTurnAsync(sessionId, busy);
-            await journal.AdmissionDamaged.Task.WaitAsync(Deadline, Cancellation);
-            var reminder = await DrainAsync(sessionId);
-            await JoinAsync(sessionId);
-
-            // Act
-            var reply = await SendRestartReminderAsync(sessionId, reminder);
-
-            // Assert
-            Assert.IsType<CommandNack>(reply);
-        }
-        finally
-        {
-            busy.TrySetResult();
-        }
-    }
-
     private static InputAdmitted AdmittedText(AcceptanceFault journal, string text)
         => Assert.Single(journal.Committed.OfType<InputAdmitted>(), admitted => admitted.UserMessage.Content == text);
 

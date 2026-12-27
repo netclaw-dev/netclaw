@@ -20,10 +20,6 @@ internal static class SessionMediaStore
     private static readonly IImageNormalizer ImageNormalizer = new SkiaImageNormalizer();
     private static readonly ImageNormalizationOptions ImageOptions = new();
 
-
-    public static bool TryGetMediaModality(string? mimeType, out MediaModality modality)
-        => TryGetMediaModality(new MimeType(mimeType), out modality);
-
     public static bool TryGetMediaModality(MimeType mimeType, out MediaModality modality)
     {
         switch (MimeTypeCatalog.GetMediaKind(mimeType))

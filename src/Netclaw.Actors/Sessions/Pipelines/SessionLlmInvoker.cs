@@ -151,8 +151,6 @@ internal static class SessionLlmInvoker
         return new LlmResponseReceived
         {
             Response = result.Response,
-            StreamedText = result.Diagnostics.TextDeltaCount > 1,
-            StreamedThinking = result.Diagnostics.ThinkingDeltaCount > 1,
             CallId = callId
         };
     }

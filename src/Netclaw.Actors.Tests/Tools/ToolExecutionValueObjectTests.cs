@@ -101,24 +101,13 @@ public sealed class ToolExecutionValueObjectTests
     }
 
     [Fact]
-    public void Output_views_are_not_mutable_backing_lists_and_forks_share_only_the_callback()
+    public void Output_views_are_not_mutable_backing_lists_and_forks_share_no_outputs()
     {
-        var notifications = new List<SubAgentNotificationInfo>();
-        var outputs = new ToolExecutionOutputs(notifications.Add);
+        var outputs = new ToolExecutionOutputs();
         outputs.AddFileAttachment("/tmp/one.txt", "one.txt", new MimeType("text/plain"));
         var fork = outputs.Fork();
-        var notification = new SubAgentNotificationInfo
-        {
-            RunId = new SubAgentRunId("run-1"),
-            AgentName = "reviewer",
-            IsStarted = true,
-        };
-
-        fork.ReportSubAgentActivity(notification);
-
         Assert.IsNotType<List<FileAttachmentInfo>>(outputs.FileAttachments);
         Assert.Empty(fork.FileAttachments);
-        Assert.Equal([notification], notifications);
     }
 
     [Fact]

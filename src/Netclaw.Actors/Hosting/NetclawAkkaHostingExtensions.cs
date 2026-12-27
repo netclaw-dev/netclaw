@@ -169,11 +169,6 @@ public static class NetclawAkkaHostingExtensions
     }
 
     public static AkkaConfigurationBuilder WithBackgroundJobManager(
-        this AkkaConfigurationBuilder builder)
-        => builder.WithBackgroundJobManager(
-            ShellExecutionEnvironment.CreateBash(ShellPlatform.Linux));
-
-    public static AkkaConfigurationBuilder WithBackgroundJobManager(
         this AkkaConfigurationBuilder builder,
         ShellExecutionEnvironment environment)
     {

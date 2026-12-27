@@ -59,7 +59,6 @@ internal sealed class RetentionConfigViewModel : ReactiveViewModel
     }
 
     internal Action<string>? RouteRequested { get; set; }
-    internal bool ShutdownRequestedForTest { get; private set; }
 
     public IReadOnlyList<RetentionRow> Rows { get; }
     public ReactiveProperty<int> SelectedRow { get; }
@@ -168,7 +167,6 @@ internal sealed class RetentionConfigViewModel : ReactiveViewModel
 
     public void RequestQuit()
     {
-        ShutdownRequestedForTest = true;
         Shutdown();
     }
 

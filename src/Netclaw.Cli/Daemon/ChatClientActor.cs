@@ -288,7 +288,7 @@ internal sealed class ChatClientActor : ReceiveActor, IWithTimers
                     var delay = delays[Math.Min(index, delays.Length - 1)];
                     Enter(new Retrying(pending with { Attempt = attempt }));
                     Timers.StartSingleTimer(RetryKey, new Retry(), delay);
-                    Publish(DaemonConnectionState.Reconnecting, $"Retry {attempt} in {delay.TotalSeconds:0}s: {error.Message}", attempt, limit);
+                    Publish(DaemonConnectionState.Reconnecting, $"Retry {attempt} in {delay.TotalSeconds:0}s: {error.Message}");
                     return;
                 }
             }
@@ -421,8 +421,8 @@ internal sealed class ChatClientActor : ReceiveActor, IWithTimers
         if (_close is Closing closing) closing.Reply.TrySetResult(receipt);
         _close = new Closed(receipt);
     }
-    private void Publish(DaemonConnectionState state, string message, int? attempt = null, int? limit = null)
-        => _events.TryWrite(new ConnectionChanged(new DaemonConnectionEvent(state, _endpoint, message, attempt, limit) { SessionId = _session.Attachment.Id?.Value }));
+    private void Publish(DaemonConnectionState state, string message)
+        => _events.TryWrite(new ConnectionChanged(new DaemonConnectionEvent(state, message) { SessionId = _session.Attachment.Id?.Value }));
     protected override void PostStop()
     {
         FinishClose();

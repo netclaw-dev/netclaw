@@ -33,8 +33,6 @@ namespace Netclaw.Actors.Tests.SubAgents;
 
 public class SubAgentActorTests : SubAgentActorTestBase
 {
-    private const string ApprovalProbeToolName = "approval_probe";
-
     private static FunctionCallContent CreateToolCall(string callId, string name)
         => CreateToolCall(callId, name, new Dictionary<string, object?>());
 
@@ -472,11 +470,11 @@ public class SubAgentActorTests : SubAgentActorTestBase
         var firstTool = new FakeNetclawTool(
             "load_first_image",
             "first image loaded",
-            onExecute: context => context.AddModelInputFile(firstImagePath, "first.png", "image/png"));
+            onExecute: context => context.Outputs.AddModelInputFile(firstImagePath, "first.png", new Netclaw.Media.MimeType("image/png")));
         var secondTool = new FakeNetclawTool(
             "load_second_image",
             "second image loaded",
-            onExecute: context => context.AddModelInputFile(secondImagePath, "second.png", "image/png"));
+            onExecute: context => context.Outputs.AddModelInputFile(secondImagePath, "second.png", new Netclaw.Media.MimeType("image/png")));
         var fakeClient = new FakeChatClient
         {
             ToolCallsOnFirstCall =

@@ -34,7 +34,7 @@ public static class LegacyCoordinationReplay
         };
     }
 
-    public static ISessionEvent? GetCoreEvent(SessionState state, LegacyCoordinationEvent evt)
+    public static SessionEvent? GetCoreEvent(SessionState state, LegacyCoordinationEvent evt)
         => evt.LegacyPayload switch
         {
             Proto.InputClosedProto input => NetclawProtoMapper.FromProto(input),

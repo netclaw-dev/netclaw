@@ -6,6 +6,7 @@
 using System.Text.Json.Nodes;
 using System.Text.Json;
 using Json.Schema;
+using Microsoft.Extensions.Configuration;
 using Netclaw.Cli.Config;
 using Netclaw.Cli.Daemon;
 using Netclaw.Cli.Json;
@@ -37,7 +38,7 @@ public sealed class DoctorFixService
         _systemdEnabled = systemdEnabled;
     }
 
-    public Task<DoctorFixPlan> BuildPlanAsync(CancellationToken cancellationToken = default)
+    public Task<DoctorFixPlan> BuildPlanAsync()
     {
         var fixes = new List<DoctorFileFix>();
 
@@ -48,99 +49,147 @@ public sealed class DoctorFixService
         TryAddToolApprovalHygieneFix(fixes);
 
         if (!File.Exists(_paths.NetclawConfigPath))
-            return Task.FromResult(new DoctorFixPlan(fixes));
+            return Task.FromResult(new DoctorFixPlan(fixes, []));
 
         string original;
         JsonObject? obj;
+        (JsonSchema Schema, JsonObject Json)? schema;
+        bool spellingChanged;
+        // The daemon's view of the file. A fix that adds a missing setting asks this view, because the setting
+        // can have another form in the file, such as "AllowedChannelIds:0" or "Otlp:Endpoint".
+        IConfiguration loadedConfig;
+        var appliedFixes = new List<ConfigFixStep>();
         try
         {
             original = File.ReadAllText(_paths.NetclawConfigPath);
-            obj = JsonNode.Parse(original) as JsonObject;
-            // JsonObject finds a duplicate key on its first lookup, not at parse: look now, inside the try.
-            _ = obj?.ContainsKey("configVersion");
+            loadedConfig = ConfigJson.Load(original);
+            var joined = ConfigJson.Parse(original);
+            schema = LoadSchema(joined);
+            if (schema is { } loaded)
+                SchemaFixResolver.RestoreDeclaredKeys(loaded.Json, joined);
+
+            // From here on a lookup respects letter case, like the schema.
+            obj = JsonNode.Parse(joined.ToJsonString()) as JsonObject;
+            spellingChanged = !JsonNode.DeepEquals(JsonNode.Parse(original), obj);
         }
         catch
         {
-            return Task.FromResult(new DoctorFixPlan(fixes));
+            return Task.FromResult(new DoctorFixPlan(fixes, []));
         }
 
         if (obj is null)
-            return Task.FromResult(new DoctorFixPlan(fixes));
+            return Task.FromResult(new DoctorFixPlan(fixes, []));
 
-        var appliedFixes = new List<string>();
-
-        if (obj["Models"] is JsonObject modelsNode)
+        // Each fix starts from the result of the one before. The daemon must be able to load the result, so a fix
+        // that would write a setting beside the same setting in colon form stays out. The other fixes still apply.
+        var notApplied = new List<string>();
+        void Apply(ConfigFixStep step, Func<JsonObject, bool> fix)
         {
-            var models = JsonSerializer.Deserialize<Dictionary<string, object>>(modelsNode.ToJsonString())!;
-            if (ModelEntryWriter.MigrateLegacy(models))
+            var candidate = obj.DeepClone().AsObject();
+            try
             {
-                obj["Models"] = JsonNode.Parse(JsonSerializer.Serialize(models, JsonDefaults.ConfigFile));
-                appliedFixes.Add("named model definitions");
+                if (!fix(candidate))
+                    return;
+                ConfigJson.RequireLoads(candidate.ToJsonString(), Path.GetFileName(_paths.NetclawConfigPath));
             }
+            catch (ConfigWriteRefusedException ex)
+            {
+                notApplied.Add($"{step.Name}: {ex.Message}");
+                return;
+            }
+
+            obj = candidate;
+            appliedFixes.Add(step);
         }
+
+        Apply(new ConfigFixStep.NamedModelDefinitions(), static config =>
+        {
+            if (config["Models"] is not JsonObject modelsNode)
+                return false;
+
+            var models = ConfigFileHelper.ParseObject(modelsNode.ToJsonString());
+            if (!ModelEntryWriter.IsLegacy(models))
+                return false;
+
+            // The migration reads the nested form only. First, because it fails on a role that has a part in colon form.
+            ConfigFileHelper.RequireNoColonKey(JsonSerializer.SerializeToElement(config), "netclaw.json", ["Models"], insideValue: true);
+            ModelEntryWriter.MigrateLegacy(models);
+            config["Models"] = JsonNode.Parse(JsonSerializer.Serialize(models, JsonDefaults.ConfigFile));
+            return true;
+        });
 
         // --- Manual fixes (not derivable from schema alone) ---
 
-        if (TryDeleteDefaultAllowedToolsCopies(obj))
-            appliedFixes.Add(LegacyAllowedToolsFixName);
-
-        if (TryRemoveRetiredOAuthExpiryKeys(obj))
-            appliedFixes.Add(RetiredOAuthExpiryFixName);
-
-        if (obj["configVersion"] is null)
+        Apply(new ConfigFixStep.CopiedAllowedTools(), TryDeleteDefaultAllowedToolsCopies);
+        Apply(new ConfigFixStep.RetiredOAuthExpiry(), TryRemoveRetiredOAuthExpiryKeys);
+        Apply(new ConfigFixStep.Edit("configVersion"), static config =>
         {
-            obj["configVersion"] = EmbeddedSchemaLoader.CurrentSchemaVersion;
-            appliedFixes.Add("configVersion");
-        }
+            if (config["configVersion"] is not null)
+                return false;
 
-        if (obj["Slack"] is JsonObject slack && DoctorJsonConfigReader.ReadBool(slack, "Enabled"))
+            config["configVersion"] = EmbeddedSchemaLoader.CurrentSchemaVersion;
+            return true;
+        });
+
+        Apply(new ConfigFixStep.Edit("Slack ACL defaults"), config =>
         {
-            var hasAllowedChannels = slack["AllowedChannelIds"] is JsonArray { Count: > 0 };
-            var hasDefaultChannel = !string.IsNullOrWhiteSpace(slack["DefaultChannelId"]?.GetValue<string>())
-                                    || !string.IsNullOrWhiteSpace(slack["DefaultChannelName"]?.GetValue<string>());
-
-            if (!hasAllowedChannels && !hasDefaultChannel)
+            if (config["Slack"] is not JsonObject slack
+                || !DoctorJsonConfigReader.ReadBool(slack, "Enabled")
+                || loadedConfig.GetSection("Slack:AllowedChannelIds").GetChildren().Any()
+                || !string.IsNullOrWhiteSpace(loadedConfig["Slack:DefaultChannelId"])
+                || !string.IsNullOrWhiteSpace(loadedConfig["Slack:DefaultChannelName"]))
             {
-                slack["AllowedChannelIds"] = new JsonArray();
-                appliedFixes.Add("Slack ACL defaults");
+                return false;
             }
-        }
 
-        if (obj["Telemetry"] is JsonObject telemetry && DoctorJsonConfigReader.ReadBool(telemetry, "Enabled"))
+            slack["AllowedChannelIds"] = new JsonArray();
+            return true;
+        });
+
+        Apply(new ConfigFixStep.Edit("telemetry endpoint"), config =>
         {
+            if (config["Telemetry"] is not JsonObject telemetry
+                || !DoctorJsonConfigReader.ReadBool(telemetry, "Enabled")
+                || !string.IsNullOrWhiteSpace(loadedConfig["Telemetry:Otlp:Endpoint"]))
+            {
+                return false;
+            }
+
             telemetry["Otlp"] ??= new JsonObject();
-            if (telemetry["Otlp"] is JsonObject otlp
-                && string.IsNullOrWhiteSpace(otlp["Endpoint"]?.GetValue<string>()))
-            {
-                otlp["Endpoint"] = "http://127.0.0.1:4317";
-                appliedFixes.Add("telemetry endpoint");
-            }
-        }
+            if (telemetry["Otlp"] is not JsonObject otlp)
+                return false;
+
+            otlp["Endpoint"] = "http://127.0.0.1:4317";
+            return true;
+        });
 
         // Webhook format auto-detection
-        foreach (var wh in NotificationWebhookSecretsMigration.Entries(obj))
+        for (var i = 0; i < NotificationWebhookSecretsMigration.Entries(obj).Count(); i++)
         {
-            var url = wh["Url"]?.GetValue<string>();
-            if (string.IsNullOrWhiteSpace(url))
-                continue;
-
-            if (WebhookFormatDetection.InferFromUrl(url) != WebhookFormat.Slack)
-                continue;
-
-            var existing = wh["Format"]?.GetValue<string>();
-            if (existing is null || existing.Equals(nameof(WebhookFormat.Generic), StringComparison.OrdinalIgnoreCase))
-            {
-                wh["Format"] = nameof(WebhookFormat.Slack);
-                appliedFixes.Add("webhook format");
-            }
+            var index = i;
+            Apply(new ConfigFixStep.Edit("webhook format"), config => TrySetSlackWebhookFormat(NotificationWebhookSecretsMigration.Entries(config).ElementAt(index)));
         }
 
         // After the format fix above, which reads the URL from the list shape.
-        if (NotificationWebhookSecretsMigration.ConvertToKeyed(obj).Count > 0)
-            appliedFixes.Add(NotificationWebhookSecretsFixName);
+        Apply(new ConfigFixStep.NotificationWebhookSecrets(), config =>
+        {
+            var before = JsonSerializer.SerializeToElement(config);
+            if (NotificationWebhookSecretsMigration.ConvertToKeyed(config).Count == 0)
+                return false;
+
+            // "Webhooks:0:Headers:Authorization" belongs to the list item 0, and the fix gives that item a name.
+            ConfigFileHelper.RequireNoColonKey(before, "netclaw.json", ["Notifications", "Webhooks"], insideValue: true);
+            NotificationWebhookSecretsMigration.RequireKeyedSecrets(_paths);
+            return true;
+        });
 
         // --- Schema-driven fixes ---
-        TryApplySchemaFixes(obj, appliedFixes);
+        if (schema is var (jsonSchema, json) && SchemaFixResolver.TryApplySchemaFixes(jsonSchema, json, obj, out var schemaFixes))
+            appliedFixes.AddRange(schemaFixes);
+
+        // The daemon and the schema check accept each spelling, so letter case alone is no reason to rewrite the file.
+        if (spellingChanged && appliedFixes.Count > 0)
+            appliedFixes.Insert(0, new ConfigFixStep.Edit("standard letter case of setting names"));
 
         if (appliedFixes.Count > 0)
         {
@@ -150,21 +199,34 @@ public sealed class DoctorFixService
                 ? normalized
                 : normalized + Environment.NewLine;
 
-            fixes.Add(new DoctorFileFix(
+            fixes.Add(new DoctorFileFix.NetclawConfig(
                 FilePath: _paths.NetclawConfigPath,
-                Description: $"Apply safe configuration autofixes ({string.Join(", ", appliedFixes)}).",
+                Steps: appliedFixes,
                 OriginalText: original,
                 UpdatedText: replacement));
         }
 
-        return Task.FromResult(new DoctorFixPlan(fixes));
+        return Task.FromResult(new DoctorFixPlan(fixes, notApplied));
     }
 
-    private const string LegacyAllowedToolsFixName = "remove copied default audience tool lists";
+    private static bool TrySetSlackWebhookFormat(JsonObject webhook)
+    {
+        if (Text(webhook["Url"]) is not { } url
+            || string.IsNullOrWhiteSpace(url)
+            || WebhookFormatDetection.InferFromUrl(url) != WebhookFormat.Slack)
+        {
+            return false;
+        }
 
-    internal const string RetiredOAuthExpiryFixName = "move retired OAuthTokenExpiry keys to secrets.json";
+        // A number is also a valid format for the daemon, so it stays.
+        if (webhook["Format"] is { } format && !string.Equals(Text(format), nameof(WebhookFormat.Generic), StringComparison.OrdinalIgnoreCase))
+            return false;
 
-    internal const string NotificationWebhookSecretsFixName = "move notification webhook URLs and headers to secrets.json";
+        webhook["Format"] = nameof(WebhookFormat.Slack);
+        return true;
+
+        static string? Text(JsonNode? node) => node is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
+    }
 
     // Applying the fix first copies each date to secrets.json (see ApplyAsync). Without an entry
     // there, a provider has no expiry, and a Copilot token that expires then fails with HTTP 401 and no refresh.
@@ -215,7 +277,7 @@ public sealed class DoctorFixService
         return candidate;
     }
 
-    private static void TryApplySchemaFixes(JsonObject config, List<string> appliedFixes)
+    private static (JsonSchema Schema, JsonObject Json)? LoadSchema(JsonObject config)
     {
         var version = EmbeddedSchemaLoader.CurrentSchemaVersion;
         if (config["configVersion"] is JsonValue versionValue
@@ -226,25 +288,16 @@ public sealed class DoctorFixService
 
         var schemaText = EmbeddedSchemaLoader.LoadConfigSchema(version);
         if (schemaText is null)
-            return;
+            return null;
 
-        JsonSchema schema;
-        JsonObject? schemaJson;
         try
         {
-            schema = JsonSchema.FromText(schemaText);
-            schemaJson = JsonNode.Parse(schemaText) as JsonObject;
+            return JsonNode.Parse(schemaText) is JsonObject json ? (JsonSchema.FromText(schemaText), json) : null;
         }
         catch
         {
-            return;
+            return null;
         }
-
-        if (schemaJson is null)
-            return;
-
-        if (SchemaFixResolver.TryApplySchemaFixes(schema, schemaJson, config, out var schemaFixes))
-            appliedFixes.AddRange(schemaFixes);
     }
 
     /// <summary>
@@ -321,7 +374,7 @@ public sealed class DoctorFixService
         var captured = DaemonPathEnvironmentFile.CaptureCurrentPath();
         var updated = DaemonPathEnvironmentFile.Merge(existing, installDir, captured);
 
-        fixes.Add(new DoctorFileFix(
+        fixes.Add(new DoctorFileFix.DaemonEnvironment(
             FilePath: envPath,
             Description: "Rehydrate the daemon's shell-tool PATH from your current environment. "
                 + "Run `systemctl --user restart netclaw` afterward for the daemon to pick it up.",
@@ -350,7 +403,7 @@ public sealed class DoctorFixService
 
         if (report is { OriginalText: { } original, UpdatedText: { } updated })
         {
-            fixes.Add(new DoctorFileFix(
+            fixes.Add(new DoctorFileFix.ToolApprovals(
                 _paths.ToolApprovalsPath,
                 $"{ToolApprovalHygieneFixName}: remove {report.Findings.Count(static finding => finding.Removable)} grant(s) "
                 + "that another grant covers.",
@@ -367,34 +420,41 @@ public sealed class DoctorFixService
         => [.. PlannedBackupCopies(fix).Select(static copy => copy.Backup)];
 
     private static List<(string Source, string Backup)> PlannedBackupCopies(DoctorFileFix fix)
+        => fix switch
+        {
+            DoctorFileFix.NetclawConfig config => ConfigBackupCopies(config),
+            DoctorFileFix.DaemonEnvironment or DoctorFileFix.ToolApprovals => [],
+        };
+
+    private static List<(string Source, string Backup)> ConfigBackupCopies(DoctorFileFix.NetclawConfig fix)
     {
         if (!File.Exists(fix.FilePath))
             return [];
 
-        var copies = new List<(string Source, string Backup)>();
-        void Add(string name) => copies.Add((fix.FilePath, NextBackupPath(fix.FilePath, name)));
+        // Each removed property is one step, and all of them share one backup.
+        return [.. fix.Steps
+            .SelectMany(step => BackupsOf(step, fix.FilePath))
+            .Distinct()
+            .Where(static backup => File.Exists(backup.Source))
+            .Select(static backup => (backup.Source, NextBackupPath(backup.Source, backup.Name)))];
+    }
 
-        if (fix.Description.Contains("named model definitions", StringComparison.Ordinal))
-            Add("legacy-models");
-        if (fix.Description.Contains(LegacyAllowedToolsFixName, StringComparison.Ordinal))
-            Add("legacy-tool-defaults");
-        if (fix.Description.Contains(RetiredOAuthExpiryFixName, StringComparison.Ordinal))
-            Add("retired-oauth-expiry");
-        if (fix.Description.Contains(NotificationWebhookSecretsFixName, StringComparison.Ordinal))
+    private static (string Source, string Name)[] BackupsOf(ConfigFixStep step, string configPath)
+        => step switch
         {
-            Add("notification-webhook-secrets");
-
+            ConfigFixStep.NamedModelDefinitions => [(configPath, "legacy-models")],
+            ConfigFixStep.CopiedAllowedTools => [(configPath, "legacy-tool-defaults")],
+            ConfigFixStep.RetiredOAuthExpiry => [(configPath, "retired-oauth-expiry")],
             // The fix rewrites secrets.json, and a position entry replaces a name entry there. The copy keeps the
             // original ciphertext, so it holds no plain secret. netclaw.json and secrets.json share a directory.
-            var secretsPath = Path.Combine(Path.GetDirectoryName(fix.FilePath)!, "secrets.json");
-            if (File.Exists(secretsPath))
-                copies.Add((secretsPath, NextBackupPath(secretsPath, "notification-webhook-secrets")));
-        }
-
-        if (fix.Description.Contains(SchemaFixResolver.RemovedPropertyPrefix, StringComparison.Ordinal))
-            Add("removed-keys");
-        return copies;
-    }
+            ConfigFixStep.NotificationWebhookSecrets =>
+            [
+                (configPath, "notification-webhook-secrets"),
+                (Path.Combine(Path.GetDirectoryName(configPath)!, "secrets.json"), "notification-webhook-secrets"),
+            ],
+            ConfigFixStep.RemovedProperty => [(configPath, "removed-keys")],
+            ConfigFixStep.Edit => [],
+        };
 
     private static void CopyFileMode(string source, string temp)
     {
@@ -412,8 +472,15 @@ public sealed class DoctorFixService
     public Task<IReadOnlyList<string>> ApplyAsync(DoctorFixPlan plan, CancellationToken cancellationToken = default)
     {
         // Refuse before any backup or write, so a refusal leaves every file as it was.
-        if (plan.Fixes.Any(static fix => fix.Description.Contains(NotificationWebhookSecretsFixName, StringComparison.Ordinal)))
+        if (plan.Fixes.OfType<DoctorFileFix.NetclawConfig>().Any(static fix => fix.Steps.Any(static step => step is ConfigFixStep.NotificationWebhookSecrets)))
             NotificationWebhookSecretsMigration.RequireKeyedSecrets(_paths);
+
+        // The new text comes from the old text. If another process changed the file, its edit would be lost.
+        foreach (var fix in plan.Fixes)
+        {
+            if (File.Exists(fix.FilePath) && File.ReadAllText(fix.FilePath) != fix.OriginalText)
+                throw new InvalidOperationException($"{fix.FilePath} changed during the check. Run `netclaw doctor --fix` again.");
+        }
 
         var backups = new List<string>();
         foreach (var fix in plan.Fixes)
@@ -429,61 +496,75 @@ public sealed class DoctorFixService
 
         foreach (var fix in plan.Fixes)
         {
-            // The grant store has its own lock. The write fails when the store changed after the plan.
-            if (string.Equals(fix.FilePath, _paths.ToolApprovalsPath, StringComparison.Ordinal))
+            // A switch expression, not a statement: the build fails for a file case that has no write.
+            Action write = fix switch
             {
-                var change = ToolApprovalHygieneDoctorCheck.CreateStore(_paths).TryApplyHygiene(
-                    new ApprovalHygieneReport([], fix.OriginalText, fix.UpdatedText));
-                if (change is ApprovalStoreChangeResult.Unavailable unavailable)
+                DoctorFileFix.ToolApprovals => () => WriteToolApprovals(fix),
+                DoctorFileFix.DaemonEnvironment => () => WriteFile(fix, cancellationToken),
+                DoctorFileFix.NetclawConfig config => () =>
                 {
-                    throw new InvalidOperationException(
-                        $"The grant store changed or is unavailable ({unavailable.Failure}). Run `netclaw doctor --fix` again.");
-                }
-
-                continue;
-            }
-
-            // Copy the dates to secrets.json first. A crash before the netclaw.json write leaves both
-            // values, and the secrets.json value wins, so the result is the same. No secrets.json backup:
-            // a copy of the credentials file is a new secret file, and the netclaw.json backup holds the date.
-            if (string.Equals(fix.FilePath, _paths.NetclawConfigPath, StringComparison.Ordinal)
-                && fix.Description.Contains(RetiredOAuthExpiryFixName, StringComparison.Ordinal))
-            {
-                OAuthTokenExpiryStorage.MoveRetiredToSecrets(
-                    _paths,
-                    (JsonObject)JsonNode.Parse(fix.OriginalText)!,
-                    SecretsProtection.CreateProtector(_paths));
-            }
-
-            // secrets.json first, as for the dates above. During a list conversion the keys differ: the list
-            // item "0" becomes "ops". A crash between the two writes leaves the old list item and the new keyed
-            // secrets entry, so the daemon delivers to both until the next `netclaw doctor --fix` converges.
-            // The backup of netclaw.json holds the plain values.
-            if (string.Equals(fix.FilePath, _paths.NetclawConfigPath, StringComparison.Ordinal)
-                && fix.Description.Contains(NotificationWebhookSecretsFixName, StringComparison.Ordinal))
-            {
-                NotificationWebhookSecretsMigration.MoveToSecrets(
-                    _paths,
-                    NotificationWebhookSecretsMigration.Find((JsonObject)JsonNode.Parse(fix.OriginalText)!),
-                    SecretsProtection.CreateProtector(_paths));
-            }
-
-            // Ensure the parent directory exists before writing. The daemon-PATH fix can
-            // target ~/.netclaw/config even after that directory has been removed, so a bare
-            // File.WriteAllTextAsync would throw DirectoryNotFoundException and abort the run.
-            var dir = Path.GetDirectoryName(fix.FilePath);
-            if (!string.IsNullOrEmpty(dir))
-                Directory.CreateDirectory(dir);
-
-            cancellationToken.ThrowIfCancellationRequested();
-            // The rewrite keeps the file's mode: a netclaw.json that holds a token and is
-            // owner-only must not come back readable by others.
-            AtomicFile.WriteAllText(fix.FilePath, fix.UpdatedText, temp => CopyFileMode(fix.FilePath, temp));
+                    MoveSecrets(config);
+                    WriteFile(config, cancellationToken);
+                },
+            };
+            write();
         }
 
         return Task.FromResult<IReadOnlyList<string>>(backups);
     }
 
+    // The grant store has its own lock. The write fails when the store changed after the plan.
+    private void WriteToolApprovals(DoctorFileFix fix)
+    {
+        var change = ToolApprovalHygieneDoctorCheck.CreateStore(_paths).TryApplyHygiene(
+            new ApprovalHygieneReport([], fix.OriginalText, fix.UpdatedText));
+        if (change is ApprovalStoreChangeResult.Unavailable unavailable)
+        {
+            throw new InvalidOperationException(
+                $"The grant store changed or is unavailable ({unavailable.Failure}). Run `netclaw doctor --fix` again.");
+        }
+    }
+
+    private void MoveSecrets(DoctorFileFix.NetclawConfig fix)
+    {
+        // Copy the dates to secrets.json first. A crash before the netclaw.json write leaves both
+        // values, and the secrets.json value wins, so the result is the same. No secrets.json backup:
+        // a copy of the credentials file is a new secret file, and the netclaw.json backup holds the date.
+        if (fix.Steps.Any(static step => step is ConfigFixStep.RetiredOAuthExpiry))
+        {
+            OAuthTokenExpiryStorage.MoveRetiredToSecrets(
+                _paths,
+                ConfigJson.Parse(fix.OriginalText),
+                SecretsProtection.CreateProtector(_paths));
+        }
+
+        // secrets.json first, as for the dates above. During a list conversion the keys differ: the list
+        // item "0" becomes "ops". A crash between the two writes leaves the old list item and the new keyed
+        // secrets entry, so the daemon delivers to both until the next `netclaw doctor --fix` converges.
+        // The backup of netclaw.json holds the plain values.
+        if (fix.Steps.Any(static step => step is ConfigFixStep.NotificationWebhookSecrets))
+        {
+            NotificationWebhookSecretsMigration.MoveToSecrets(
+                _paths,
+                NotificationWebhookSecretsMigration.Find(ConfigJson.Parse(fix.OriginalText)),
+                SecretsProtection.CreateProtector(_paths));
+        }
+    }
+
+    private static void WriteFile(DoctorFileFix fix, CancellationToken cancellationToken)
+    {
+        // Ensure the parent directory exists before writing. The daemon-PATH fix can
+        // target ~/.netclaw/config even after that directory has been removed, so a bare
+        // File.WriteAllTextAsync would throw DirectoryNotFoundException and abort the run.
+        var dir = Path.GetDirectoryName(fix.FilePath);
+        if (!string.IsNullOrEmpty(dir))
+            Directory.CreateDirectory(dir);
+
+        cancellationToken.ThrowIfCancellationRequested();
+        // The rewrite keeps the file's mode: a netclaw.json that holds a token and is
+        // owner-only must not come back readable by others.
+        AtomicFile.WriteAllText(fix.FilePath, fix.UpdatedText, temp => CopyFileMode(fix.FilePath, temp));
+    }
 }
 
 /// <summary>
@@ -550,13 +631,70 @@ internal static class DefaultAllowedToolsCopies
             .FirstOrDefault(key => string.Equals(key, name, StringComparison.OrdinalIgnoreCase));
 }
 
-public sealed record DoctorFixPlan(IReadOnlyList<DoctorFileFix> Fixes)
+/// <param name="Fixes">The files to write.</param>
+/// <param name="NotApplied">Each fix that Netclaw left out, with the reason.</param>
+public sealed record DoctorFixPlan(IReadOnlyList<DoctorFileFix> Fixes, IReadOnlyList<string> NotApplied)
 {
     public bool HasChanges => Fixes.Count > 0;
 }
 
-public sealed record DoctorFileFix(
+/// <summary>
+/// One file that the plan writes. <paramref name="Description"/> is display text. Code reads the case and
+/// the steps, never the text, to select a backup or a secrets move.
+/// </summary>
+public closed record DoctorFileFix(
     string FilePath,
     string Description,
     string OriginalText,
-    string UpdatedText);
+    string UpdatedText)
+{
+    /// <summary>netclaw.json, with the steps that made the new text, in the order that they ran.</summary>
+    public sealed record NetclawConfig(
+        string FilePath,
+        IReadOnlyList<ConfigFixStep> Steps,
+        string OriginalText,
+        string UpdatedText)
+        : DoctorFileFix(
+            FilePath,
+            $"Apply safe configuration autofixes ({string.Join(", ", Steps.Select(static step => step.Name))}).",
+            OriginalText,
+            UpdatedText);
+
+    /// <summary>The environment file that gives the daemon its shell-tool PATH.</summary>
+    public sealed record DaemonEnvironment(string FilePath, string Description, string OriginalText, string UpdatedText)
+        : DoctorFileFix(FilePath, Description, OriginalText, UpdatedText);
+
+    /// <summary>The tool approval grant store.</summary>
+    public sealed record ToolApprovals(string FilePath, string Description, string OriginalText, string UpdatedText)
+        : DoctorFileFix(FilePath, Description, OriginalText, UpdatedText);
+}
+
+/// <summary>
+/// One autofix step in netclaw.json. The case selects the backups and the secrets moves.
+/// <paramref name="Name"/> is display text.
+/// </summary>
+public closed record ConfigFixStep(string Name)
+{
+    /// <summary>Rewrites the legacy model roles as named definitions.</summary>
+    public sealed record NamedModelDefinitions() : ConfigFixStep("named model definitions");
+
+    /// <summary>Deletes an audience tool list that is a copy of a shipped default.</summary>
+    public sealed record CopiedAllowedTools() : ConfigFixStep("remove copied default audience tool lists");
+
+    /// <summary>Moves the retired OAuth expiry dates to secrets.json.</summary>
+    public sealed record RetiredOAuthExpiry() : ConfigFixStep("move retired OAuthTokenExpiry keys to secrets.json");
+
+    /// <summary>Moves the notification webhook URLs and headers to secrets.json.</summary>
+    public sealed record NotificationWebhookSecrets()
+        : ConfigFixStep("move notification webhook URLs and headers to secrets.json");
+
+    /// <summary>Deletes a property that the schema does not allow.</summary>
+    public sealed record RemovedProperty(string InstancePath)
+        : ConfigFixStep($"Removed disallowed property {InstancePath}");
+
+    /// <summary>
+    /// Adds a value or gives a value its standard form. It writes no backup and moves no secret, so a step
+    /// that deletes or moves user data needs its own case.
+    /// </summary>
+    public sealed record Edit(string Name) : ConfigFixStep(Name);
+}

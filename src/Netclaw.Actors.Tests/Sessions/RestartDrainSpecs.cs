@@ -862,8 +862,6 @@ public sealed class RestartDrainSpecs : LlmSessionTestBase
         services.AddSingleton(registry);
     }
 
-    private IActorRef SessionManager => ActorRegistry.Get<SessionManagerActorKey>();
-
     private async Task JoinAsync(Akka.TestKit.TestProbe subscriber, SessionId sessionId)
     {
         await SessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
@@ -879,8 +877,8 @@ public sealed class RestartDrainSpecs : LlmSessionTestBase
             .ResolveOne(Deadline, TestContext.Current.CancellationToken);
 
     // A null source is a turn without a recorded channel type.
-    private async Task SendAsync(SessionId sessionId, string content, MessageSource? source)
-        => await SessionManager.Ask<CommandAck>(new SendUserMessage
+    protected override Task<CommandAck> SendAsync(SessionId sessionId, string content, MessageSource? source)
+        => SessionManager.Ask<CommandAck>(new SendUserMessage
         {
             SessionId = sessionId,
             Content = content,

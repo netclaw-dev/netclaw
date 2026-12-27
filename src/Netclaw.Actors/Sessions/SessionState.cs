@@ -207,6 +207,42 @@ public sealed partial record SessionState
     }
 
     /// <summary>
+    /// Applies a turn that the journal replays. The live history already holds the user messages of the turn. A replayed
+    /// history does not, so this method first restores the inputs that the turn consumed. The caller translates a
+    /// deployed parent decision before this call.
+    /// </summary>
+    internal SessionState ReplayTurn(TurnRecorded evt)
+    {
+        var restored = RestoreConsumedInputs(evt.ConsumedInputIds, evt.UserMessage);
+        var userAlreadyInHistory = evt.ChildContinuation is not null || evt.ConsumedInputIds.Count > 0
+                                   || restored.FindLastUserMessage() == evt.UserMessage;
+        return restored.Apply(evt, userAlreadyInHistory);
+    }
+
+    /// <summary>
+    /// Replay only: moves the admitted inputs that a turn or a tool batch consumed into the history and closes them.
+    /// The event carries the final form of the last message.
+    /// </summary>
+    internal SessionState RestoreConsumedInputs(IReadOnlyList<InputId> inputIds, SerializableChatMessage lastUserMessage)
+    {
+        if (inputIds.Count == 0)
+            return this;
+
+        var pendingById = PendingInputs.ToDictionary(evt => evt.InputId);
+        var history = History;
+        for (var index = 0; index < inputIds.Count; index++)
+        {
+            var id = inputIds[index];
+            if (!pendingById.TryGetValue(id, out var input))
+                throw new InvalidOperationException($"Journal input {id} is missing before its terminal event.");
+
+            history = history.Add(index == inputIds.Count - 1 ? lastUserMessage : input.UserMessage);
+        }
+
+        return (this with { History = history }).CloseInputs(inputIds);
+    }
+
+    /// <summary>
     /// Single source of truth for per-turn background-job bookkeeping.
     /// <see cref="Apply(TurnRecorded)"/> uses it for live and replay paths.
     /// It dedup-records a delivery turn's
@@ -380,18 +416,6 @@ public sealed partial record SessionState
     {
         var message = BuildNudgeMessage(nudge, mediaReferences);
         return this with { History = History.Add(message) };
-    }
-
-    /// <summary>
-    /// Remove each earlier system nudge whose text starts with <paramref name="nudgeStart"/>, then add
-    /// <paramref name="nudge"/> at the end of history. The history then keeps only the latest nudge of that kind.
-    /// </summary>
-    public SessionState ReplaceSystemNudge(string nudgeStart, string nudge)
-    {
-        var earlier = $"{SystemNudgePrefix} {nudgeStart}";
-        var history = History.RemoveAll(message => IsSystemNudge(message)
-            && message.Content.StartsWith(earlier, StringComparison.Ordinal));
-        return (this with { History = history }).AddSystemNudge(nudge);
     }
 
     /// <summary>

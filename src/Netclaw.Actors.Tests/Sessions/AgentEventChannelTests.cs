@@ -112,7 +112,7 @@ public sealed class AgentEventChannelTests
             };
 
             var evt = AgentEventFactory.ApprovalRequested(Owner, run, prompt, SentAt);
-            var text = AgentEventRenderer.Render([evt]);
+            var text = AgentEventRenderer.Render([evt], []);
 
             Assert.DoesNotContain(marker, evt.ToString(), StringComparison.Ordinal);
             Assert.DoesNotContain(marker, text, StringComparison.Ordinal);
@@ -134,7 +134,7 @@ public sealed class AgentEventChannelTests
         var events = runs.Select((runId, index) => (AgentEvent)Requested(runId, index + 1)).ToArray();
 
         // Act
-        var text = AgentEventRenderer.Render(events);
+        var text = AgentEventRenderer.Render(events, []);
 
         // Assert
         Assert.Contains("Child consent requests wait for the operator. 3 are open.", text, StringComparison.Ordinal);
@@ -172,7 +172,7 @@ public sealed class AgentEventChannelTests
         ];
 
         // Act
-        var text = AgentEventRenderer.Render(events);
+        var text = AgentEventRenderer.Render(events, []);
 
         // Assert
         Assert.Contains("Child consent requests are closed. None is open in this session.", text, StringComparison.Ordinal);
@@ -201,7 +201,7 @@ public sealed class AgentEventChannelTests
         ];
 
         // Act
-        var text = AgentEventRenderer.Render(events);
+        var text = AgentEventRenderer.Render(events, []);
 
         // Assert
         Assert.Contains("Child consent requests wait for the operator. 1 is open.", text, StringComparison.Ordinal);
@@ -222,8 +222,8 @@ public sealed class AgentEventChannelTests
         AgentEvent[] two = [Requested(new SubAgentRunId("r-7f2"), 1), Requested(new SubAgentRunId("r-8a1"), 1)];
 
         // Act
-        var singular = AgentEventRenderer.Render(one);
-        var plural = AgentEventRenderer.Render(two);
+        var singular = AgentEventRenderer.Render(one, []);
+        var plural = AgentEventRenderer.Render(two, []);
 
         // Assert
         var firstLine = singular.Split('\n')[0].TrimEnd('\r');

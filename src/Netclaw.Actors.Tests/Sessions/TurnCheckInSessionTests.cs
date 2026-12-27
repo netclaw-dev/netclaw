@@ -247,15 +247,11 @@ public sealed class TurnCheckInSessionTests(ITestOutputHelper output) : LlmSessi
     private async Task<TestProbe> JoinAsync(SessionId sessionId)
     {
         var subscriber = CreateTestProbe();
-        await ActorRegistry.Get<SessionManagerActorKey>().Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId, Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
         return subscriber;
     }
 
-    private Task<CommandAck> SendAsync(SessionId sessionId, string content, MessageSource? source)
+    protected override Task<CommandAck> SendAsync(SessionId sessionId, string content, MessageSource? source)
         => ActorRegistry.Get<SessionManagerActorKey>().Ask<CommandAck>(new SendUserMessage
         {
             SessionId = sessionId, Content = content, Source = source
@@ -376,9 +372,6 @@ public sealed class TurnCheckInSessionTests(ITestOutputHelper output) : LlmSessi
         public int Count => Volatile.Read(ref _count);
 
         public Func<int, Task> OnExecute { get; set; } = static _ => Task.CompletedTask;
-
-        public Task AuthorizeAsync(FunctionCallContent call, ToolExecutionContext context, CancellationToken ct = default)
-            => Task.CompletedTask;
 
         public async Task<string> ExecuteAsync(FunctionCallContent call, ToolExecutionContext context, CancellationToken ct = default)
         {

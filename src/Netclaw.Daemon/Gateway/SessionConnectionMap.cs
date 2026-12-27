@@ -56,30 +56,6 @@ internal sealed class SessionConnectionMap
         }
     }
 
-    public bool IsAttached(SignalRConnectionId connectionId, SessionId sessionId)
-    {
-        lock (_gate)
-        {
-            return _connectionToSession.TryGetValue(connectionId, out var attachedSessionId)
-                && attachedSessionId.Equals(sessionId);
-        }
-    }
-
-    public bool TryGetConnectionForSession(SessionId sessionId, out SignalRConnectionId connectionId)
-    {
-        lock (_gate)
-        {
-            if (_sessionToConnection.TryGetValue(sessionId, out var foundConnection))
-            {
-                connectionId = foundConnection;
-                return true;
-            }
-
-            connectionId = default;
-            return false;
-        }
-    }
-
     public bool TryGetSessionForConnection(SignalRConnectionId connectionId, out SessionId sessionId)
     {
         lock (_gate)

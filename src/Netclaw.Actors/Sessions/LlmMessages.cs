@@ -20,10 +20,6 @@ internal sealed record LlmResponseReceived : INoSerializationVerificationNeeded
 {
     public required ChatResponse Response { get; init; }
 
-    public bool StreamedText { get; init; }
-
-    public bool StreamedThinking { get; init; }
-
     /// <summary>
     /// Correlation ID matching <see cref="LlmSessionActor._activeCallId"/>.
     /// Stale responses from cancelled calls are ignored.
@@ -107,12 +103,8 @@ internal sealed record CompletedSubAgentRun : INoSerializationVerificationNeeded
     public required ChildRunCompletion Completion { get; init; }
     public required TimeSpan Duration { get; init; }
     public int FindingsCount { get; init; }
-    public string? MemoryDecision { get; init; }
-    public string? MemoryDecisionReason { get; init; }
-    public bool Success => Completion.Success;
     public SubAgentRunOutcome Outcome => Completion.Outcome;
     public SubAgentOutcomeReason? OutcomeReason => Completion.Reason;
-    public WorkingContextDelta? WorkingContext => Completion.Delta;
 }
 
 internal sealed record AcceptedSubAgentFinding : INoSerializationVerificationNeeded
@@ -208,12 +200,6 @@ internal sealed record TitleGenerationCompleted : INoSerializationVerificationNe
 /// final distillation when entering <see cref="SessionPhase.Passivating"/>).
 /// </summary>
 internal sealed record SessionPhaseChanged(SessionPhase Phase) : INotInfluenceReceiveTimeout, INoSerializationVerificationNeeded;
-
-/// <summary>
-/// Sent to the observer actor to request immediate memory distillation
-/// before the session stops during passivation.
-/// </summary>
-internal sealed record RequestFinalDistillation : INoSerializationVerificationNeeded;
 
 /// <summary>
 /// Sent back from the passivation timeout timer when the observer

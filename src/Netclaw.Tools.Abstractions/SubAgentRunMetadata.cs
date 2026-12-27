@@ -40,9 +40,6 @@ public readonly record struct SubAgentRunId
     /// <summary>Creates a new random run identifier.</summary>
     public static SubAgentRunId New() => new(Guid.NewGuid().ToString("N"));
 
-    /// <summary>Converts a string into a validated run identifier.</summary>
-    public static explicit operator SubAgentRunId(string value) => new(value);
-
     /// <inheritdoc />
     public override string ToString() => Value;
 }
@@ -50,9 +47,6 @@ public readonly record struct SubAgentRunId
 /// <summary>Subagent execution scope id used in structured logs.</summary>
 public readonly record struct SubAgentScopeId(string Value)
 {
-    /// <summary>Converts a string into a child execution scope identifier.</summary>
-    public static explicit operator SubAgentScopeId(string value) => new(value);
-
     /// <summary>Extracts the final run identifier from a composite child scope.</summary>
     public bool TryGetRunId(out SubAgentRunId runId)
     {
@@ -102,8 +96,6 @@ public readonly record struct SubAgentOutcomeReason(string Value)
     public static readonly SubAgentOutcomeReason NoResultReader = new("no_result_reader");
     public static readonly SubAgentOutcomeReason ParkTooLarge = new("park_too_large");
     public static readonly SubAgentOutcomeReason ParkDamaged = new("park_damaged");
-
-    public static explicit operator SubAgentOutcomeReason(string value) => new(value);
 
     public override string ToString() => Value;
 }

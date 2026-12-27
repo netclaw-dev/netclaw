@@ -838,8 +838,8 @@ public sealed class MemoryCurationEvaluator
     /// On guard failure, or when no merged body was produced at all, falls back to a
     /// structural append (existing target body + dated separator + proposal) with
     /// AppendDocument semantics — unconditionally lossless because it is concatenation, unlike
-    /// an overwrite. This is what makes <see cref="MemoryUpdateSemantics.AppendDocument"/> a
-    /// real, reachable write path for the first time.
+    /// an overwrite. The store compares each proposal to the current document inside
+    /// the write transaction. Several proposals can share one snapshot.
     /// </summary>
     private SQLiteMemoryCurationOperation ApplyGuardedMergeOrAppend(
         SQLiteMemoryCurationOperation operation,
@@ -875,7 +875,7 @@ public sealed class MemoryCurationEvaluator
                 guardResult.Reason);
         }
 
-        var appendedBody = BuildAppendedBody(targetBody, operation.Content);
+        var appendedBody = _store.BuildAppendedBody(targetBody, operation.Content);
         _log.Info(
             "curation_append_fallback anchor={0} targetDoc={1} hadMergedBody={2}",
             operation.AnchorCanonicalName,
@@ -886,21 +886,9 @@ public sealed class MemoryCurationEvaluator
         {
             MemoryId = targetDocumentId,
             Content = appendedBody,
+            PendingAppend = (targetBody, operation.Content),
             UpdateSemantics = MemoryUpdateSemantics.AppendDocument.ToWireValue()
         };
-    }
-
-    /// <summary>
-    /// Builds the structural-append body: the existing content, a dated provenance separator,
-    /// then the proposal — plain concatenation, so no source content can be lost. The date
-    /// comes from the store's own <see cref="TimeProvider"/> (<see cref="SQLiteMemoryStore.TimeProvider"/>)
-    /// rather than a second injected clock, so it stays consistent with the row's own
-    /// persisted timestamps and stays virtualizable in tests via the same seam.
-    /// </summary>
-    private string BuildAppendedBody(string existingBody, string proposalContent)
-    {
-        var isoDate = _store.TimeProvider.GetUtcNow().ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
-        return $"{existingBody}\n\n---\n_[merged {isoDate}]_\n{proposalContent}";
     }
 
     private async Task ExecuteConsolidationAsync(

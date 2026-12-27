@@ -22,7 +22,7 @@ namespace Netclaw.Actors.Tests.Sessions;
 /// End-to-end guard for the tool → model image hand-off on the streaming
 /// session path. A tool (e.g. <c>file_read</c>) that loads an image for
 /// model-visible inspection registers it via
-/// <see cref="Netclaw.Tools.ToolExecutionContext.AddModelInputFile"/>; the
+/// <c>ToolExecutionOutputs.AddModelInputFile</c>; the
 /// session actor must carry those bytes into the NEXT LLM call as
 /// <see cref="DataContent"/>.
 ///
@@ -95,21 +95,11 @@ public class LlmSessionImageDeliveryTests : LlmSessionTestBase
             ];
 
             var sessionId = new SessionId("test-channel/image-delivery");
-            var sessionManager = ActorRegistry.Get<SessionManagerActorKey>();
             var subscriber = CreateTestProbe("img-sub");
 
-            await sessionManager.Ask<SessionJoined>(new JoinSession(subscriber)
-            {
-                SessionId = sessionId,
-                Filter = OutputFilter.Full
-            }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-            await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+            await JoinAsync(subscriber, sessionId, OutputFilter.Full);
 
-            await sessionManager.Ask<CommandAck>(new SendUserMessage
-            {
-                SessionId = sessionId,
-                Content = "Describe the image."
-            }, TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+            await SendAsync(sessionId, "Describe the image.", null);
 
             // Wait until the post-tool-result (second) LLM call has been issued.
             await AwaitAssertAsync(
@@ -146,18 +136,12 @@ public class LlmSessionImageDeliveryTests : LlmSessionTestBase
     /// </summary>
     private sealed class ImageRegisteringToolExecutor(string imagePath) : IToolExecutor
     {
-        public Task AuthorizeAsync(
-            FunctionCallContent toolCall,
-            Netclaw.Tools.ToolExecutionContext? context = null,
-            CancellationToken ct = default)
-            => Task.CompletedTask;
-
         public Task<string> ExecuteAsync(
             FunctionCallContent toolCall,
             Netclaw.Tools.ToolExecutionContext? context = null,
             CancellationToken ct = default)
         {
-            context?.AddModelInputFile(imagePath, "diagram.png", "image/png");
+            context?.Outputs.AddModelInputFile(imagePath, "diagram.png", new Netclaw.Media.MimeType("image/png"));
             return Task.FromResult("Image loaded for model-visible inspection on the next LLM call.");
         }
     }

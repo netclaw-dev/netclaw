@@ -16,8 +16,6 @@ public interface IChannel : IHostedService
 {
     Actors.Channels.ChannelType ChannelType { get; }
 
-    string DisplayName { get; }
-
     ValueTask<ChannelHealth> GetHealthAsync(CancellationToken cancellationToken = default);
 }
 

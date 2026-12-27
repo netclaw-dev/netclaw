@@ -188,12 +188,12 @@ public sealed class PersonalFileAccessPolicyTests : IDisposable
         if (expectedAttached)
         {
             Assert.Contains("File attached", result);
-            Assert.Single(context.FileAttachments);
+            Assert.Single(context.Outputs.FileAttachments);
         }
         else
         {
             Assert.Contains("Error", result);
-            Assert.Empty(context.FileAttachments);
+            Assert.Empty(context.Outputs.FileAttachments);
         }
     }
 
@@ -223,7 +223,7 @@ public sealed class PersonalFileAccessPolicyTests : IDisposable
         var result = await tool.ExecuteAsync(args, context.Invocation, CancellationToken.None);
 
         Assert.Contains("cannot be read", result, StringComparison.OrdinalIgnoreCase);
-        Assert.Empty(context.FileAttachments);
+        Assert.Empty(context.Outputs.FileAttachments);
     }
 
     [Fact]

@@ -42,7 +42,6 @@ public sealed class SlackGatewayContractTests(ITestOutputHelper output)
         var deps = new SlackGatewayDependencies(
             Pipeline: new FailingSessionPipeline(new InvalidOperationException("not used")),
             IngressGate: null,
-            ActorSystem: Sys,
             TimeProvider: TimeProvider.System,
             Options: slackOptions,
             BotUserId: new SlackUserId("UBOT"),

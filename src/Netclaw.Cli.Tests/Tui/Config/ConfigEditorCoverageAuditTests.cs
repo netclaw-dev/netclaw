@@ -58,7 +58,7 @@ public sealed class ConfigEditorCoverageAuditTests : IDisposable
                     new ValidationConceptTest("local-reference", nameof(ChannelsConfigViewModelTests), nameof(ChannelsConfigViewModelTests.Add_channel_that_does_not_resolve_is_dropped_with_a_warning))),
                 DynamicValidationCoverage.Required(
                     nameof(ChannelsConfigViewModelTests),
-                    nameof(ChannelsConfigViewModelTests.Save_from_input_surfaces_dynamic_validation_exception_as_status_without_persistence)),
+                    nameof(ChannelsConfigViewModelTests.Name_is_not_added_when_the_lookup_throws)),
                 SecretCoverage.Required(
                     nameof(ChannelsConfigViewModelTests),
                     nameof(ChannelsConfigViewModelTests.Save_preserves_blank_existing_secrets_and_updates_config),
@@ -373,9 +373,6 @@ public sealed class ConfigEditorCoverageAuditTests : IDisposable
         Assert.Contains("TryCommitCurrentAction(ConsoleKey.Spacebar)", source, StringComparison.Ordinal);
         Assert.Contains("ViewModel.CommitRemoveSourceAction", source, StringComparison.Ordinal);
         Assert.Contains("ViewModel.CommitAddRemoteToken", source, StringComparison.Ordinal);
-
-        // The probe-warning override dialog is still rendered via the shared dialog views.
-        Assert.Contains("NetclawValidationDialogViews", source, StringComparison.Ordinal);
     }
 
     [Fact]

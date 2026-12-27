@@ -29,14 +29,10 @@ public sealed class ExternalSkillsConfig
     /// configured source. That marketplace expansion is dynamic and lives
     /// outside the static catalog.
     /// </remarks>
-    private static readonly (string Alias, string DisplayName, string[] RelativePaths, bool DefaultAllowSymlinks)[] WellKnownCatalog =
+    private static readonly (string Alias, string[] RelativePaths)[] WellKnownCatalog =
     [
-        (ClaudeCodeAlias, "Claude Code",
-            new[] { Path.Combine(".claude", "skills"), Path.Combine(".claude", "commands") },
-            true),
-        ("open-code", "Open Code",
-            new[] { Path.Combine(".open-code", "skills") },
-            false)
+        (ClaudeCodeAlias, [Path.Combine(".claude", "skills"), Path.Combine(".claude", "commands")]),
+        ("open-code", [Path.Combine(".open-code", "skills")])
     ];
 
     /// <summary>
@@ -159,7 +155,7 @@ public sealed class ExternalSkillsConfig
     {
         var results = new List<WellKnownProbeResult>();
 
-        foreach (var (alias, displayName, relativePaths, allowSymlinks) in WellKnownCatalog)
+        foreach (var (alias, relativePaths) in WellKnownCatalog)
         {
             string? firstExisting = null;
             foreach (var relativePath in relativePaths)
@@ -180,7 +176,7 @@ public sealed class ExternalSkillsConfig
             }
 
             if (firstExisting is not null)
-                results.Add(new WellKnownProbeResult(alias, displayName, firstExisting, allowSymlinks));
+                results.Add(new WellKnownProbeResult(alias, firstExisting));
         }
 
         return results;
@@ -208,7 +204,7 @@ public sealed class ExternalSkillsConfig
     {
         var normalized = wellKnown.ToLowerInvariant();
 
-        foreach (var (alias, _, relativePaths, _) in WellKnownCatalog)
+        foreach (var (alias, relativePaths) in WellKnownCatalog)
         {
             if (alias == normalized)
                 return relativePaths.Select(p => Path.Combine(homeDirectory, p)).ToArray();
@@ -267,11 +263,7 @@ public sealed record ResolvedExternalSource(string Name, IReadOnlyList<string> P
 /// Result of probing for a well-known external skill directory.
 /// </summary>
 /// <param name="WellKnownAlias">The alias used in config (e.g., "claude-code").</param>
-/// <param name="DisplayName">Human-readable name (e.g., "Claude Code").</param>
 /// <param name="ResolvedPath">Absolute path on disk.</param>
-/// <param name="DefaultAllowSymlinks">Whether this source should allow symlinks by default.</param>
 public sealed record WellKnownProbeResult(
     string WellKnownAlias,
-    string DisplayName,
-    string ResolvedPath,
-    bool DefaultAllowSymlinks);
+    string ResolvedPath);

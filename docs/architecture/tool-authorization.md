@@ -517,7 +517,7 @@ Bob's message ends the reminder turn at the next tool-batch end or tool-loop com
 turn under Bob's authority, and its first model call holds the stop note.
 Another invalid example: Alice's turn runs a tool, and Bob sends a message. Bob's message does not end Alice's turn.
 It waits for its own turn.
-A focused mutation gate (`./scripts/run-input-one-authority-mutations.sh`) guards the owner choice, the join rule,
+A focused mutation gate (`./scripts/run-mutation-gates.sh input-one-authority`) guards the owner choice, the join rule,
 the automation check of `PlanNewInputAbandonment`, and the person check of `AdvanceAfterToolBatch` and
 `AdvanceAfterCompaction`.
 Known limit: the requester check ignores provenance. Two inputs of one sender with different payload taint can share
@@ -570,7 +570,7 @@ schematic: drain(continuesTurn, paused)
 A valid example: Alice's child waits for consent. A reminder fires. The fire waits, and it runs once after the operator
 answers. An invalid example: the reminder fire joins Alice's running turn at a tool boundary, or it starts a turn while
 the child waits.
-The focused mutation gate `./scripts/run-child-consent-mutations.sh` guards the pause predicate, the start refusal, the
+The focused mutation gate `./scripts/run-mutation-gates.sh child-consent` guards the pause predicate, the start refusal, the
 Ready hold, the drain rules, and the notice identification.
 
 Leaks today:
@@ -917,6 +917,12 @@ Leaks today:
   (`PendingApprovalLookup`) and the session workflow. The text answer guard has
   the same two layers.
 
+The Slack, Discord, and Mattermost conversation actors check the user of a button click against `AllowedUserIds`.
+They drop a click from a user outside the list before a session binding starts. The requester check lets any sender
+answer a prompt that automation raised, so this check is the only limit on who can click it.
+A valid example: Alice is in `AllowedUserIds` and approves a reminder prompt in a shared channel. An invalid example:
+Bob is not in the list and clicks the same prompt. The actor drops his click, and the prompt stays open for Alice.
+
 `ChannelSessionBindingActor<TPromptId>` owns the Slack, Discord, and Mattermost prompt projections, replay, and shared approval flow.
 The provider actor supplies transport operations and typed message handlers.
 The common actor keeps one actor-local prompt list and the existing durable prompt events.
@@ -938,6 +944,17 @@ Discord and Mattermost:
 Slack:
   text approval -> scan -> contents -> restart gate -> queue and stale checks -> deferred history -> enqueue
 ```
+
+A click on an approval button has no scan and no queue. It has one gate of its own:
+
+```text
+approval answer (click or text):
+  restart gate closed, and no pipeline or a stopped session -> post the restart notice, reject the answer
+  otherwise -> join the session -> send the answer -> wait for the verdict
+```
+
+`ChannelSessionBindingActor` owns this gate. A session that starts after the restart gate closed gets no drain request.
+It would accept the answer and run the tool while the daemon stops. A live session still gets the answer, because its turn waits for it.
 
 The schematic omits timeout, empty-content, and transport details. Each provider entrypoint preserves those steps and their required order.
 The common actor selects no provider policy through a channel identity check.
@@ -1282,8 +1299,8 @@ Limits of the reminder rule (the owner accepted them on 18 October 2026):
 - A reminder fire that delivers to a channel or to a new session runs in a session that has no relation to the
   run, so it owns no run of the person's session.
 
-Two focused mutation gates guard the requester checks. `./scripts/run-child-owner-mutations.sh` covers
-`HasSameRequester`. `./scripts/run-child-control-mutations.sh` covers `CanControlChildRunOf` and the reminder turn test.
+Two focused mutation gates guard the requester checks. `./scripts/run-mutation-gates.sh child-owner` covers
+`HasSameRequester`. `./scripts/run-mutation-gates.sh child-control` covers `CanControlChildRunOf` and the reminder turn test.
 The testable rules are the scenario "Status enforces run ownership" of the requirement "Child execution keeps the
 parent's authority", and the requirement
 "A reminder turn shares child runs with the other turns of its own session", in
@@ -2021,7 +2038,9 @@ service calls, a compound or pipeline form of the same command, and a
    keys. Keep labels within `ApprovalOptionKeys.MaxLabelLength` (76). Show a
    command of `ApprovalOptionKeys.MaxCommandTextChars` (900) characters in full.
 2. Route the answer as a `ToolInteractionResponse` with the selected key.
-3. Check the requester through `ApprovalButtonValueCodec`. Do not invent a
+3. Check the clicking user against `AllowedUserIds` in the conversation actor, before
+   the session binding starts. A click does not pass through the inbound message ACL.
+   Then check the requester through `ApprovalButtonValueCodec`. Do not invent a
    second rule.
 4. Honor `ToolInteractionRequest.Lifetime`: clear an `UntilTurnEnd` prompt at the turn end, and keep an
    `UntilClosed` prompt until an answer or a close. Handle `ToolInteractionClosed`: find the prompt by call ID,
@@ -2033,8 +2052,9 @@ service calls, a compound or pipeline form of the same command, and a
    in that list fails closed for uncovered calls.
 
 Tests: a prompt builder test (see the Slack, Discord, and Mattermost builder
-tests), a requester-only test, a response parser test, and a rehydration test
-for a prompt answered after restart. See also
+tests), a requester-only test, a test that drops a click from a user outside
+`AllowedUserIds`, a response parser test, and a rehydration test for a prompt
+answered after restart. See also
 [`docs/runbooks/adding-a-channel.md`](../runbooks/adding-a-channel.md).
 
 ## 8. Future scenarios and their support

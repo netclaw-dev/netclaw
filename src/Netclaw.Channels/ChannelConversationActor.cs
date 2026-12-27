@@ -6,6 +6,7 @@
 using Akka.Actor;
 using Akka.Event;
 using Netclaw.Actors.Channels;
+using Netclaw.Actors.Hosting;
 using Netclaw.Actors.Protocol;
 using Netclaw.Channels.Telemetry;
 using Netclaw.Configuration;
@@ -13,41 +14,27 @@ using static Netclaw.Actors.Sessions.SessionProtocol;
 
 namespace Netclaw.Channels;
 
-/// <summary>How a channel routing policy disposed of an inbound message.</summary>
-public enum ChannelRoutingVerdictKind
+/// <summary>
+/// Channel-neutral projection of a routing policy decision. Each channel
+/// policy keeps its own decision type. The conversation actors map that type
+/// into this shape, so the shared pipeline can log and meter ignores uniformly.
+/// </summary>
+public closed record ChannelRoutingVerdict
 {
-    /// <summary>Drop the message.</summary>
-    Ignore,
+    /// <summary>
+    /// Drop the message. <paramref name="Reason"/> is the member name of the
+    /// channel enum, and the <c>routing_policy_ignore</c> log line shows it.
+    /// <paramref name="TelemetryLabel"/> is the output of the channel
+    /// <c>TelemetryLabelFor</c> method. The two values are distinct axes, and
+    /// both must come from the channel policy.
+    /// </summary>
+    public sealed record Ignore(string Reason, string TelemetryLabel) : ChannelRoutingVerdict;
 
     /// <summary>Deliver only to an already-running session binding.</summary>
-    ContinueOnly,
+    public sealed record ContinueOnly : ChannelRoutingVerdict;
 
     /// <summary>Start a new session binding or continue an existing one.</summary>
-    StartOrContinue
-}
-
-/// <summary>
-/// Channel-neutral projection of a routing policy decision. The per-channel
-/// policies keep their own decision enums; conversation actors map them into
-/// this shape so the shared pipeline can log and meter ignores uniformly.
-/// <see cref="IgnoreReason"/> is the channel enum's member name (rendered into
-/// the <c>routing_policy_ignore</c> log line) and <see cref="IgnoreTelemetryLabel"/>
-/// is the channel's <c>TelemetryLabelFor</c> output — they are distinct axes
-/// and must both come from the channel policy.
-/// </summary>
-public sealed record ChannelRoutingVerdict(
-    ChannelRoutingVerdictKind Kind,
-    string? IgnoreReason,
-    string? IgnoreTelemetryLabel)
-{
-    public static readonly ChannelRoutingVerdict StartOrContinue =
-        new(ChannelRoutingVerdictKind.StartOrContinue, null, null);
-
-    public static readonly ChannelRoutingVerdict ContinueOnly =
-        new(ChannelRoutingVerdictKind.ContinueOnly, null, null);
-
-    public static ChannelRoutingVerdict Ignore(string reason, string telemetryLabel) =>
-        new(ChannelRoutingVerdictKind.Ignore, reason, telemetryLabel);
+    public sealed record StartOrContinue : ChannelRoutingVerdict;
 }
 
 /// <summary>
@@ -74,6 +61,7 @@ public abstract class ChannelConversationActor<TMessage> : ReceiveActor
 {
     private const int MaxInboundTextLength = 4000;
     private readonly string _channelDisplayName;
+    private readonly StoppableChildren _bindings = new(Context);
 
     protected ChannelConversationActor(
         ChannelType channelType,
@@ -89,11 +77,22 @@ public abstract class ChannelConversationActor<TMessage> : ReceiveActor
             .WithContext(_channelDisplayName + "ChannelId", channelIdValue);
 
         Receive<TMessage>(HandleGatewayMessage);
+        Receive<StopRequest>(_ => _bindings.Grant(Sender));
+        Receive<StopWithdrawn>(_ => _bindings.Release(Sender));
         Receive<Terminated>(msg =>
         {
             Log.Debug("Session binding stopped: {0}", msg.ActorRef.Path.Name);
+            _bindings.Release(msg.ActorRef);
+            if (!Context.GetChildren().Any())
+                Context.Parent.Tell(StopRequest.Instance);
+        });
+        Receive<StopGranted>(_ =>
+        {
             if (Context.GetChildren().Any())
+            {
+                Context.Parent.Tell(StopWithdrawn.Instance);
                 return;
+            }
 
             Log.Info("Last session binding stopped; stopping conversation actor");
             Context.Stop(Self);
@@ -155,22 +154,29 @@ public abstract class ChannelConversationActor<TMessage> : ReceiveActor
         // --- Routing policy ---
         var threadKey = ThreadKeyOf(message);
         var actorName = BindingActorName(ChannelIdValue, threadKey);
-        var existingBinding = Context.Child(actorName);
-        var threadExists = !existingBinding.IsNobody();
+        var threadExists = !Context.Child(actorName).IsNobody();
 
         var verdict = EvaluateRouting(message, threadExists);
 
-        if (verdict.Kind is ChannelRoutingVerdictKind.Ignore)
+        if (verdict is ChannelRoutingVerdict.Ignore ignored)
         {
             Log.Info(
                 "event_filtered event={0} reason=routing_policy_ignore ignoreReason={1}",
                 eventId,
-                verdict.IgnoreReason);
-            Telemetry.RecordEventFiltered(verdict.IgnoreTelemetryLabel!);
+                ignored.Reason);
+            Telemetry.RecordEventFiltered(ignored.TelemetryLabel);
             return;
         }
 
-        if (verdict.Kind is ChannelRoutingVerdictKind.ContinueOnly && !threadExists)
+        // The switch has an arm for each case and no default arm. A new verdict case fails the
+        // build here, so it cannot reach a session binding by default.
+        var mayReachBinding = verdict switch
+        {
+            ChannelRoutingVerdict.Ignore => false,
+            ChannelRoutingVerdict.ContinueOnly => threadExists,
+            ChannelRoutingVerdict.StartOrContinue => true
+        };
+        if (!mayReachBinding)
         {
             Log.Info("event_dropped event={0} reason=thread_not_initialized", eventId);
             Telemetry.RecordEventDropped("thread_not_initialized");
@@ -195,10 +201,6 @@ public abstract class ChannelConversationActor<TMessage> : ReceiveActor
 
         // --- Build session and forward ---
         var sessionId = BuildSessionId(threadKey);
-        var sessionBinding = threadExists
-            ? existingBinding
-            : GetOrCreateSessionBinding(ChannelIdValue, threadKey, () => CreateSessionBindingProps(sessionId, message));
-
         var turnId = string.IsNullOrWhiteSpace(eventId)
             ? IdGen.ShortId()
             : eventId;
@@ -214,7 +216,8 @@ public abstract class ChannelConversationActor<TMessage> : ReceiveActor
             normalizedText.Length);
 
         Telemetry.RecordEventRouted("message");
-        sessionBinding.Forward(CreateThreadInbound(sessionId, message, aclDecision, normalizedText));
+        ForwardToSessionBinding(ChannelIdValue, threadKey, () => CreateSessionBindingProps(sessionId, message),
+            CreateThreadInbound(sessionId, message, aclDecision, normalizedText));
     }
 
     /// <summary>Builds the deterministic session id (<c>{channelId}/{threadKey}</c>) for a thread key.</summary>
@@ -230,17 +233,19 @@ public abstract class ChannelConversationActor<TMessage> : ReceiveActor
     protected IActorRef GetOrCreateSessionBinding(
         string channelValue,
         string threadKey,
-        Func<Props> propsFactory)
-    {
-        var actorName = BindingActorName(channelValue, threadKey);
-        var existing = Context.Child(actorName);
-        if (!existing.IsNobody())
-            return existing;
+        Func<Props> propsFactory) =>
+        _bindings.GetOrCreate(BindingActorName(channelValue, threadKey), propsFactory);
 
-        var child = Context.ActorOf(propsFactory(), actorName);
-        Context.Watch(child);
-        return child;
-    }
+    /// <summary>
+    /// Forwards <paramref name="message"/> to the session binding child for <paramref name="threadKey"/>. The first
+    /// message creates the child. A message for a binding that stops waits for the next binding.
+    /// </summary>
+    protected void ForwardToSessionBinding(
+        string channelValue,
+        string threadKey,
+        Func<Props> propsFactory,
+        object message) =>
+        _bindings.Forward(BindingActorName(channelValue, threadKey), propsFactory, message);
 
     /// <summary>
     /// Warns and nacks a <see cref="DeliverTrustedSessionTurn"/> whose session id

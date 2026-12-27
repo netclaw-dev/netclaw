@@ -47,8 +47,7 @@ internal sealed class BrowserAutomationPrerequisiteProbe : IBrowserAutomationPre
                 }
                 break;
             case BrowserAutomationBackend.ChromeDevTools:
-                var chrome = BrowserAutomationRuntimeDetector.DetectChrome();
-                if (!chrome.IsInstalled)
+                if (!BrowserAutomationRuntimeDetector.IsChromeInstalled())
                 {
                     missing.Add("Chrome or Chromium");
                     steps.Add("Install Chrome/Chromium or set CHROME_PATH to the browser executable.");
@@ -94,7 +93,6 @@ internal sealed class BrowserAutomationConfigViewModel : ReactiveViewModel
     }
 
     internal Action<string>? RouteRequested { get; set; }
-    internal bool ShutdownRequestedForTest { get; private set; }
 
     public ReactiveProperty<bool> Enabled { get; }
     public ReactiveProperty<int> SelectedBackendIndex { get; }
@@ -207,7 +205,7 @@ internal sealed class BrowserAutomationConfigViewModel : ReactiveViewModel
         if (Enabled.Value)
         {
             var (name, entry) = BrowserAutomationMcpProfiles.Create(SelectedBackend);
-            servers[name] = ToDictionary(entry);
+            servers[name] = McpCommand.SerializeEntry(entry);
         }
         else if (servers.Count == 0)
         {
@@ -242,7 +240,6 @@ internal sealed class BrowserAutomationConfigViewModel : ReactiveViewModel
 
     public void RequestQuit()
     {
-        ShutdownRequestedForTest = true;
         Shutdown();
     }
 
@@ -272,43 +269,13 @@ internal sealed class BrowserAutomationConfigViewModel : ReactiveViewModel
         return (false, BrowserAutomationBackend.Playwright);
     }
 
+    // Default-deny: an entry without an explicit boolean `Enabled` is NOT enabled. A hand-edited or
+    // externally synthesized config without `Enabled` must never silently activate a browser MCP
+    // server (CLAUDE.md no-silent-fallback + default-deny).
     private static bool IsServerEnabled(object? raw)
-    {
-        if (raw is Dictionary<string, object> dict
-            && ConfigFileHelper.TryGetPathValue(dict, "Enabled", out var dictEnabled)
-            && dictEnabled is bool dictFlag)
-        {
-            return dictFlag;
-        }
-
-        if (raw is JsonElement element)
-        {
-            if (element.ValueKind == JsonValueKind.Object
-                && element.TryGetProperty("Enabled", out var enabledProp)
-                && enabledProp.ValueKind is JsonValueKind.True or JsonValueKind.False)
-            {
-                return enabledProp.GetBoolean();
-            }
-
-            // Default-deny: an entry that exists but omits an explicit boolean `Enabled` is NOT
-            // enabled. A hand-edited or externally synthesized config without `Enabled` must never
-            // silently activate a browser MCP server (CLAUDE.md no-silent-fallback + default-deny).
-            return false;
-        }
-
-        return false;
-    }
-
-    private static Dictionary<string, object?> ToDictionary(McpServerEntry entry)
-        => new()
-        {
-            ["Transport"] = entry.Transport,
-            ["Command"] = entry.Command,
-            ["Arguments"] = entry.Arguments,
-            ["EnvironmentVariables"] = entry.EnvironmentVariables,
-            ["Enabled"] = entry.Enabled,
-            ["GrantCategory"] = entry.GrantCategory
-        };
+        => raw is Dictionary<string, object> entry
+           && ConfigFileHelper.TryGetPathValue(entry, "Enabled", out var enabled)
+           && enabled is true;
 
     private static string GetCanonicalServerName(BrowserAutomationBackend backend)
         => backend == BrowserAutomationBackend.ChromeDevTools ? ChromeDevToolsServerName : PlaywrightServerName;
@@ -319,10 +286,4 @@ internal sealed class BrowserAutomationConfigViewModel : ReactiveViewModel
             BrowserAutomationBackend.ChromeDevTools => "Chrome DevTools",
             _ => "Playwright"
         };
-
-    private void ClearStatus()
-    {
-        if (!string.IsNullOrWhiteSpace(Status.Value.Text))
-            Status.Value = new ConfigStatusMessage(string.Empty, ConfigStatusTone.Neutral);
-    }
 }

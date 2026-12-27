@@ -32,7 +32,7 @@ public enum SecurityAccessEditorMode
 public sealed record SecurityPostureOption(DeploymentPosture Value, string Label, string Description);
 public sealed record SecurityAudienceOption(TrustAudience Value, string Label, string Description);
 public sealed record SecurityCascadeOption(string Label, string Description);
-public sealed record AudienceProfileRow(AudienceProfileRowKind Kind, string Label, string Description);
+public sealed record AudienceProfileRow(AudienceProfileRowKind Kind, string Label);
 
 public enum AudienceProfileRowKind
 {
@@ -49,14 +49,16 @@ public enum AudienceProfileRowKind
 
 public sealed class SecurityAccessViewModel : ReactiveViewModel
 {
-    private static readonly string[] FeatureConfigPaths =
+    // The default is the value that the daemon uses for an absent key. Webhooks are off by default, so the
+    // screen must not show or save an absent key as "on".
+    private static readonly (string Path, bool Default)[] Features =
     [
-        "Memory.Enabled",
-        "Search.Enabled",
-        "SkillSync.Enabled",
-        "Scheduling.Enabled",
-        "SubAgents.Enabled",
-        "Webhooks.Enabled"
+        ("Memory.Enabled", new MemoryConfig().Enabled),
+        ("Search.Enabled", new SearchConfig().Enabled),
+        ("SkillSync.Enabled", new SkillSyncConfig().Enabled),
+        ("Scheduling.Enabled", new SchedulingConfig().Enabled),
+        ("SubAgents.Enabled", new SubAgentConfig().Enabled),
+        ("Webhooks.Enabled", new WebhooksConfig().Enabled)
     ];
 
     private static readonly SecurityPostureOption[] Postures =
@@ -82,15 +84,15 @@ public sealed class SecurityAccessViewModel : ReactiveViewModel
 
     private static readonly AudienceProfileRow[] AudienceRows =
     [
-        new(AudienceProfileRowKind.FileTools, "File tools", "Read, attach, write, and edit files."),
-        new(AudienceProfileRowKind.WebAccess, "Web", "web_search and web_fetch."),
-        new(AudienceProfileRowKind.Skills, "Skills", "Skill management tools."),
-        new(AudienceProfileRowKind.Scheduling, "Scheduling", "Reminder tools."),
-        new(AudienceProfileRowKind.ChangeWorkingDirectory, "Change workspace", "Allow workspace switching."),
-        new(AudienceProfileRowKind.FileAccess, "File scope", "Filesystem scope for file tools."),
-        new(AudienceProfileRowKind.IncomingAttachments, "Attachments", "Accepted channel attachment types."),
-        new(AudienceProfileRowKind.McpPermissions, "MCP grants", "Managed separately."),
-        new(AudienceProfileRowKind.ResetToDefault, "Reset overrides", "Restore this audience to the current posture baseline.")
+        new(AudienceProfileRowKind.FileTools, "File tools"),
+        new(AudienceProfileRowKind.WebAccess, "Web"),
+        new(AudienceProfileRowKind.Skills, "Skills"),
+        new(AudienceProfileRowKind.Scheduling, "Scheduling"),
+        new(AudienceProfileRowKind.ChangeWorkingDirectory, "Change workspace"),
+        new(AudienceProfileRowKind.FileAccess, "File scope"),
+        new(AudienceProfileRowKind.IncomingAttachments, "Attachments"),
+        new(AudienceProfileRowKind.McpPermissions, "MCP grants"),
+        new(AudienceProfileRowKind.ResetToDefault, "Reset overrides")
     ];
 
     private static IReadOnlyList<string> FileTools => ToolAudienceProfileToolCatalog.FileTools;
@@ -101,7 +103,7 @@ public sealed class SecurityAccessViewModel : ReactiveViewModel
 
     private readonly NetclawPaths _paths;
     private readonly McpToolPermissionsNavigationState? _mcpNavigationState;
-    private readonly bool[] _enabledFeatures = new bool[FeatureConfigPaths.Length];
+    private readonly bool[] _enabledFeatures = new bool[Features.Length];
     private DeploymentPosture? _pendingPosture;
 
     public SecurityAccessViewModel(
@@ -114,7 +116,6 @@ public sealed class SecurityAccessViewModel : ReactiveViewModel
     }
 
     internal Action<string>? RouteRequested { get; set; }
-    internal bool ShutdownRequestedForTest { get; private set; }
 
     public ReactiveProperty<string> StatusMessage { get; } = new("");
     public ReactiveProperty<SecurityAccessEditorMode> Mode { get; } = new(SecurityAccessEditorMode.Menu);
@@ -162,7 +163,7 @@ public sealed class SecurityAccessViewModel : ReactiveViewModel
     // past the array; activation at that index backs out instead of acting on a row (see the action guards).
     public void MovePostureSelection(int delta) => Move(SelectedPostureIndex, delta, Postures.Length + 1);
     public void MoveCascadeSelection(int delta) => Move(SelectedCascadeIndex, delta, CascadeOptions.Length);
-    public void MoveFeatureSelection(int delta) => Move(SelectedFeatureIndex, delta, FeatureConfigPaths.Length + 1);
+    public void MoveFeatureSelection(int delta) => Move(SelectedFeatureIndex, delta, Features.Length + 1);
     public void MoveAudienceSelection(int delta) => Move(SelectedAudienceIndex, delta, Audiences.Length + 1);
     public void MoveAudienceRow(int delta) => Move(SelectedAudienceRowIndex, delta, AudienceRows.Length + 1);
 
@@ -327,7 +328,7 @@ public sealed class SecurityAccessViewModel : ReactiveViewModel
 
     public void ToggleSelectedFeature()
     {
-        if (SelectedFeatureIndex.Value >= FeatureConfigPaths.Length)
+        if (SelectedFeatureIndex.Value >= Features.Length)
         {
             GoBack();
             return;
@@ -336,11 +337,12 @@ public sealed class SecurityAccessViewModel : ReactiveViewModel
         var index = SelectedFeatureIndex.Value;
         _enabledFeatures[index] = !_enabledFeatures[index];
 
-        if (!TryApplyAndSave(BuildFeatureContribution(), "enabled features"))
+        // Save only the switch that the operator changed. The other switches keep their stored or default value.
+        var contribution = new SectionContribution(
+            [new SectionFieldAction(Features[index].Path, SectionFieldActionKind.Set, _enabledFeatures[index])]);
+        if (!TryApplyAndSave(contribution, "enabled features"))
         {
-            // Roll the in-memory flip back so a failed save leaves the toggle state and disk in
-            // agreement — BuildFeatureContribution serializes the whole array, so a toggle that
-            // never reached disk must not "stick" in memory.
+            // Roll the in-memory flip back so a failed save leaves the toggle state and disk in agreement.
             _enabledFeatures[index] = !_enabledFeatures[index];
             return;
         }
@@ -489,15 +491,21 @@ public sealed class SecurityAccessViewModel : ReactiveViewModel
 
     public void ResetSelectedAudienceProfile()
     {
-        var profiles = BuildPostureProfiles(CurrentPosture);
-        SaveAudienceProfile(GetProfile(profiles, SelectedAudience));
+        // Delete the stored profile. The daemon then computes it from the posture, so a later
+        // default also applies. A stored copy of the baseline would freeze today's defaults.
+        var reset = new SectionContribution(
+        [
+            new SectionFieldAction($"Tools.AudienceProfiles.{AudienceConfigName(SelectedAudience)}", SectionFieldActionKind.Delete)
+        ]);
+        if (!TryApplyAndSave(reset, "audience profile"))
+            return;
+
         StatusMessage.Value = $"{AudienceLabel(SelectedAudience)} overrides reset to the {CurrentPosture} posture baseline.";
         RequestRedraw();
     }
 
     public void RequestQuit()
     {
-        ShutdownRequestedForTest = true;
         Shutdown();
     }
 
@@ -529,7 +537,7 @@ public sealed class SecurityAccessViewModel : ReactiveViewModel
         };
 
         if (overwriteProfiles)
-            fieldActions.Add(new SectionFieldAction("Tools.AudienceProfiles", SectionFieldActionKind.Set, BuildPostureProfiles(posture)));
+            fieldActions.Add(new SectionFieldAction("Tools.AudienceProfiles", SectionFieldActionKind.Delete));
 
         if (!TryApplyAndSave(new SectionContribution(fieldActions), "security posture"))
             return;
@@ -608,27 +616,17 @@ public sealed class SecurityAccessViewModel : ReactiveViewModel
             return false;
         }
 
-        // Use the key spelling that the file already has. See ResolveExistingKeyPath.
-        var config = ConfigFileHelper.LoadJsonDict(_paths.NetclawConfigPath);
         var profilePath = $"Tools.AudienceProfiles.{AudienceConfigName(SelectedAudience)}";
         return TryApplyAndSave(
             new SectionContribution(
             [
                 .. changed.Select(change => new SectionFieldAction(
-                    ConfigFileHelper.ResolveExistingKeyPath(config, $"{profilePath}.{change.Key}"),
+                    $"{profilePath}.{change.Key}",
                     SectionFieldActionKind.Set,
                     change.Value))
             ]),
             "audience profile");
     }
-
-    private bool SaveAudienceProfile(ToolAudienceProfile profile)
-        => TryApplyAndSave(
-            new SectionContribution(
-            [
-                new SectionFieldAction($"Tools.AudienceProfiles.{AudienceConfigName(SelectedAudience)}", SectionFieldActionKind.Set, profile)
-            ]),
-            "audience profile");
 
     // All ConfigEditorSession writes in this view-model funnel through here so a disk-full /
     // permission-denied / atomic-rename / malformed-config failure surfaces to the operator instead
@@ -676,8 +674,7 @@ public sealed class SecurityAccessViewModel : ReactiveViewModel
         malformed = false;
         var config = ConfigFileHelper.LoadJsonDict(paths.NetclawConfigPath);
         var posture = ReadPosture(config);
-        var profilesPath = ConfigFileHelper.ResolveExistingKeyPath(config, "Tools.AudienceProfiles");
-        if (!ConfigFileHelper.TryGetPathValue(config, profilesPath, out var raw) || raw is null)
+        if (!ConfigFileHelper.TryGetPathValue(config, "Tools.AudienceProfiles", out var raw) || raw is null)
             return BuildPostureProfiles(posture);
 
         if (raw is Dictionary<string, object>)
@@ -712,19 +709,16 @@ public sealed class SecurityAccessViewModel : ReactiveViewModel
 
     private void LoadEnabledFeatures()
     {
-        Array.Fill(_enabledFeatures, true);
         var config = ConfigFileHelper.LoadJsonDict(_paths.NetclawConfigPath);
-        for (var i = 0; i < FeatureConfigPaths.Length; i++)
-        {
-            if (ConfigFileHelper.TryGetPathValue(config, FeatureConfigPaths[i], out var value) && value is bool enabled)
-                _enabledFeatures[i] = enabled;
-        }
+        for (var i = 0; i < Features.Length; i++)
+            _enabledFeatures[i] = IsFeatureEnabled(config, Features[i]);
     }
 
-    private SectionContribution BuildFeatureContribution()
-        => new(FeatureConfigPaths
-            .Select((path, index) => new SectionFieldAction(path, SectionFieldActionKind.Set, _enabledFeatures[index]))
-            .ToArray());
+    // The daemon also reads a switch that is stored as text, for example "true".
+    private static bool IsFeatureEnabled(Dictionary<string, object> config, (string Path, bool Default) feature)
+        => ConfigFileHelper.TryGetPathValue(config, feature.Path, out var value) && bool.TryParse(value?.ToString(), out var enabled)
+            ? enabled
+            : feature.Default;
 
     private IReadOnlyList<SecurityAccessItem> BuildItems()
     {
@@ -743,20 +737,7 @@ public sealed class SecurityAccessViewModel : ReactiveViewModel
     }
 
     private static string ReadEnabledFeaturesSummary(Dictionary<string, object> config)
-    {
-        var enabled = 0;
-        foreach (var path in FeatureConfigPaths)
-        {
-            var flag = true;
-            if (ConfigFileHelper.TryGetPathValue(config, path, out var value) && value is bool configuredFlag)
-                flag = configuredFlag;
-
-            if (flag)
-                enabled++;
-        }
-
-        return $"{enabled}/{FeatureConfigPaths.Length} enabled";
-    }
+        => $"{Features.Count(feature => IsFeatureEnabled(config, feature))}/{Features.Length} enabled";
 
     private static string ReadAudienceProfilesSummary(NetclawPaths paths, Dictionary<string, object> config)
     {

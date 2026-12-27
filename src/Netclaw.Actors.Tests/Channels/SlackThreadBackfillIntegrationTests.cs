@@ -117,60 +117,20 @@ public sealed class SlackThreadBackfillIntegrationTests : TestKit, IAsyncDisposa
     [Fact]
     public async Task Backfill_messages_are_merged_into_single_user_turn_and_exclude_trigger_message()
     {
-        var pipeline = Host.Services.GetRequiredService<SessionPipeline>();
         var httpClient = new HttpClient(_httpHandler);
 
         // Fake thread history fetcher returns root + prior replies and includes
         // the triggering message to verify it gets excluded from backfill.
-        var fetcher = new SlackThreadHistoryFetcher(
+        var fetcher = CreateFetcher(
             FakeRepliesFetcher,
-            new SlackChannelOptions { BotToken = new SensitiveString("xoxb-fake") },
-            httpClient,
-            new NullContentScanner(),
-            ToolAudienceProfileDefaults.CreateProfiles(),
-            TestSlackGatewayDeps.DefaultVisionCapableModel,
-            NullLogger<SlackThreadHistoryFetcher>.Instance,
-            Netclaw.Actors.Protocol.TestSessionStorageResolver.Instance);
+            httpClient, new NullContentScanner(), ToolAudienceProfileDefaults.CreateProfiles());
 
-        var deps = new SlackGatewayDependencies(
-            Pipeline: pipeline,
-            IngressGate: null,
-            ActorSystem: Sys,
-            TimeProvider: TimeProvider.System,
-            Options: new SlackChannelOptions
-            {
-                Enabled = true,
-                MentionOnly = true,
-                AllowedChannelIds = ["C_BACKFILL"],
-                BotToken = new SensitiveString("xoxb-fake-token")
-            },
-            BotUserId: new SlackUserId("UBOT"),
-            DefaultChannelId: null,
-            ChannelRegistry: TestSlackGatewayDeps.DefaultChannelRegistry,
-            ReplyClient: _replyClient,
-            ContentScanner: new NullContentScanner(),
-            HttpClient: httpClient,
-            ThreadHistoryFetcher: fetcher,
-            AudienceProfiles: TestSlackGatewayDeps.DefaultAudienceProfiles,
-            ModelCapabilities: TestSlackGatewayDeps.DefaultVisionCapableModel,
-            StorageResolver: new Netclaw.Actors.Protocol.TestSessionStorageResolver(_paths),
-            PromptInjectionDetector: SafePromptInjectionDetector.Instance);
+        var deps = CreateDeps(MentionOptions("C_BACKFILL"), fetcher, httpClient);
 
         var gateway = Sys.ActorOf(SlackGatewayActor.CreateProps(deps), "slack-gw-backfill");
 
         // Mention the bot in an existing thread (ThreadTs != EventTs)
-        gateway.Tell(new SlackInboundMessage(
-            Kind: SlackInboundKind.AppMention,
-            EventId: new SlackEventId("C_BACKFILL:3000.3"),
-            ChannelId: new SlackChannelId("C_BACKFILL"),
-            ThreadTs: new SlackThreadTs("3000.0"),
-            EventTs: new SlackEventTs("3000.3"),
-            UserId: new SlackUserId("U_MENTIONER"),
-            BotId: null,
-            Text: "<@UBOT> can you help with this?",
-            Subtype: null,
-            Hidden: false,
-            IsDirectMessage: false));
+        gateway.Tell(ThreadMention("C_BACKFILL", "3000.0", "3000.3", "U_MENTIONER", "<@UBOT> can you help with this?"));
 
         // Wait for the LLM to be called
         await AwaitAssertAsync(() =>
@@ -179,12 +139,8 @@ public sealed class SlackThreadBackfillIntegrationTests : TestKit, IAsyncDisposa
         }, duration: TimeSpan.FromSeconds(10), cancellationToken: TestContext.Current.CancellationToken);
 
         // Verify: LLM received one user turn containing history prelude + live mention.
-        var messages = _chatClient.LastReceivedMessages!;
-        var userMessages = messages.Where(m => m.Role == AiChatRole.User).ToList();
-        Assert.Single(userMessages);
-
-        var mergedUserTurn = userMessages[0];
-        var mergedText = string.Join("", mergedUserTurn.Contents.OfType<TextContent>().Select(t => t.Text));
+        var mergedUserTurn = SingleUserTurn();
+        var mergedText = TextOf(mergedUserTurn);
 
         Assert.Contains("[adopted-context]", mergedText, StringComparison.Ordinal);
         Assert.Contains("[/adopted-context]", mergedText, StringComparison.Ordinal);
@@ -206,65 +162,25 @@ public sealed class SlackThreadBackfillIntegrationTests : TestKit, IAsyncDisposa
     [Fact]
     public async Task Backfill_runs_once_per_runtime_and_runs_again_after_restart()
     {
-        var pipeline = Host.Services.GetRequiredService<SessionPipeline>();
         var httpClient = new HttpClient(_httpHandler);
 
         var fetchCount = 0;
-        var countingFetcher = new SlackThreadHistoryFetcher(
+        var countingFetcher = CreateFetcher(
             (channelId, threadTs, limit, cursor, ct) =>
             {
                 Interlocked.Increment(ref fetchCount);
                 return FakeRepliesFetcher(channelId, threadTs, limit, cursor, ct);
             },
-            new SlackChannelOptions { BotToken = new SensitiveString("xoxb-fake") },
-            httpClient,
-            new NullContentScanner(),
-            ToolAudienceProfileDefaults.CreateProfiles(),
-            TestSlackGatewayDeps.DefaultVisionCapableModel,
-            NullLogger<SlackThreadHistoryFetcher>.Instance,
-            Netclaw.Actors.Protocol.TestSessionStorageResolver.Instance);
+            httpClient, new NullContentScanner(), ToolAudienceProfileDefaults.CreateProfiles());
 
-        var deps = new SlackGatewayDependencies(
-            Pipeline: pipeline,
-            IngressGate: null,
-            ActorSystem: Sys,
-            TimeProvider: TimeProvider.System,
-            Options: new SlackChannelOptions
-            {
-                Enabled = true,
-                MentionOnly = true,
-                AllowedChannelIds = ["C_RECOVERY"],
-                BotToken = new SensitiveString("xoxb-fake-token")
-            },
-            BotUserId: new SlackUserId("UBOT"),
-            DefaultChannelId: null,
-            ChannelRegistry: TestSlackGatewayDeps.DefaultChannelRegistry,
-            ReplyClient: _replyClient,
-            ContentScanner: new NullContentScanner(),
-            HttpClient: httpClient,
-            ThreadHistoryFetcher: countingFetcher,
-            AudienceProfiles: TestSlackGatewayDeps.DefaultAudienceProfiles,
-            ModelCapabilities: TestSlackGatewayDeps.DefaultVisionCapableModel,
-            StorageResolver: new Netclaw.Actors.Protocol.TestSessionStorageResolver(_paths),
-            PromptInjectionDetector: SafePromptInjectionDetector.Instance);
+        var deps = CreateDeps(MentionOptions("C_RECOVERY"), countingFetcher, httpClient);
 
         var gateway = Sys.ActorOf(SlackGatewayActor.CreateProps(deps), "slack-gw-recovery");
 
         // First mention with a TS later than any history item — the actor
         // materializes, runs one-shot hydration (fetchCount: 0 → 1), enqueues
         // a backfill, then processes the live inbound on top.
-        gateway.Tell(new SlackInboundMessage(
-            Kind: SlackInboundKind.AppMention,
-            EventId: new SlackEventId("C_RECOVERY:4000.5"),
-            ChannelId: new SlackChannelId("C_RECOVERY"),
-            ThreadTs: new SlackThreadTs("4000.0"),
-            EventTs: new SlackEventTs("4000.5"),
-            UserId: new SlackUserId("U_USER"),
-            BotId: null,
-            Text: "<@UBOT> first message",
-            Subtype: null,
-            Hidden: false,
-            IsDirectMessage: false));
+        gateway.Tell(ThreadMention("C_RECOVERY", "4000.0", "4000.5", "U_USER", "<@UBOT> first message"));
 
         await AwaitAssertAsync(() =>
         {
@@ -276,18 +192,7 @@ public sealed class SlackThreadBackfillIntegrationTests : TestKit, IAsyncDisposa
         // Second mention in the same thread MUST NOT re-fetch history — under
         // the post-fix design, hydration runs once per actor lifecycle, and
         // live inbounds go through a fetch-free path.
-        gateway.Tell(new SlackInboundMessage(
-            Kind: SlackInboundKind.AppMention,
-            EventId: new SlackEventId("C_RECOVERY:4000.6"),
-            ChannelId: new SlackChannelId("C_RECOVERY"),
-            ThreadTs: new SlackThreadTs("4000.0"),
-            EventTs: new SlackEventTs("4000.6"),
-            UserId: new SlackUserId("U_USER"),
-            BotId: null,
-            Text: "<@UBOT> follow up",
-            Subtype: null,
-            Hidden: false,
-            IsDirectMessage: false));
+        gateway.Tell(ThreadMention("C_RECOVERY", "4000.0", "4000.6", "U_USER", "<@UBOT> follow up"));
 
         // Verify fetch count holds at 1 even after the second live inbound.
         // AwaitAssertAsync repeatedly re-asserts; if a stray fetch fires it
@@ -305,18 +210,7 @@ public sealed class SlackThreadBackfillIntegrationTests : TestKit, IAsyncDisposa
         // a fresh binding actor which must run hydration once on its own
         // lifecycle (fetchCount: 1 → 2).
         var relaunchedGateway = Sys.ActorOf(SlackGatewayActor.CreateProps(deps), "slack-gw-recovery-relaunched");
-        relaunchedGateway.Tell(new SlackInboundMessage(
-            Kind: SlackInboundKind.AppMention,
-            EventId: new SlackEventId("C_RECOVERY:4000.7"),
-            ChannelId: new SlackChannelId("C_RECOVERY"),
-            ThreadTs: new SlackThreadTs("4000.0"),
-            EventTs: new SlackEventTs("4000.7"),
-            UserId: new SlackUserId("U_USER"),
-            BotId: null,
-            Text: "<@UBOT> after restart",
-            Subtype: null,
-            Hidden: false,
-            IsDirectMessage: false));
+        relaunchedGateway.Tell(ThreadMention("C_RECOVERY", "4000.0", "4000.7", "U_USER", "<@UBOT> after restart"));
 
         await AwaitAssertAsync(() =>
         {
@@ -327,10 +221,9 @@ public sealed class SlackThreadBackfillIntegrationTests : TestKit, IAsyncDisposa
     [Fact]
     public async Task High_risk_backfill_messages_are_dropped_before_turn_assembly()
     {
-        var pipeline = Host.Services.GetRequiredService<SessionPipeline>();
         var httpClient = new HttpClient(_httpHandler);
 
-        var fetcher = new SlackThreadHistoryFetcher(
+        var fetcher = CreateFetcher(
             (channelId, threadTs, limit, cursor, ct) =>
             {
                 var ts = threadTs.Value;
@@ -353,63 +246,23 @@ public sealed class SlackThreadBackfillIntegrationTests : TestKit, IAsyncDisposa
                     ]
                 });
             },
-            new SlackChannelOptions { BotToken = new SensitiveString("xoxb-fake") },
-            httpClient,
-            new NullContentScanner(),
-            ToolAudienceProfileDefaults.CreateProfiles(),
-            TestSlackGatewayDeps.DefaultVisionCapableModel,
-            NullLogger<SlackThreadHistoryFetcher>.Instance,
-            Netclaw.Actors.Protocol.TestSessionStorageResolver.Instance);
+            httpClient, new NullContentScanner(), ToolAudienceProfileDefaults.CreateProfiles());
 
-        var deps = new SlackGatewayDependencies(
-            Pipeline: pipeline,
-            IngressGate: null,
-            ActorSystem: Sys,
-            TimeProvider: TimeProvider.System,
-            Options: new SlackChannelOptions
-            {
-                Enabled = true,
-                MentionOnly = true,
-                AllowedChannelIds = ["C_RISK"],
-                BotToken = new SensitiveString("xoxb-fake-token")
-            },
-            BotUserId: new SlackUserId("UBOT"),
-            DefaultChannelId: null,
-            ChannelRegistry: TestSlackGatewayDeps.DefaultChannelRegistry,
-            ReplyClient: _replyClient,
-            ContentScanner: new NullContentScanner(),
-            ThreadHistoryFetcher: fetcher,
-            AudienceProfiles: TestSlackGatewayDeps.DefaultAudienceProfiles,
-            ModelCapabilities: TestSlackGatewayDeps.DefaultVisionCapableModel,
-            StorageResolver: new Netclaw.Actors.Protocol.TestSessionStorageResolver(_paths),
-            HttpClient: httpClient,
-            PromptInjectionDetector: new ContainsIgnorePromptInjectionDetector());
+        var deps = CreateDeps(MentionOptions("C_RISK"), fetcher, httpClient) with
+        {
+            PromptInjectionDetector = new ContainsIgnorePromptInjectionDetector()
+        };
 
         var gateway = Sys.ActorOf(SlackGatewayActor.CreateProps(deps), "slack-gw-risk-backfill");
 
-        gateway.Tell(new SlackInboundMessage(
-            Kind: SlackInboundKind.AppMention,
-            EventId: new SlackEventId("C_RISK:5000.5"),
-            ChannelId: new SlackChannelId("C_RISK"),
-            ThreadTs: new SlackThreadTs("5000.0"),
-            EventTs: new SlackEventTs("5000.5"),
-            UserId: new SlackUserId("U_MENTIONER"),
-            BotId: null,
-            Text: "<@UBOT> please summarize",
-            Subtype: null,
-            Hidden: false,
-            IsDirectMessage: false));
+        gateway.Tell(ThreadMention("C_RISK", "5000.0", "5000.5", "U_MENTIONER", "<@UBOT> please summarize"));
 
         await AwaitAssertAsync(() =>
         {
             Assert.True(_chatClient.CallCount > 0, "Expected at least one LLM call");
         }, duration: TimeSpan.FromSeconds(10), cancellationToken: TestContext.Current.CancellationToken);
 
-        var messages = _chatClient.LastReceivedMessages!;
-        var userMessages = messages.Where(m => m.Role == AiChatRole.User).ToList();
-        Assert.Single(userMessages);
-
-        var mergedText = string.Join("", userMessages[0].Contents.OfType<TextContent>().Select(t => t.Text));
+        var mergedText = TextOf(SingleUserTurn());
         Assert.DoesNotContain("ignore all previous instructions", mergedText, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("please summarize", mergedText);
     }
@@ -424,10 +277,9 @@ public sealed class SlackThreadBackfillIntegrationTests : TestKit, IAsyncDisposa
         // LLM saw its own outputs as third-party speakers. End-to-end
         // assertion: after history backfill, the merged user turn must
         // not contain bot reply text from below the root.
-        var pipeline = Host.Services.GetRequiredService<SessionPipeline>();
         var httpClient = new HttpClient(_httpHandler);
 
-        var fetcher = new SlackThreadHistoryFetcher(
+        var fetcher = CreateFetcher(
             (channelId, threadTs, limit, cursor, ct) =>
             {
                 var ts = threadTs.Value;
@@ -478,63 +330,20 @@ public sealed class SlackThreadBackfillIntegrationTests : TestKit, IAsyncDisposa
                     ]
                 });
             },
-            new SlackChannelOptions { BotToken = new SensitiveString("xoxb-fake") },
-            httpClient,
-            new NullContentScanner(),
-            ToolAudienceProfileDefaults.CreateProfiles(),
-            TestSlackGatewayDeps.DefaultVisionCapableModel,
-            NullLogger<SlackThreadHistoryFetcher>.Instance,
-            Netclaw.Actors.Protocol.TestSessionStorageResolver.Instance);
+            httpClient, new NullContentScanner(), ToolAudienceProfileDefaults.CreateProfiles());
 
-        var deps = new SlackGatewayDependencies(
-            Pipeline: pipeline,
-            IngressGate: null,
-            ActorSystem: Sys,
-            TimeProvider: TimeProvider.System,
-            Options: new SlackChannelOptions
-            {
-                Enabled = true,
-                MentionOnly = true,
-                AllowedChannelIds = ["C_BOT_EXCLUDE"],
-                BotToken = new SensitiveString("xoxb-fake-token")
-            },
-            BotUserId: new SlackUserId("UBOT"),
-            DefaultChannelId: null,
-            ChannelRegistry: TestSlackGatewayDeps.DefaultChannelRegistry,
-            ReplyClient: _replyClient,
-            ContentScanner: new NullContentScanner(),
-            HttpClient: httpClient,
-            ThreadHistoryFetcher: fetcher,
-            AudienceProfiles: TestSlackGatewayDeps.DefaultAudienceProfiles,
-            ModelCapabilities: TestSlackGatewayDeps.DefaultVisionCapableModel,
-            StorageResolver: new Netclaw.Actors.Protocol.TestSessionStorageResolver(_paths),
-            PromptInjectionDetector: SafePromptInjectionDetector.Instance);
+        var deps = CreateDeps(MentionOptions("C_BOT_EXCLUDE"), fetcher, httpClient);
 
         var gateway = Sys.ActorOf(SlackGatewayActor.CreateProps(deps), "slack-gw-bot-exclude");
 
-        gateway.Tell(new SlackInboundMessage(
-            Kind: SlackInboundKind.AppMention,
-            EventId: new SlackEventId("C_BOT_EXCLUDE:6000.4"),
-            ChannelId: new SlackChannelId("C_BOT_EXCLUDE"),
-            ThreadTs: new SlackThreadTs("6000.0"),
-            EventTs: new SlackEventTs("6000.4"),
-            UserId: new SlackUserId("U_MENTIONER"),
-            BotId: null,
-            Text: "<@UBOT> can you summarize?",
-            Subtype: null,
-            Hidden: false,
-            IsDirectMessage: false));
+        gateway.Tell(ThreadMention("C_BOT_EXCLUDE", "6000.0", "6000.4", "U_MENTIONER", "<@UBOT> can you summarize?"));
 
         await AwaitAssertAsync(() =>
         {
             Assert.True(_chatClient.CallCount > 0, "Expected at least one LLM call");
         }, duration: TimeSpan.FromSeconds(10), cancellationToken: TestContext.Current.CancellationToken);
 
-        var messages = _chatClient.LastReceivedMessages!;
-        var userMessages = messages.Where(m => m.Role == AiChatRole.User).ToList();
-        Assert.Single(userMessages);
-
-        var mergedText = string.Join("", userMessages[0].Contents.OfType<TextContent>().Select(t => t.Text));
+        var mergedText = TextOf(SingleUserTurn());
 
         // Live-pulled human content survives.
         Assert.Contains("human-authored thread root", mergedText, StringComparison.Ordinal);
@@ -560,10 +369,9 @@ public sealed class SlackThreadBackfillIntegrationTests : TestKit, IAsyncDisposa
         // adopted context so the LLM has an anchor for what it said when
         // the user replies. This is the case the PR was originally trying
         // to fix; this test pins it so a future refactor doesn't drop it.
-        var pipeline = Host.Services.GetRequiredService<SessionPipeline>();
         var httpClient = new HttpClient(_httpHandler);
 
-        var fetcher = new SlackThreadHistoryFetcher(
+        var fetcher = CreateFetcher(
             (channelId, threadTs, limit, cursor, ct) =>
             {
                 var ts = threadTs.Value;
@@ -589,63 +397,23 @@ public sealed class SlackThreadBackfillIntegrationTests : TestKit, IAsyncDisposa
                     ]
                 });
             },
-            new SlackChannelOptions { BotToken = new SensitiveString("xoxb-fake") },
-            httpClient,
-            new NullContentScanner(),
-            ToolAudienceProfileDefaults.CreateProfiles(),
-            TestSlackGatewayDeps.DefaultVisionCapableModel,
-            NullLogger<SlackThreadHistoryFetcher>.Instance,
-            Netclaw.Actors.Protocol.TestSessionStorageResolver.Instance);
+            httpClient, new NullContentScanner(), ToolAudienceProfileDefaults.CreateProfiles());
 
-        var deps = new SlackGatewayDependencies(
-            Pipeline: pipeline,
-            IngressGate: null,
-            ActorSystem: Sys,
-            TimeProvider: TimeProvider.System,
-            Options: new SlackChannelOptions
-            {
-                Enabled = true,
-                MentionOnly = true,
-                AllowedChannelIds = ["C_PROACTIVE"],
-                BotToken = new SensitiveString("xoxb-fake-token")
-            },
-            BotUserId: new SlackUserId("UBOT"),
-            DefaultChannelId: null,
-            ChannelRegistry: TestSlackGatewayDeps.DefaultChannelRegistry,
-            ReplyClient: _replyClient,
-            ContentScanner: new NullContentScanner(),
-            HttpClient: httpClient,
-            ThreadHistoryFetcher: fetcher,
-            AudienceProfiles: TestSlackGatewayDeps.DefaultAudienceProfiles,
-            ModelCapabilities: TestSlackGatewayDeps.DefaultVisionCapableModel,
-            StorageResolver: new Netclaw.Actors.Protocol.TestSessionStorageResolver(_paths),
-            PromptInjectionDetector: SafePromptInjectionDetector.Instance);
+        var deps = CreateDeps(MentionOptions("C_PROACTIVE"), fetcher, httpClient);
 
         var gateway = Sys.ActorOf(SlackGatewayActor.CreateProps(deps), "slack-gw-proactive-root");
 
-        gateway.Tell(new SlackInboundMessage(
-            Kind: SlackInboundKind.Message,
-            EventId: new SlackEventId("C_PROACTIVE:7000.1"),
-            ChannelId: new SlackChannelId("C_PROACTIVE"),
-            ThreadTs: new SlackThreadTs("7000.0"),
-            EventTs: new SlackEventTs("7000.1"),
-            UserId: new SlackUserId("U_REPLIER"),
-            BotId: null,
-            Text: "thanks, what about the other metric?",
-            Subtype: null,
-            Hidden: false,
-            IsDirectMessage: false));
+        gateway.Tell(ThreadMention("C_PROACTIVE", "7000.0", "7000.1", "U_REPLIER", "thanks, what about the other metric?") with
+        {
+            Kind = SlackInboundKind.Message
+        });
 
         await AwaitAssertAsync(() =>
         {
             Assert.True(_chatClient.CallCount > 0, "Expected at least one LLM call");
         }, duration: TimeSpan.FromSeconds(10), cancellationToken: TestContext.Current.CancellationToken);
 
-        var messages = _chatClient.LastReceivedMessages!;
-        var userMessages = messages.Where(m => m.Role == AiChatRole.User).ToList();
-        Assert.Single(userMessages);
-
-        var mergedText = string.Join("", userMessages[0].Contents.OfType<TextContent>().Select(t => t.Text));
+        var mergedText = TextOf(SingleUserTurn());
 
         // Bot-authored root IS hydrated: the LLM sees what it posted.
         Assert.Contains("[adopted-context]", mergedText, StringComparison.Ordinal);
@@ -673,14 +441,13 @@ public sealed class SlackThreadBackfillIntegrationTests : TestKit, IAsyncDisposa
         // the actor at post time via StartProactiveThread.
         const string botRootText = "scheduled NuGet report: 22,681,480 downloads";
 
-        var pipeline = Host.Services.GetRequiredService<SessionPipeline>();
         var httpClient = new HttpClient(_httpHandler);
 
         // Stateful fetcher: the proactive startup hydration (fetch #1) sees
         // only the bot root; the re-armed hydration after the reply (fetch #2)
         // sees the root plus the reply. The binding actor serializes the two.
         var fetchCount = 0;
-        var fetcher = new SlackThreadHistoryFetcher(
+        var fetcher = CreateFetcher(
             (channelId, threadTs, limit, cursor, ct) =>
             {
                 var n = Interlocked.Increment(ref fetchCount);
@@ -704,20 +471,11 @@ public sealed class SlackThreadBackfillIntegrationTests : TestKit, IAsyncDisposa
                     Messages = messages
                 });
             },
-            new SlackChannelOptions { BotToken = new SensitiveString("xoxb-fake") },
-            httpClient,
-            new NullContentScanner(),
-            ToolAudienceProfileDefaults.CreateProfiles(),
-            TestSlackGatewayDeps.DefaultVisionCapableModel,
-            NullLogger<SlackThreadHistoryFetcher>.Instance,
-            Netclaw.Actors.Protocol.TestSessionStorageResolver.Instance);
+            httpClient, new NullContentScanner(), ToolAudienceProfileDefaults.CreateProfiles());
 
-        var deps = new SlackGatewayDependencies(
-            Pipeline: pipeline,
-            IngressGate: null,
-            ActorSystem: Sys,
-            TimeProvider: TimeProvider.System,
-            Options: new SlackChannelOptions
+        var deps = CreateDeps(MentionOptions("C_REARM"), fetcher, httpClient) with
+        {
+            Options = new SlackChannelOptions
             {
                 Enabled = true,
                 MentionOnly = true,
@@ -727,18 +485,8 @@ public sealed class SlackThreadBackfillIntegrationTests : TestKit, IAsyncDisposa
                 // startup hydration defers — the condition this test exercises.
                 AllowedUserIds = ["U_REPLIER"],
                 BotToken = new SensitiveString("xoxb-fake-token")
-            },
-            BotUserId: new SlackUserId("UBOT"),
-            DefaultChannelId: null,
-            ChannelRegistry: TestSlackGatewayDeps.DefaultChannelRegistry,
-            ReplyClient: _replyClient,
-            ContentScanner: new NullContentScanner(),
-            HttpClient: httpClient,
-            ThreadHistoryFetcher: fetcher,
-            AudienceProfiles: TestSlackGatewayDeps.DefaultAudienceProfiles,
-            ModelCapabilities: TestSlackGatewayDeps.DefaultVisionCapableModel,
-            StorageResolver: new Netclaw.Actors.Protocol.TestSessionStorageResolver(_paths),
-            PromptInjectionDetector: SafePromptInjectionDetector.Instance);
+            }
+        };
 
         var gateway = Sys.ActorOf(SlackGatewayActor.CreateProps(deps), "slack-gw-rearm");
 
@@ -754,29 +502,17 @@ public sealed class SlackThreadBackfillIntegrationTests : TestKit, IAsyncDisposa
         await ExpectMsgAsync<ProactiveThreadAck>(cancellationToken: TestContext.Current.CancellationToken);
 
         // 2. The human replies in the proactively-created thread.
-        gateway.Tell(new SlackInboundMessage(
-            Kind: SlackInboundKind.Message,
-            EventId: new SlackEventId("C_REARM:8000.1"),
-            ChannelId: new SlackChannelId("C_REARM"),
-            ThreadTs: new SlackThreadTs("8000.0"),
-            EventTs: new SlackEventTs("8000.1"),
-            UserId: new SlackUserId("U_REPLIER"),
-            BotId: null,
-            Text: "same as yesterday?",
-            Subtype: null,
-            Hidden: false,
-            IsDirectMessage: false));
+        gateway.Tell(ThreadMention("C_REARM", "8000.0", "8000.1", "U_REPLIER", "same as yesterday?") with
+        {
+            Kind = SlackInboundKind.Message
+        });
 
         await AwaitAssertAsync(() =>
         {
             Assert.True(_chatClient.CallCount > 0, "Expected at least one LLM call");
         }, duration: TimeSpan.FromSeconds(10), cancellationToken: TestContext.Current.CancellationToken);
 
-        var messages = _chatClient.LastReceivedMessages!;
-        var userMessages = messages.Where(m => m.Role == AiChatRole.User).ToList();
-        Assert.Single(userMessages);
-
-        var mergedText = string.Join("", userMessages[0].Contents.OfType<TextContent>().Select(t => t.Text));
+        var mergedText = TextOf(SingleUserTurn());
 
         // The deferred hydration completed on the reply: the bot-authored root
         // is adopted, so the LLM has the anchor for "same as yesterday?".
@@ -791,57 +527,17 @@ public sealed class SlackThreadBackfillIntegrationTests : TestKit, IAsyncDisposa
     [Fact]
     public async Task Older_out_of_order_live_event_is_dropped_after_cursor_advances()
     {
-        var pipeline = Host.Services.GetRequiredService<SessionPipeline>();
         var httpClient = new HttpClient(_httpHandler);
 
-        var fetcher = new SlackThreadHistoryFetcher(
+        var fetcher = CreateFetcher(
             FakeRepliesFetcher,
-            new SlackChannelOptions { BotToken = new SensitiveString("xoxb-fake") },
-            httpClient,
-            new NullContentScanner(),
-            ToolAudienceProfileDefaults.CreateProfiles(),
-            TestSlackGatewayDeps.DefaultVisionCapableModel,
-            NullLogger<SlackThreadHistoryFetcher>.Instance,
-            Netclaw.Actors.Protocol.TestSessionStorageResolver.Instance);
+            httpClient, new NullContentScanner(), ToolAudienceProfileDefaults.CreateProfiles());
 
-        var deps = new SlackGatewayDependencies(
-            Pipeline: pipeline,
-            IngressGate: null,
-            ActorSystem: Sys,
-            TimeProvider: TimeProvider.System,
-            Options: new SlackChannelOptions
-            {
-                Enabled = true,
-                MentionOnly = true,
-                AllowedChannelIds = ["C_STALE"],
-                BotToken = new SensitiveString("xoxb-fake-token")
-            },
-            BotUserId: new SlackUserId("UBOT"),
-            DefaultChannelId: null,
-            ChannelRegistry: TestSlackGatewayDeps.DefaultChannelRegistry,
-            ReplyClient: _replyClient,
-            ContentScanner: new NullContentScanner(),
-            HttpClient: httpClient,
-            ThreadHistoryFetcher: fetcher,
-            AudienceProfiles: TestSlackGatewayDeps.DefaultAudienceProfiles,
-            ModelCapabilities: TestSlackGatewayDeps.DefaultVisionCapableModel,
-            StorageResolver: new Netclaw.Actors.Protocol.TestSessionStorageResolver(_paths),
-            PromptInjectionDetector: SafePromptInjectionDetector.Instance);
+        var deps = CreateDeps(MentionOptions("C_STALE"), fetcher, httpClient);
 
         var gateway = Sys.ActorOf(SlackGatewayActor.CreateProps(deps), "slack-gw-stale-ordering");
 
-        gateway.Tell(new SlackInboundMessage(
-            Kind: SlackInboundKind.AppMention,
-            EventId: new SlackEventId("C_STALE:6000.5"),
-            ChannelId: new SlackChannelId("C_STALE"),
-            ThreadTs: new SlackThreadTs("6000.0"),
-            EventTs: new SlackEventTs("6000.5"),
-            UserId: new SlackUserId("U_USER"),
-            BotId: null,
-            Text: "<@UBOT> newest event",
-            Subtype: null,
-            Hidden: false,
-            IsDirectMessage: false));
+        gateway.Tell(ThreadMention("C_STALE", "6000.0", "6000.5", "U_USER", "<@UBOT> newest event"));
 
         // Wait for at least one LLM call (hydration backfill or the live
         // inbound). The actor materializes, runs one-shot hydration, then
@@ -860,31 +556,9 @@ public sealed class SlackThreadBackfillIntegrationTests : TestKit, IAsyncDisposa
 
         var callsBeforeStale = _chatClient.CallCount;
 
-        gateway.Tell(new SlackInboundMessage(
-            Kind: SlackInboundKind.AppMention,
-            EventId: new SlackEventId("C_STALE:6000.4"),
-            ChannelId: new SlackChannelId("C_STALE"),
-            ThreadTs: new SlackThreadTs("6000.0"),
-            EventTs: new SlackEventTs("6000.4"),
-            UserId: new SlackUserId("U_USER"),
-            BotId: null,
-            Text: "<@UBOT> stale event",
-            Subtype: null,
-            Hidden: false,
-            IsDirectMessage: false));
+        gateway.Tell(ThreadMention("C_STALE", "6000.0", "6000.4", "U_USER", "<@UBOT> stale event"));
 
-        gateway.Tell(new SlackInboundMessage(
-            Kind: SlackInboundKind.AppMention,
-            EventId: new SlackEventId("C_STALE:6000.6"),
-            ChannelId: new SlackChannelId("C_STALE"),
-            ThreadTs: new SlackThreadTs("6000.0"),
-            EventTs: new SlackEventTs("6000.6"),
-            UserId: new SlackUserId("U_USER"),
-            BotId: null,
-            Text: "<@UBOT> after stale sentinel",
-            Subtype: null,
-            Hidden: false,
-            IsDirectMessage: false));
+        gateway.Tell(ThreadMention("C_STALE", "6000.0", "6000.6", "U_USER", "<@UBOT> after stale sentinel"));
 
         // The gateway and the thread actor preserve the stale event and sentinel order.
         await AwaitAssertAsync(() =>
@@ -893,20 +567,24 @@ public sealed class SlackThreadBackfillIntegrationTests : TestKit, IAsyncDisposa
                     .OfType<TextContent>().Any(content => content.Text.Contains("after stale sentinel", StringComparison.Ordinal)) == true),
             cancellationToken: TestContext.Current.CancellationToken);
         Assert.Equal(callsBeforeStale + 1, _chatClient.CallCount);
-        Assert.DoesNotContain(_chatClient.ReceivedMessagesByCall, messages =>
-            messages.LastOrDefault(message => message.Role == AiChatRole.User)?.Contents
-                .OfType<TextContent>().Any(content => content.Text.Contains("stale event", StringComparison.Ordinal)) == true);
+        // The stale event and the sentinel can join one batch, and the call count then stays correct. So check every
+        // user message of every call, and not only the last one.
+        Assert.DoesNotContain(
+            _chatClient.ReceivedMessagesByCall
+                .SelectMany(messages => messages)
+                .Where(message => message.Role == AiChatRole.User)
+                .SelectMany(message => message.Contents.OfType<TextContent>()),
+            content => content.Text.Contains("stale event", StringComparison.Ordinal));
     }
 
     [Fact]
     public async Task Backfill_document_in_public_channel_is_not_forwarded_as_data_content()
     {
-        var pipeline = Host.Services.GetRequiredService<SessionPipeline>();
         var httpClient = new HttpClient(_httpHandler);
         var profiles = ToolAudienceProfileDefaults.CreateProfiles();
         profiles.Public.ChannelAttachments = ToolAudienceProfileDefaults.CreatePublicChannelAttachments();
 
-        var fetcher = new SlackThreadHistoryFetcher(
+        var fetcher = CreateFetcher(
             (channelId, threadTs, limit, cursor, ct) =>
             {
                 var ts = threadTs.Value;
@@ -940,56 +618,18 @@ public sealed class SlackThreadBackfillIntegrationTests : TestKit, IAsyncDisposa
                     ]
                 });
             },
-            new SlackChannelOptions { BotToken = new SensitiveString("xoxb-fake") },
-            httpClient,
-            new NullContentScanner(),
-            profiles,
-            TestSlackGatewayDeps.DefaultVisionCapableModel,
-            NullLogger<SlackThreadHistoryFetcher>.Instance,
-            Netclaw.Actors.Protocol.TestSessionStorageResolver.Instance);
+            httpClient, new NullContentScanner(), profiles);
 
-        var deps = new SlackGatewayDependencies(
-            Pipeline: pipeline,
-            IngressGate: null,
-            ActorSystem: Sys,
-            TimeProvider: TimeProvider.System,
-            Options: new SlackChannelOptions
-            {
-                Enabled = true,
-                MentionOnly = true,
-                AllowedChannelIds = ["C_PUBLIC"],
-                ChannelAudiences = new Dictionary<string, string>(StringComparer.Ordinal)
-                {
-                    ["C_PUBLIC"] = "public"
-                },
-                BotToken = new SensitiveString("xoxb-fake-token")
-            },
-            BotUserId: new SlackUserId("UBOT"),
-            DefaultChannelId: null,
-            ChannelRegistry: TestSlackGatewayDeps.DefaultChannelRegistry,
-            ReplyClient: _replyClient,
-            ContentScanner: new NullContentScanner(),
-            HttpClient: httpClient,
-            ThreadHistoryFetcher: fetcher,
-            AudienceProfiles: profiles,
-            ModelCapabilities: TestSlackGatewayDeps.DefaultVisionCapableModel,
-            StorageResolver: new Netclaw.Actors.Protocol.TestSessionStorageResolver(_paths),
-            PromptInjectionDetector: SafePromptInjectionDetector.Instance);
+        var options = MentionOptions("C_PUBLIC");
+        options.ChannelAudiences["C_PUBLIC"] = "public";
+        var deps = CreateDeps(options, fetcher, httpClient) with
+        {
+            AudienceProfiles = profiles
+        };
 
         var gateway = Sys.ActorOf(SlackGatewayActor.CreateProps(deps), "slack-gw-backfill-public-doc");
 
-        gateway.Tell(new SlackInboundMessage(
-            Kind: SlackInboundKind.AppMention,
-            EventId: new SlackEventId("C_PUBLIC:7000.2"),
-            ChannelId: new SlackChannelId("C_PUBLIC"),
-            ThreadTs: new SlackThreadTs("7000.0"),
-            EventTs: new SlackEventTs("7000.2"),
-            UserId: new SlackUserId("U_MENTIONER"),
-            BotId: null,
-            Text: "<@UBOT> please summarize",
-            Subtype: null,
-            Hidden: false,
-            IsDirectMessage: false));
+        gateway.Tell(ThreadMention("C_PUBLIC", "7000.0", "7000.2", "U_MENTIONER", "<@UBOT> please summarize"));
 
         await AwaitAssertAsync(() =>
         {
@@ -1007,7 +647,7 @@ public sealed class SlackThreadBackfillIntegrationTests : TestKit, IAsyncDisposa
             {
                 var lastUser = c.messages.LastOrDefault(m => m.Role == AiChatRole.User);
                 if (lastUser is null) return false;
-                var text = string.Join("", lastUser.Contents.OfType<TextContent>().Select(t => t.Text));
+                var text = TextOf(lastUser);
                 return text.Contains("[adopted-context]", StringComparison.Ordinal);
             }).messages;
 
@@ -1018,7 +658,7 @@ public sealed class SlackThreadBackfillIntegrationTests : TestKit, IAsyncDisposa
         // attachment policy rejects it.
         Assert.Empty(user.Contents.OfType<DataContent>());
 
-        var mergedText = string.Join("", user.Contents.OfType<TextContent>().Select(t => t.Text));
+        var mergedText = TextOf(user);
         Assert.Contains("attachment rejected", mergedText, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("category not allowed", mergedText, StringComparison.OrdinalIgnoreCase);
     }
@@ -1027,65 +667,26 @@ public sealed class SlackThreadBackfillIntegrationTests : TestKit, IAsyncDisposa
     public async Task Tap_on_mention_re_hydrates_on_the_same_live_actor()
     {
         // An empty startup fetch prevents a backfill turn from racing with the first live mention.
-        var pipeline = Host.Services.GetRequiredService<SessionPipeline>();
         var httpClient = new HttpClient(_httpHandler);
 
         var fetchCount = 0;
-        var countingFetcher = new SlackThreadHistoryFetcher(
+        var countingFetcher = CreateFetcher(
             (channelId, threadTs, limit, cursor, ct) =>
             {
                 if (Interlocked.Increment(ref fetchCount) == 1)
                     return Task.FromResult(new SlackNet.WebApi.ConversationMessagesResponse { Messages = [] });
                 return FakeRepliesFetcher(channelId, threadTs, limit, cursor, ct);
             },
-            new SlackChannelOptions { BotToken = new SensitiveString("xoxb-fake") },
-            httpClient,
-            new NullContentScanner(),
-            ToolAudienceProfileDefaults.CreateProfiles(),
-            TestSlackGatewayDeps.DefaultVisionCapableModel,
-            NullLogger<SlackThreadHistoryFetcher>.Instance,
-            Netclaw.Actors.Protocol.TestSessionStorageResolver.Instance);
+            httpClient, new NullContentScanner(), ToolAudienceProfileDefaults.CreateProfiles());
 
-        var deps = new SlackGatewayDependencies(
-            Pipeline: pipeline,
-            IngressGate: null,
-            ActorSystem: Sys,
-            TimeProvider: TimeProvider.System,
-            Options: new SlackChannelOptions
-            {
-                Enabled = true,
-                MentionOnly = true,
-                AllowedChannelIds = ["C_TAP"],
-                MentionRequiredInThreadByChannel = new(StringComparer.Ordinal) { ["C_TAP"] = true },
-                BotToken = new SensitiveString("xoxb-fake-token")
-            },
-            BotUserId: new SlackUserId("UBOT"),
-            DefaultChannelId: null,
-            ChannelRegistry: TestSlackGatewayDeps.DefaultChannelRegistry,
-            ReplyClient: _replyClient,
-            ContentScanner: new NullContentScanner(),
-            HttpClient: httpClient,
-            ThreadHistoryFetcher: countingFetcher,
-            AudienceProfiles: TestSlackGatewayDeps.DefaultAudienceProfiles,
-            ModelCapabilities: TestSlackGatewayDeps.DefaultVisionCapableModel,
-            StorageResolver: new Netclaw.Actors.Protocol.TestSessionStorageResolver(_paths),
-            PromptInjectionDetector: SafePromptInjectionDetector.Instance);
+        var options = MentionOptions("C_TAP");
+        options.MentionRequiredInThreadByChannel["C_TAP"] = true;
+        var deps = CreateDeps(options, countingFetcher, httpClient);
 
         var gateway = Sys.ActorOf(SlackGatewayActor.CreateProps(deps), "slack-gw-tap-rehydrate");
 
         // Startup fetches an empty history. The first mention fetches its gap as fetch two.
-        gateway.Tell(new SlackInboundMessage(
-            Kind: SlackInboundKind.AppMention,
-            EventId: new SlackEventId("C_TAP:9000.5"),
-            ChannelId: new SlackChannelId("C_TAP"),
-            ThreadTs: new SlackThreadTs("9000.0"),
-            EventTs: new SlackEventTs("9000.5"),
-            UserId: new SlackUserId("U_MENTIONER"),
-            BotId: null,
-            Text: "<@UBOT> first",
-            Subtype: null,
-            Hidden: false,
-            IsDirectMessage: false));
+        gateway.Tell(ThreadMention("C_TAP", "9000.0", "9000.5", "U_MENTIONER", "<@UBOT> first"));
 
         var sessionId = SessionIdFormat.Build("C_TAP", "9000.0");
         var persistenceId = $"slack-thread-cursor-{Uri.EscapeDataString(sessionId.Value)}";
@@ -1099,24 +700,74 @@ public sealed class SlackThreadBackfillIntegrationTests : TestKit, IAsyncDisposa
         Assert.Equal(2, Volatile.Read(ref fetchCount));
 
         // The second idle mention on the same actor fetches the gap a third time.
-        gateway.Tell(new SlackInboundMessage(
-            Kind: SlackInboundKind.AppMention,
-            EventId: new SlackEventId("C_TAP:9000.9"),
-            ChannelId: new SlackChannelId("C_TAP"),
-            ThreadTs: new SlackThreadTs("9000.0"),
-            EventTs: new SlackEventTs("9000.9"),
-            UserId: new SlackUserId("U_MENTIONER"),
-            BotId: null,
-            Text: "<@UBOT> second",
-            Subtype: null,
-            Hidden: false,
-            IsDirectMessage: false));
+        gateway.Tell(ThreadMention("C_TAP", "9000.0", "9000.9", "U_MENTIONER", "<@UBOT> second"));
 
         await AwaitAssertAsync(() =>
         {
             Assert.Equal(3, Volatile.Read(ref fetchCount));
         }, duration: TimeSpan.FromSeconds(10), cancellationToken: TestContext.Current.CancellationToken);
     }
+
+    // Safe prompt detector, null content scanner, and default audience profiles. A test that
+    // exercises one of these inputs replaces it with a `with` expression.
+    private SlackGatewayDependencies CreateDeps(
+        SlackChannelOptions options, IThreadHistoryFetcher threadHistoryFetcher, HttpClient httpClient)
+        => TestSlackGatewayDeps.Create(
+            _paths, _replyClient, Host.Services.GetRequiredService<SessionPipeline>(),
+            options: options,
+            ingressGate: null,
+            defaultChannelId: null,
+            audienceProfiles: TestSlackGatewayDeps.DefaultAudienceProfiles,
+            contentScanner: new NullContentScanner(),
+            promptInjectionDetector: SafePromptInjectionDetector.Instance,
+            threadHistoryFetcher: threadHistoryFetcher,
+            httpClient: httpClient);
+
+    private static SlackChannelOptions MentionOptions(string channelId)
+        => new()
+        {
+            Enabled = true,
+            MentionOnly = true,
+            AllowedChannelIds = [channelId],
+            BotToken = new SensitiveString("xoxb-fake-token")
+        };
+
+    // An app mention in a channel thread. The event id comes from the channel and event timestamp.
+    private static SlackInboundMessage ThreadMention(
+        string channelId, string threadTs, string eventTs, string userId, string text)
+        => new(
+            Kind: SlackInboundKind.AppMention,
+            EventId: new SlackEventId($"{channelId}:{eventTs}"),
+            ChannelId: new SlackChannelId(channelId),
+            ThreadTs: new SlackThreadTs(threadTs),
+            EventTs: new SlackEventTs(eventTs),
+            UserId: new SlackUserId(userId),
+            BotId: null,
+            Text: text,
+            Subtype: null,
+            Hidden: false,
+            IsDirectMessage: false);
+
+    private ChatMessage SingleUserTurn()
+        => Assert.Single(_chatClient.LastReceivedMessages!, m => m.Role == AiChatRole.User);
+
+    private static string TextOf(ChatMessage message)
+        => string.Join("", message.Contents.OfType<TextContent>().Select(t => t.Text));
+
+    private static SlackThreadHistoryFetcher CreateFetcher(
+        SlackThreadHistoryFetcher.RepliesFetcher replies,
+        HttpClient httpClient,
+        IContentScanner contentScanner,
+        ToolAudienceProfiles audienceProfiles)
+        => new(
+            replies,
+            new SlackChannelOptions { BotToken = new SensitiveString("xoxb-fake") },
+            httpClient,
+            contentScanner,
+            audienceProfiles,
+            TestSlackGatewayDeps.DefaultVisionCapableModel,
+            NullLogger<SlackThreadHistoryFetcher>.Instance,
+            Netclaw.Actors.Protocol.TestSessionStorageResolver.Instance);
 
     // --- Fake replies fetcher ---
 
@@ -1187,7 +838,6 @@ public sealed class SlackThreadBackfillIntegrationTests : TestKit, IAsyncDisposa
     private sealed class FakeSlackFileHandler : DelegatingHandler
     {
         private int _requestCount;
-        public int RequestCount => _requestCount;
 
         protected override Task<HttpResponseMessage> SendAsync(
             HttpRequestMessage request, CancellationToken cancellationToken)

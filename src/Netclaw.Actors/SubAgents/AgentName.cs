@@ -13,7 +13,5 @@ namespace Netclaw.Actors.SubAgents;
 /// </summary>
 public readonly record struct AgentName(string Value)
 {
-    public static explicit operator AgentName(string value) => new(value);
-
     public override string ToString() => Value;
 }

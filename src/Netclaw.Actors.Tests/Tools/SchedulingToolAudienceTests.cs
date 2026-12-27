@@ -18,9 +18,6 @@ namespace Netclaw.Actors.Tests.Tools;
 /// </summary>
 public sealed class SchedulingToolAudienceTests
 {
-    private static readonly string[] SchedulingToolNames =
-        ["set_reminder", "list_reminders", "cancel_reminder", "get_reminder_history"];
-
     private static readonly EffectivePolicyDefaults Defaults = new(
         DeploymentPosture.Personal,
         TrustAudience.Personal,

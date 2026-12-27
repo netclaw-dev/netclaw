@@ -326,8 +326,6 @@ public sealed class RetentionConfigViewModelTests : IDisposable
     [Fact]
     public void Dashboard_summary_reports_a_config_error_for_a_file_the_daemon_cannot_load()
     {
-        // The dashboard reads the file with the JSON serializer first, which accepts a duplicate
-        // key; the configuration builder, which the daemon uses, rejects it.
         File.WriteAllText(_paths.NetclawConfigPath, """{ "configVersion": 1, "Retention": { "Logs": { "Days": 5, "Days": 6 } } }""");
         using var vm = new ConfigDashboardViewModel(new ConfigDashboardNavigationState(), _paths);
 

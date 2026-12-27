@@ -168,10 +168,6 @@ public sealed class DeepSeekProviderTests
         }
     }
 
-    private static HttpResponseMessage ChatResponse() => JsonResponse("""
-        {"id":"response-1","model":"deepseek-v4-pro","choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"ok"}}]}
-        """);
-
     private static HttpResponseMessage JsonResponse(string json) => new(HttpStatusCode.OK)
     {
         Content = new StringContent(json, Encoding.UTF8, "application/json")

@@ -22,6 +22,14 @@
     <PackageReference Include="xunit.v3.mtp-off" />
   </ItemGroup>
 
+  <!-- TypedDecisionGuardTests parses the production source. The Roslyn copy of the SDK always reads the
+       C# version that the repository builds with, and it needs no package download. The pinned
+       Microsoft.CodeAnalysis.CSharp package serves the source generator. It does not know C# 15. -->
+  <ItemGroup>
+    <Reference Include="Microsoft.CodeAnalysis" HintPath="$(NetCoreTargetingPackRoot)/../sdk/$(NETCoreSdkVersion)/Roslyn/bincore/Microsoft.CodeAnalysis.dll" />
+    <Reference Include="Microsoft.CodeAnalysis.CSharp" HintPath="$(NetCoreTargetingPackRoot)/../sdk/$(NETCoreSdkVersion)/Roslyn/bincore/Microsoft.CodeAnalysis.CSharp.dll" />
+  </ItemGroup>
+
   <ItemGroup>
     <ProjectReference Include="../Netclaw.Actors/Netclaw.Actors.csproj" />
     <ProjectReference Include="../Netclaw.Channels/Netclaw.Channels.csproj" />

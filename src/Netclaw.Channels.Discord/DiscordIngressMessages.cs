@@ -20,9 +20,6 @@ public sealed record DiscordFileReference(
 public sealed record DiscordThreadInbound(
     SessionId SessionId,
     DiscordChannelId ChannelId,
-    DiscordReplyChannelId ReplyChannelId,
-    DiscordThreadOrMessageId ThreadOrMessageId,
-    DiscordMessageId? RootMessageId,
     DiscordEventId EventId,
     DiscordUserId SenderId,
     TrustAudience Audience,

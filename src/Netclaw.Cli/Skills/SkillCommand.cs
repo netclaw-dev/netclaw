@@ -815,7 +815,7 @@ internal static class SkillCommand
         var dict = ConfigFileHelper.LoadJsonDict(paths.NetclawConfigPath);
 
         // Serialize the config to a JsonElement so it round-trips cleanly
-        var serialized = JsonSerializer.SerializeToElement(config, JsonDefaults.ConfigFile);
+        var serialized = JsonSerializer.SerializeToElement(config, JsonDefaults.IndentedOmitNull);
         dict["ExternalSkills"] = serialized;
 
         ConfigFileHelper.WriteConfigFile(paths.NetclawConfigPath, dict);

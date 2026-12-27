@@ -8,24 +8,23 @@ using Netclaw.Configuration;
 
 namespace Netclaw.Actors.Skills;
 
-public enum SkillActivationPath
+/// <summary>
+/// How a skill activates, as a closed set of cases. A caller matches on the case. Only a routed
+/// skill names a subagent, and only invalid routing metadata carries a reason.
+/// </summary>
+public closed record SkillActivationDecision
 {
-    Inline,
-    Routed
-}
+    /// <summary>The skill has no routing metadata. The session injects the skill body.</summary>
+    public sealed record Inline : SkillActivationDecision;
 
-public sealed record SkillActivationDecision(
-    SkillActivationPath Path,
-    string? RoutedSubagent,
-    string? ErrorMessage)
-{
-    public bool IsError => ErrorMessage is not null;
+    /// <summary>The skill runs in the named subagent. The name has a valid form, but the caller must still find the profile.</summary>
+    public sealed record Routed(string Subagent) : SkillActivationDecision;
 
-    public static SkillActivationDecision Inline() => new(SkillActivationPath.Inline, null, null);
-
-    public static SkillActivationDecision Routed(string subagent) => new(SkillActivationPath.Routed, subagent, null);
-
-    public static SkillActivationDecision Error(string errorMessage) => new(SkillActivationPath.Inline, null, errorMessage);
+    /// <summary>
+    /// The routing metadata is present and invalid. The skill must not activate. <paramref name="Reason"/> is
+    /// the operator-facing text.
+    /// </summary>
+    public sealed record Invalid(string Reason) : SkillActivationDecision;
 }
 
 public static partial class SkillActivationRouter
@@ -36,11 +35,11 @@ public static partial class SkillActivationRouter
     public static SkillActivationDecision Resolve(SkillEntry skill)
     {
         if (!skill.HasSubagentRoutingMetadata)
-            return SkillActivationDecision.Inline();
+            return new SkillActivationDecision.Inline();
 
         if (!string.IsNullOrWhiteSpace(skill.SubagentMetadataError))
         {
-            return SkillActivationDecision.Error(
+            return new SkillActivationDecision.Invalid(
                 $"Skill '/{skill.Name}' has invalid metadata.subagent: {skill.SubagentMetadataError} "
                 + $"Fix or remove metadata.subagent in {skill.FilePath}.");
         }
@@ -48,19 +47,19 @@ public static partial class SkillActivationRouter
         var target = skill.Subagent?.Trim();
         if (string.IsNullOrWhiteSpace(target))
         {
-            return SkillActivationDecision.Error(
+            return new SkillActivationDecision.Invalid(
                 $"Skill '/{skill.Name}' has invalid metadata.subagent: value is required. "
                 + $"Fix or remove metadata.subagent in {skill.FilePath}.");
         }
 
         if (!IsValidSubagentName(target))
         {
-            return SkillActivationDecision.Error(
+            return new SkillActivationDecision.Invalid(
                 $"Skill '/{skill.Name}' has invalid metadata.subagent '{target}': expected lowercase kebab-case name. "
                 + $"Fix or remove metadata.subagent in {skill.FilePath}.");
         }
 
-        return SkillActivationDecision.Routed(target);
+        return new SkillActivationDecision.Routed(target);
     }
 
     public static bool IsValidSubagentName(string value)

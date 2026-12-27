@@ -5,7 +5,6 @@
 // -----------------------------------------------------------------------
 using Microsoft.Extensions.AI;
 using Netclaw.Actors.Tools;
-using Netclaw.Tools;
 
 namespace Netclaw.Actors.Sessions.Handlers;
 
@@ -29,8 +28,6 @@ internal sealed class DiscoveredToolCache
     /// followed by any loaded Deferred tools with an active lease.
     /// </summary>
     public IReadOnlyList<AITool> AvailableTools => _availableTools;
-
-    public int BaseToolCount => _baseToolCount;
 
     public int LoadedToolCount => Math.Max(0, _availableTools.Count - _baseToolCount);
 
@@ -99,7 +96,7 @@ internal sealed class DiscoveredToolCache
     /// <summary>
     /// Remember a loaded Deferred tool with a lease for future turns.
     /// </summary>
-    public void Remember(string toolName, INetclawTool tool, int leaseTurns, int maxCount)
+    public void Remember(string toolName, int leaseTurns, int maxCount)
     {
         if (leaseTurns <= 0 || maxCount <= 0)
             return;

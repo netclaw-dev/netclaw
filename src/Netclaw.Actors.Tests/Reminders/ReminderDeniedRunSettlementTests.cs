@@ -162,7 +162,7 @@ public sealed class ReminderDeniedRunSettlementTests : TestKit, IAsyncDisposable
         var saved = await manager.Ask<ReminderSavedResponse>(
             new SaveReminderCommand(definition, Authorization: new ReminderAudienceAuthorizationContext(TrustAudience.Team, "test")),
             TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
-        Assert.True(saved.Success, saved.ErrorMessage);
+        Assert.IsType<ReminderSavedResponse.Saved>(saved);
 
         await AwaitHistoryAsync(definition.Id, 1);
         // The manager appends the history row and then ends the one-shot in the same message.

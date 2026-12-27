@@ -80,9 +80,6 @@ public abstract class ChannelLifecycleActor<TSnapshot, TConnectCommand> : Receiv
     /// </summary>
     protected IActorRef SelfRef { get; private set; } = ActorRefs.Nobody;
 
-    /// <summary>Operator-facing channel name ("Discord", "Mattermost") used in health details and logs.</summary>
-    protected string ChannelDisplayName => _channelDisplayName;
-
     /// <summary>The health detail reported once a stop has fully completed.</summary>
     protected string DisconnectedDetail => _disconnectedDetail;
 
@@ -92,12 +89,6 @@ public abstract class ChannelLifecycleActor<TSnapshot, TConnectCommand> : Receiv
         get => _healthDetail;
         set => _healthDetail = value;
     }
-
-    /// <summary>Monotonic connect-attempt stamp used to ignore stale start/timeout work.</summary>
-    protected long CurrentConnectAttempt => _connectAttempt;
-
-    /// <summary>Whether an operator connect ask is awaiting a reply.</summary>
-    protected bool HasPendingConnect => _pendingConnectReplyTo is not null;
 
     /// <summary>True while the transport-level connection is up.</summary>
     protected abstract bool IsTransportConnected { get; }
@@ -283,7 +274,7 @@ public abstract class ChannelLifecycleActor<TSnapshot, TConnectCommand> : Receiv
         // ONE canonical transient-fail path whether or not an operator ask is
         // pending: fail the ask, publish CleanReconnectRequired, stop the
         // transport, and land in Disconnected with the auto-retry scheduled.
-        // (Branching on HasPendingConnect here previously produced a permanent
+        // (Branching on a pending connect here previously produced a permanent
         // zombie: a behavior with no retry scheduled and the transport left
         // running.)
         RequestCleanReconnect(timedOut.Exception.Message);

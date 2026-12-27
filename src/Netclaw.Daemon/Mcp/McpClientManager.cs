@@ -168,19 +168,19 @@ internal sealed class McpClientManager : IHostedService, IDisposable, IMcpToolIn
 
             _stopping = true;
             _lifetimeCancellation.Cancel();
-            _stopTask = StopCoreAsync(cancellationToken);
+            _stopTask = StopCoreAsync();
             return _stopTask;
         }
     }
 
-    private async Task StopCoreAsync(CancellationToken cancellationToken)
+    private async Task StopCoreAsync()
     {
         var failures = new List<Exception>();
         foreach (var (serverName, lifecycle) in _servers)
         {
             try
             {
-                await StopServerAsync(serverName, lifecycle, cancellationToken);
+                await StopServerAsync(serverName, lifecycle);
             }
             catch (Exception ex)
             {
@@ -193,9 +193,6 @@ internal sealed class McpClientManager : IHostedService, IDisposable, IMcpToolIn
         if (failures.Count > 1)
             throw new AggregateException("One or more MCP clients failed during shutdown.", failures);
     }
-
-    public McpClient? GetClient(McpServerName serverName)
-        => _servers.GetValueOrDefault(serverName)?.Snapshot?.Client;
 
     public IReadOnlyDictionary<McpServerName, McpServerStatus> GetServerStatuses()
     {
@@ -1154,8 +1151,7 @@ internal sealed class McpClientManager : IHostedService, IDisposable, IMcpToolIn
 
     private async Task StopServerAsync(
         McpServerName serverName,
-        McpServerLifecycle lifecycle,
-        CancellationToken shutdownCancellation)
+        McpServerLifecycle lifecycle)
     {
         await lifecycle.Gate.WaitAsync(CancellationToken.None);
         try
@@ -2241,9 +2237,6 @@ internal sealed class McpClientManager : IHostedService, IDisposable, IMcpToolIn
     /// for a change. Equal fingerprints mean the catalog is unchanged; any add, remove,
     /// rename, or schema edit changes the checksum.
     /// </summary>
-    internal static string ComputeCatalogFingerprint(IEnumerable<AIFunction> tools)
-        => ComputeCatalogFingerprint(tools, []);
-
     internal static string ComputeCatalogFingerprint(
         IEnumerable<AIFunction> tools,
         IEnumerable<McpPromptDescriptor> prompts)

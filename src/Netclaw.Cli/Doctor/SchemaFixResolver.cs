@@ -17,17 +17,15 @@ namespace Netclaw.Cli.Doctor;
 /// </summary>
 public static class SchemaFixResolver
 {
-    internal const string RemovedPropertyPrefix = "Removed disallowed property";
-
     /// <summary>
     /// Validates config against schema and applies safe fixes for known error patterns.
-    /// Returns true if any fixes were applied; <paramref name="appliedFixes"/> lists descriptions.
+    /// Returns true if any fixes were applied; <paramref name="appliedFixes"/> lists the steps.
     /// </summary>
     public static bool TryApplySchemaFixes(
         JsonSchema schema,
         JsonObject schemaJson,
         JsonObject config,
-        out List<string> appliedFixes)
+        out List<ConfigFixStep> appliedFixes)
     {
         appliedFixes = [];
 
@@ -56,6 +54,51 @@ public static class SchemaFixResolver
         changed |= TryRemoveDisallowedProperties(schemaJson, config, failingDetails, appliedFixes);
         changed |= TryInsertMissingDefaults(schemaJson, config, failingDetails, appliedFixes);
         return changed;
+    }
+
+    /// <summary>
+    /// Gives each key the spelling that the schema declares, when only the letter case differs. The
+    /// daemon reads such a key, but the schema and the fixes that follow do not find it. Without this step
+    /// <see cref="TryRemoveDisallowedProperties"/> deletes a setting that is in use. A name that the
+    /// operator chose, such as a provider name, stays as it is. No object in <paramref name="config"/> has
+    /// two spellings of one key.
+    /// </summary>
+    internal static void RestoreDeclaredKeys(JsonObject schemaJson, JsonObject config)
+        => RestoreDeclaredKeys(schemaJson, [schemaJson], config);
+
+    private static void RestoreDeclaredKeys(JsonObject schemaRoot, IEnumerable<JsonNode?> schemas, JsonNode? value)
+    {
+        // Models has an old and a new shape under oneOf. A file has the keys of one of them.
+        var shapes = schemas
+            .Select(schema => FollowRef(schemaRoot, schema as JsonObject))
+            .OfType<JsonObject>()
+            .SelectMany(static schema => (schema["oneOf"] as JsonArray ?? []).OfType<JsonObject>().Prepend(schema))
+            .ToList();
+        if (value is JsonArray array)
+        {
+            foreach (var item in array)
+                RestoreDeclaredKeys(schemaRoot, shapes.Select(static shape => shape["items"]), item);
+            return;
+        }
+
+        if (value is not JsonObject obj)
+            return;
+
+        for (var i = 0; i < obj.Count; i++)
+        {
+            var (key, child) = obj.GetAt(i);
+            var declared = shapes
+                .SelectMany(static shape => shape["properties"] as JsonObject ?? [])
+                .Select(static property => property.Key)
+                .FirstOrDefault(name => string.Equals(name, key, StringComparison.OrdinalIgnoreCase)) ?? key;
+            if (declared != key)
+            {
+                obj.RemoveAt(i);
+                obj.Insert(i, declared, child);
+            }
+
+            RestoreDeclaredKeys(schemaRoot, shapes.Select(shape => shape["properties"]?[declared] ?? shape["additionalProperties"]), child);
+        }
     }
 
     internal static bool HasValidAncestor(
@@ -102,7 +145,7 @@ public static class SchemaFixResolver
         JsonObject schemaJson,
         JsonObject config,
         List<EvaluationResults> failingDetails,
-        List<string> appliedFixes)
+        List<ConfigFixStep> appliedFixes)
     {
         var changed = false;
 
@@ -121,6 +164,11 @@ public static class SchemaFixResolver
 
             var segments = ParseJsonPointer(instancePath);
             if (segments.Length == 0)
+                continue;
+
+            // The schema lists the audiences in another order than the C# enum, and a wrong name can give more
+            // access. The Config Schema check reports the number.
+            if (segments.Contains("ChannelAudiences", StringComparer.OrdinalIgnoreCase))
                 continue;
 
             if (ResolveConfigValue(config, segments) is not JsonValue jsonVal
@@ -143,7 +191,7 @@ public static class SchemaFixResolver
 
             if (SetConfigValue(config, segments, JsonValue.Create(enumStr)))
             {
-                appliedFixes.Add($"{instancePath}: {intValue} → \"{enumStr}\"");
+                appliedFixes.Add(new ConfigFixStep.Edit($"{instancePath}: {intValue} → \"{enumStr}\""));
                 changed = true;
             }
         }
@@ -167,7 +215,7 @@ public static class SchemaFixResolver
         JsonObject schemaJson,
         JsonObject config,
         List<EvaluationResults> failingDetails,
-        List<string> appliedFixes)
+        List<ConfigFixStep> appliedFixes)
     {
         var changed = false;
 
@@ -197,12 +245,19 @@ public static class SchemaFixResolver
             // Remove the property from its parent
             var parentSegments = segments[..^1];
             var propertyName = segments[^1];
+
+            // "AllowedUserIds:0" is not in the schema, but the daemon reads it as an item of the list. Without
+            // it the list is empty, and an empty list admits everyone. The same applies to a value below such a
+            // key, as in "docs:Headers": { "X-A": "1" }. The Config Schema check reports the key.
+            if (segments.Any(static segment => segment.Contains(':', StringComparison.Ordinal)))
+                continue;
+
             if (ResolveConfigNode(config, parentSegments) is JsonObject parent
                 && parent.ContainsKey(propertyName)
                 && !HoldsCredential(propertyName, parent[propertyName]))
             {
                 parent.Remove(propertyName);
-                appliedFixes.Add($"{RemovedPropertyPrefix} {instancePath}");
+                appliedFixes.Add(new ConfigFixStep.RemovedProperty(instancePath));
                 changed = true;
             }
         }
@@ -255,7 +310,7 @@ public static class SchemaFixResolver
         JsonObject schemaJson,
         JsonObject config,
         List<EvaluationResults> failingDetails,
-        List<string> appliedFixes)
+        List<ConfigFixStep> appliedFixes)
     {
         var changed = false;
 
@@ -307,7 +362,7 @@ public static class SchemaFixResolver
                 var fullPath = parentSegments.Length == 0
                     ? $"/{propName}"
                     : $"{instancePath}/{propName}";
-                appliedFixes.Add($"Inserted default for {fullPath}");
+                appliedFixes.Add(new ConfigFixStep.Edit($"Inserted default for {fullPath}"));
                 changed = true;
             }
         }

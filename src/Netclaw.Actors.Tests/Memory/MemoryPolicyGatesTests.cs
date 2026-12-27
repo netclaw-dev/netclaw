@@ -190,7 +190,7 @@ public sealed class MemoryPolicyGatesTests
         var gate = new MemoryProposalGate();
         var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
-        var accepted = gate.Accept(
+        var accepted = gate.Evaluate(
         [
             MemoryProposalTestFactory.FromWire(
                 "append_record",
@@ -231,7 +231,7 @@ public sealed class MemoryPolicyGatesTests
                 null,
                 "execution trace")
         ],
-        now);
+        now).MemoryOperations;
 
         var evidence = Assert.Single(accepted, x => x.MemoryClass == "evidence");
         var trace = Assert.Single(accepted, x => x.MemoryClass == "trace");
@@ -247,7 +247,7 @@ public sealed class MemoryPolicyGatesTests
         var gate = new MemoryProposalGate();
         var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
-        var accepted = gate.Accept(
+        var accepted = gate.Evaluate(
         [
             MemoryProposalTestFactory.FromWire(
                 "upsert_document",
@@ -269,40 +269,9 @@ public sealed class MemoryPolicyGatesTests
                 null,
                 "missing retrieval metadata")
         ],
-        now);
+        now).MemoryOperations;
 
         Assert.Empty(accepted);
-    }
-
-    [Fact]
-    public void RecallPlanGate_forces_automatic_mode_to_durable_fact_only()
-    {
-        var gate = new RecallPlanGate();
-        var request = new RecallPlanningRequest(
-            "slack/thread",
-            "automatic",
-            "What hotel should I stay in there",
-            ["I am speaking at Stir Trek in Ohio"],
-            ["We found Easton hotel options"],
-            ["Stir Trek", "Easton"],
-            8,
-            3);
-
-        var plan = gate.Clamp(
-            new RecallQueryPlan(
-                "automatic",
-                "lodging",
-                ["Stir Trek"],
-                ["near venue"],
-                ["Stir Trek", "Easton", "hotel"],
-                ["durable_fact", "evidence"],
-                10,
-                true),
-            request);
-
-        Assert.Equal(["durable_fact"], plan.MemoryClasses);
-        Assert.False(plan.AllowExpiredEvidence);
-        Assert.True(plan.MaxResults <= 3);
     }
 
     [Fact]
@@ -311,7 +280,7 @@ public sealed class MemoryPolicyGatesTests
         var gate = new MemoryProposalGate();
         var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
-        var accepted = gate.Accept(
+        var accepted = gate.Evaluate(
         [
             MemoryProposalTestFactory.FromWire(
                 "upsert_document", // LLM incorrectly chose upsert_document
@@ -333,7 +302,7 @@ public sealed class MemoryPolicyGatesTests
                 null,
                 "agent research finding")
         ],
-        now);
+        now).MemoryOperations;
 
         var op = Assert.Single(accepted);
         Assert.Equal("record", op.Kind);

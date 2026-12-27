@@ -139,52 +139,67 @@ public static class WebhookRouteProtocol
     // ===== Responses =====
 
     /// <summary>
-    /// What the actor did with an <see cref="UpsertRoute"/>. The four states are
-    /// exclusive, so one enum replaces the success flag, the created flag, and
-    /// the separate error code that could disagree with each other.
+    /// Outcome of an <see cref="UpsertRoute"/>, as a closed set of cases. A
+    /// caller matches on the case. Only a stored route carries a definition, and
+    /// only a rejection carries a reason.
     /// </summary>
-    public enum RouteSaveOutcome
+    public closed record RouteSaveResponse(WebhookRouteName RouteName)
+        : IWebhookRouteResponse, INoSerializationVerificationNeeded
     {
+        /// <summary>
+        /// The actor wrote the route file. <paramref name="Route"/> is the stored
+        /// definition, including the secret, so callers that project it to an
+        /// external surface must strip the secret first.
+        /// </summary>
+        public closed record Stored(WebhookRouteName RouteName, WebhookRouteConfig Route)
+            : RouteSaveResponse(RouteName);
+
         /// <summary>The actor wrote a route file that did not exist before.</summary>
-        Created = 0,
+        public sealed record Created(WebhookRouteName RouteName, WebhookRouteConfig Route)
+            : Stored(RouteName, Route);
 
         /// <summary>The actor merged the patch into an existing route file.</summary>
-        Updated = 1,
+        public sealed record Updated(WebhookRouteName RouteName, WebhookRouteConfig Route)
+            : Stored(RouteName, Route);
 
-        /// <summary>The merged definition failed validation. No file changed.</summary>
-        ValidationRejected = 2,
+        /// <summary>
+        /// The actor refused the patch. No file changed.
+        /// <paramref name="Reason"/> is the operator-facing text.
+        /// </summary>
+        public closed record Rejected(WebhookRouteName RouteName, string Reason)
+            : RouteSaveResponse(RouteName);
 
-        /// <summary>The caller lacks the authority for the route. No file changed.</summary>
-        AuthorityRejected = 3
-    }
+        /// <summary>The merged definition failed validation.</summary>
+        public sealed record ValidationRejected(WebhookRouteName RouteName, string Reason)
+            : Rejected(RouteName, Reason);
 
-    /// <summary>
-    /// Outcome of an <see cref="UpsertRoute"/>. <paramref name="Route"/> carries
-    /// the stored definition on success, including the secret, so callers that
-    /// project it to an external surface must strip the secret first. A
-    /// rejection carries a null route and the operator-facing reason.
-    /// </summary>
-    public sealed record RouteSaved(
-        WebhookRouteName RouteName,
-        RouteSaveOutcome Outcome,
-        WebhookRouteConfig? Route,
-        string? ErrorMessage = null) : IWebhookRouteResponse, INoSerializationVerificationNeeded
-    {
-        /// <summary>True when the actor wrote the route file.</summary>
-        public bool Success => Outcome is RouteSaveOutcome.Created or RouteSaveOutcome.Updated;
+        /// <summary>The caller lacks the authority for the route.</summary>
+        public sealed record AuthorityRejected(WebhookRouteName RouteName, string Reason)
+            : Rejected(RouteName, Reason);
     }
 
     /// <summary>Outcome of a <see cref="DeleteRoute"/>.</summary>
     public sealed record RouteDeleted(WebhookRouteName RouteName, bool Found)
         : IWebhookRouteResponse, INoSerializationVerificationNeeded;
 
-    /// <summary>
-    /// Outcome of a <see cref="GetRoute"/>. <paramref name="Found"/> reports
-    /// whether the file exists; a found route with a null
-    /// <paramref name="Route"/> is a file that exists but does not parse.
-    /// </summary>
-    public sealed record RouteResponse(WebhookRouteName RouteName, bool Found, WebhookRouteConfig? Route)
-        : IWebhookRouteResponse, INoSerializationVerificationNeeded;
+    /// <summary>Outcome of a <see cref="GetRoute"/>, as a closed set of cases.</summary>
+    public closed record RouteResponse(WebhookRouteName RouteName)
+        : IWebhookRouteResponse, INoSerializationVerificationNeeded
+    {
+        /// <summary>
+        /// The route file exists and parses. <paramref name="Route"/> includes the
+        /// secret, so callers that project it to an external surface must strip
+        /// the secret first.
+        /// </summary>
+        public sealed record Found(WebhookRouteName RouteName, WebhookRouteConfig Route)
+            : RouteResponse(RouteName);
+
+        /// <summary>No route file exists for the name.</summary>
+        public sealed record NotFound(WebhookRouteName RouteName) : RouteResponse(RouteName);
+
+        /// <summary>The route file exists but does not parse.</summary>
+        public sealed record Unreadable(WebhookRouteName RouteName) : RouteResponse(RouteName);
+    }
 
     /// <summary>
     /// One entry of a <see cref="RouteListResponse"/>. A null

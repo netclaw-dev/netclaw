@@ -104,8 +104,9 @@ public sealed class SearchConfigEditorViewModelTests : IDisposable
         vm.SelectBackendForEditing("duckduckgo");
 
         Assert.Equal(SearchConfigEditorScreen.Entry, vm.CurrentScreen.Value);
-        Assert.False(vm.IsDirty);
         Assert.Equal("duckduckgo", vm.CurrentBackendValue);
+        Assert.Empty(vm.FieldValues["Search.BraveApiKey"].Value);
+        Assert.Empty(vm.FieldValues["Search.SearXngEndpoint"].Value);
     }
 
     [Fact]
@@ -195,7 +196,7 @@ public sealed class SearchConfigEditorViewModelTests : IDisposable
         var gate = new TaskCompletionSource();
         using var vm = new SearchConfigEditorViewModel(_paths, new GatedHttpClientFactory(gate.Task));
         vm.SelectBackendForEditing("searxng");
-        vm.SetFieldValue("Search.SearXngEndpoint", "https://search.test.local");
+        vm.CommitField("Search.SearXngEndpoint", "https://search.test.local");
 
         // Start validation; the probe blocks in the gated handler, so it is genuinely in flight.
         var validation = vm.SubmitCurrentConfigurationFromInputAsync(TestContext.Current.CancellationToken);
@@ -215,7 +216,7 @@ public sealed class SearchConfigEditorViewModelTests : IDisposable
         var gate = new TaskCompletionSource();
         using var vm = new SearchConfigEditorViewModel(_paths, new GatedHttpClientFactory(gate.Task));
         vm.SelectBackendForEditing("searxng");
-        vm.SetFieldValue("Search.SearXngEndpoint", "https://search.test.local");
+        vm.CommitField("Search.SearXngEndpoint", "https://search.test.local");
 
         // First submit starts a probe that blocks in the gated handler.
         var first = vm.SubmitCurrentConfigurationFromInputAsync(TestContext.Current.CancellationToken);
@@ -235,8 +236,8 @@ public sealed class SearchConfigEditorViewModelTests : IDisposable
     {
         using var vm = new SearchConfigEditorViewModel(_paths);
 
-        vm.SetFieldValue("Search.Backend", "brave");
-        vm.SetFieldValue("Search.BraveApiKey", "BSA-live-key");
+        vm.CommitField("Search.Backend", "brave");
+        vm.CommitField("Search.BraveApiKey", "BSA-live-key");
         vm.SaveWithoutProbeOverride();
 
         var config = File.ReadAllText(_paths.NetclawConfigPath);
@@ -297,8 +298,8 @@ public sealed class SearchConfigEditorViewModelTests : IDisposable
             "}\n");
 
         using var vm = new SearchConfigEditorViewModel(_paths);
-        vm.SetFieldValue("Search.Backend", "brave");
-        vm.SetFieldValue("Search.BraveApiKey", "");
+        vm.CommitField("Search.Backend", "brave");
+        vm.CommitField("Search.BraveApiKey", "");
         vm.SaveWithoutProbeOverride();
 
         var secrets = File.ReadAllText(_paths.SecretsPath);
@@ -310,8 +311,8 @@ public sealed class SearchConfigEditorViewModelTests : IDisposable
     {
         using var vm = new SearchConfigEditorViewModel(_paths);
 
-        vm.SetFieldValue("Search.Backend", "brave");
-        vm.SetFieldValue("Search.BraveApiKey", "");
+        vm.CommitField("Search.Backend", "brave");
+        vm.CommitField("Search.BraveApiKey", "");
 
         var issues = vm.ValidationSummary.Value.IssuesFor("Search.BraveApiKey");
         Assert.Contains(issues, static issue => issue.Message.Contains("API key", StringComparison.OrdinalIgnoreCase));
@@ -391,8 +392,8 @@ public sealed class SearchConfigEditorViewModelTests : IDisposable
     {
         using var vm = new SearchConfigEditorViewModel(_paths);
 
-        vm.SetFieldValue("Search.Backend", "searxng");
-        vm.SetFieldValue("Search.SearXngEndpoint", "");
+        vm.CommitField("Search.Backend", "searxng");
+        vm.CommitField("Search.SearXngEndpoint", "");
 
         var issues = vm.ValidationSummary.Value.IssuesFor("Search.SearXngEndpoint");
         Assert.Contains(issues, static issue => issue.Message.Contains("requires an endpoint", StringComparison.OrdinalIgnoreCase));
@@ -403,12 +404,11 @@ public sealed class SearchConfigEditorViewModelTests : IDisposable
     {
         using var vm = new SearchConfigEditorViewModel(_paths);
 
-        vm.SetFieldValue("Search.Backend", "searxng");
-        var result = vm.CommitField("Search.SearXngEndpoint", "ftp://search.example.com");
+        vm.CommitField("Search.Backend", "searxng");
 
-        Assert.False(result.Success);
-        Assert.Contains(result.Issues,
-            static issue => issue.Message.Contains("http:// or https://", StringComparison.OrdinalIgnoreCase));
+        Assert.False(vm.CommitField("Search.SearXngEndpoint", "ftp://search.example.com"));
+        Assert.Equal(ConfigStatusTone.Error, vm.Status.Value.Tone);
+        Assert.Contains("http:// or https://", vm.Status.Value.Text, StringComparison.OrdinalIgnoreCase);
         Assert.Equal("ftp://search.example.com", vm.FieldValues["Search.SearXngEndpoint"].Value);
     }
 
@@ -418,7 +418,7 @@ public sealed class SearchConfigEditorViewModelTests : IDisposable
         var configBefore = File.ReadAllText(_paths.NetclawConfigPath);
         using var vm = new SearchConfigEditorViewModel(_paths);
 
-        vm.SetFieldValue("Search.Backend", "brave");
+        vm.CommitField("Search.Backend", "brave");
         vm.SaveWithoutProbeOverride();
 
         Assert.Equal(SearchConfigEditorDialog.None, vm.ActiveDialog.Value);
@@ -436,7 +436,7 @@ public sealed class SearchConfigEditorViewModelTests : IDisposable
 
         vm.SelectBackendForEditing("searxng");
         vm.StageFieldValue("Search.SearXngEndpoint", "https://search.example.com");
-        vm.CommitFieldValue("Search.SearXngEndpoint");
+        vm.CommitField("Search.SearXngEndpoint", vm.FieldValues["Search.SearXngEndpoint"].Value);
         vm.OnDeactivating();
         vm.OnActivated();
 
@@ -452,11 +452,12 @@ public sealed class SearchConfigEditorViewModelTests : IDisposable
         vm.SelectBackendForEditing("searxng");
         var field = Assert.IsType<ProjectedConfigField>(vm.CurrentProviderField);
 
-        var result = vm.CommitField(field.Path, "search.local");
-
-        Assert.False(result.Success);
+        Assert.False(vm.CommitField(field.Path, "search.local"));
         Assert.Equal("search.local", vm.FieldValues[field.Path].Value);
-        Assert.Equal("(not configured)", vm.GetDisplayValue(field));
+
+        // The accepted endpoint is still empty, so a save reports the missing endpoint and not the bad draft.
+        vm.SaveWithoutProbeOverride();
+        Assert.Contains("requires an endpoint", vm.Status.Value.Text, StringComparison.OrdinalIgnoreCase);
     }
 
     private sealed class StubHttpClientFactory(Func<HttpRequestMessage, HttpResponseMessage> handler) : IHttpClientFactory

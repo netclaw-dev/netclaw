@@ -26,38 +26,50 @@ internal static partial class NetclawProtoMapper
 
     internal static IMessage ToProtoMessage(object obj) => obj switch
     {
+        SessionEvent v => SessionEventToProto(v),
         SessionId v => ToProto(v),
         SendUserMessage v => ToProto(v),
         SerializableChatMessage v => ToProto(v),
         SerializableMediaReference v => ToProto(v),
         SerializableToolCall v => ToProto(v),
+        SessionSnapshot v => ToProtoV2(v),
+        WorkingContext v => ToProto(v),
+        ReminderId v => ToProto(v),
+        ReminderDelivery v => ToProto(v),
+        ReminderSchedule v => ToProto(v),
+        ReminderPayload v => ToProto(v),
+        CursorAdvanced v => ToProto(v),
+        PendingApprovalPromptTracked v => ToProto(v),
+        PendingApprovalPromptCleared v => ToProto(v),
+        MemoriesDistilledV2 v => ToProto(v),
+        _ => throw NoProtoMapping(obj)
+    };
+
+    // The name differs from ToProto on purpose. A ToProto(SessionEvent) overload would bind an event that has no
+    // overload of its own, and the call would then recurse.
+    private static IMessage SessionEventToProto(SessionEvent evt) => evt switch
+    {
         TurnRecorded v => ToProto(v),
         InputAdmitted v => ToProto(v),
         InputClosed v => ToProto(v),
-        SessionTitleSet v => ToProto(v),
-        ContinuationAuthorized v => ToProto(v),
-        SessionCompacted v => ToProto(v),
         ToolBatchStarted v => ToProto(v),
         ToolCallRecorded v => ToProto(v),
         ToolApprovalRequested v => ToProto(v),
         ToolApprovalResolved v => ToProto(v),
         ToolBatchAbandoned v => ToProto(v),
         SessionBackgroundJobsReaped v => ToProto(v),
-        SessionSnapshot v => ToProtoV2(v),
+        AdoptedContextRecorded v => ToProto(v),
+        ContinuationAuthorized v => ToProto(v),
+        SessionTitleSet v => ToProto(v),
+        SessionCompacted v => ToProto(v),
         ChildRunAccepted v => ToProto(v),
         ChildRunEvent v => ToProto(v),
-        WorkingContext v => ToProto(v),
-        ReminderId v => ToProto(v),
-        ReminderDelivery v => ToProto(v),
-        ReminderSchedule v => ToProto(v),
-        ReminderPayload v => ToProto(v),
-        AdoptedContextRecorded v => ToProto(v),
-        CursorAdvanced v => ToProto(v),
-        PendingApprovalPromptTracked v => ToProto(v),
-        PendingApprovalPromptCleared v => ToProto(v),
-        MemoriesDistilledV2 v => ToProto(v),
-        _ => throw new ArgumentException($"No proto mapping for {obj.GetType().FullName}")
+        // Only the reader creates this event, from deployed rows. No writer persists it.
+        LegacyCoordinationEvent => throw NoProtoMapping(evt)
     };
+
+    private static ArgumentException NoProtoMapping(object obj)
+        => new($"No proto mapping for {obj.GetType().FullName}");
 
     // ── SessionId ──
 

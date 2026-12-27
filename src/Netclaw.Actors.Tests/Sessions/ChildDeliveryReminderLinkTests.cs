@@ -55,6 +55,29 @@ public abstract class ChildDeliveryReminderLinkTestBase : ChildLifetimeTestBase
     protected static async Task<TurnCompleted> NextTurnAsync(Akka.TestKit.TestProbe subscriber)
         => await subscriber.FishForMessageAsync<TurnCompleted>(_ => true, Deadline, cancellationToken: Cancellation);
 
+    /// <summary>
+    /// Restarts the session while the child runs. Recovery records the child as lost and starts the child-delivery
+    /// turn at once, and the session does not replay <see cref="TurnCompleted"/> to a late subscriber. The gate
+    /// holds the model call of that turn until the new subscriber joins.
+    /// </summary>
+    protected async Task<(Akka.TestKit.TestProbe Subscriber, TurnCompleted Delivery)> RestartIntoDeliveryTurnAsync(
+        SessionId sessionId)
+    {
+        await StopSessionAsync(sessionId);
+        var deliveryGate = NewGate();
+        FakeChat.NextResponseGate = deliveryGate;
+        try
+        {
+            var recovered = await JoinFullAsync(sessionId);
+            deliveryGate.TrySetResult();
+            return (recovered, await NextTurnAsync(recovered));
+        }
+        finally
+        {
+            deliveryGate.TrySetResult();
+        }
+    }
+
     protected void SendDeliveryFailed(SessionId sessionId, TurnNumber turn, DeliveryFailureKind kind)
         => SessionManager.Tell(new DeliveryFailed
         {
@@ -210,9 +233,7 @@ public sealed class ChildDeliveryReminderLinkTests : ChildDeliveryReminderLinkTe
         var (_, _, childGate) = await StartChildFromReminderAsync(sessionId);
         try
         {
-            await StopSessionAsync(sessionId);
-            var recovered = await JoinFullAsync(sessionId);
-            var delivery = await NextTurnAsync(recovered);
+            var (recovered, delivery) = await RestartIntoDeliveryTurnAsync(sessionId);
             Assert.Empty(delivery.OpenChildRunIds);
 
             // Act
@@ -494,9 +515,7 @@ public sealed class ChildDeliveryReminderLinkSnapshotTests : ChildDeliveryRemind
         var (_, _, childGate) = await StartChildFromReminderAsync(sessionId);
         try
         {
-            await StopSessionAsync(sessionId);
-            var recovered = await JoinFullAsync(sessionId);
-            var delivery = await NextTurnAsync(recovered);
+            var (recovered, delivery) = await RestartIntoDeliveryTurnAsync(sessionId);
 
             // Act
             SendDeliveryFailed(sessionId, delivery.TurnNumber, DeliveryFailureKind.TransportFailure);

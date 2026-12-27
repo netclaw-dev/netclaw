@@ -4,6 +4,8 @@
 // </copyright>
 // -----------------------------------------------------------------------
 using Netclaw.Actors.Channels;
+using Netclaw.Actors.Sessions.Handlers;
+using static Netclaw.Actors.Sessions.SessionProtocol;
 
 namespace Netclaw.Actors.Sessions;
 
@@ -23,4 +25,17 @@ internal static class ChildConsentPause
         => isChildNotice
            || (SessionToolWorkflow.IsAutomation(authority.RequesterPrincipal) && !authority.IsChildConsentNotice);
     // </child-consent-predicate>
+
+    /// <summary>
+    /// The one pause filter of the recovery queue and the restart resume. An input with a damaged authority record is in
+    /// neither list. The caller logs it, and it stays pending.
+    /// </summary>
+    public static (IReadOnlyList<InputAdmitted> Held, IReadOnlyList<InputAdmitted> Free, IReadOnlyList<InputAdmitted> Damaged)
+        Split(IEnumerable<InputAdmitted> inputs)
+    {
+        var (valid, damaged) = SessionInputFlow.SplitByAuthority(inputs);
+        var held = valid.ToLookup(static pair => Holds(pair.Authority, isChildNotice: pair.Input.ChildNotice is not null),
+            static pair => pair.Input);
+        return ([.. held[true]], [.. held[false]], damaged);
+    }
 }

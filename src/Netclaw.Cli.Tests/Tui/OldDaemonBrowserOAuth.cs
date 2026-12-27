@@ -4,7 +4,6 @@
 // </copyright>
 // -----------------------------------------------------------------------
 using System.Net;
-using Microsoft.Extensions.Configuration;
 using Netclaw.Cli.Daemon;
 using Netclaw.Configuration;
 using Netclaw.Providers;
@@ -35,7 +34,7 @@ internal sealed class OldDaemonBrowserOAuth : IHttpClientFactory
     public HttpClient CreateClient(string name) => new(new Handler(this));
 
     public DaemonApi CreateApi(NetclawPaths paths)
-        => new(this, new ConfigurationBuilder().Build(), paths, DaemonApiTestDependencies.CreateProofProtector(), TimeProvider.System);
+        => new(this, paths, DaemonApiTestDependencies.CreateProofProtector(), TimeProvider.System);
 
     public ProviderDescriptorRegistry PauseViewBuildsAtTheProviderName(ProviderDescriptorRegistry registry)
         => new(registry.KnownTypeKeys.Select(key => key == ProviderType

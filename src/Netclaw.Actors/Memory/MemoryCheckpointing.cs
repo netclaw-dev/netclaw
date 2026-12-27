@@ -15,9 +15,7 @@ public sealed record MemoryCheckpointRequest(
     int Priority,
     object Payload);
 
-public sealed record MemoryCheckpointEnqueueResult(
-    string CheckpointId,
-    long EnqueuedAtMs);
+public sealed record MemoryCheckpointEnqueueResult(string CheckpointId);
 
 public interface IMemoryCheckpointSink
 {
@@ -26,21 +24,11 @@ public interface IMemoryCheckpointSink
 
 public sealed class NullMemoryCheckpointSink : IMemoryCheckpointSink
 {
-    public static readonly NullMemoryCheckpointSink Instance = new(TimeProvider.System);
-
-    private readonly TimeProvider _timeProvider;
-
-    public NullMemoryCheckpointSink() : this(TimeProvider.System) { }
-
-    public NullMemoryCheckpointSink(TimeProvider timeProvider)
-    {
-        _timeProvider = timeProvider;
-    }
+    public static readonly NullMemoryCheckpointSink Instance = new();
 
     public Task<MemoryCheckpointEnqueueResult> EnqueueAsync(MemoryCheckpointRequest request, CancellationToken ct = default)
     {
-        var now = _timeProvider.GetUtcNow().ToUnixTimeMilliseconds();
-        return Task.FromResult(new MemoryCheckpointEnqueueResult($"noop-{Guid.NewGuid():N}", now));
+        return Task.FromResult(new MemoryCheckpointEnqueueResult($"noop-{Guid.NewGuid():N}"));
     }
 }
 
@@ -69,6 +57,6 @@ public sealed class SQLiteMemoryCheckpointSink(
             CreatedAtMs: now,
             UpdatedAtMs: now), ct);
 
-        return new MemoryCheckpointEnqueueResult(checkpointId, now);
+        return new MemoryCheckpointEnqueueResult(checkpointId);
     }
 }

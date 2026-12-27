@@ -19,7 +19,7 @@ internal sealed record EndedView(
 /// <summary>
 /// Reads and builds the additive protocol members of change <c>oneshot-reminder-autodelete</c>
 /// (<c>ReminderEndedInfo</c>, <c>GetReminderResponse.Ended</c>, <c>ReminderStatusResponse.Ended</c>,
-/// <c>ReminderCancelledResponse.AlreadyEnded</c>, <c>ReminderCancelledResponse.Deleted</c>).
+/// <c>ReminderCancelledResponse.AlreadyEnded.Ended</c>).
 /// The members do not exist before the implementation. Reflection keeps the test projects
 /// compiling, and each missing member fails the test with a message that names it.
 /// The exact shapes are in design.md, decision D7.
@@ -55,9 +55,6 @@ internal static class ReminderEndedProtocol
                 $"{target.GetType().Name} has no '{member}' member yet (change oneshot-reminder-autodelete, design D7).");
         return property.GetValue(target);
     }
-
-    public static bool HasMember(object target, string member)
-        => target.GetType().GetProperty(member, BindingFlags.Public | BindingFlags.Instance) is not null;
 
     /// <summary>Builds a <c>ReminderEndedInfo</c> by constructor parameter name.</summary>
     public static object NewEndedInfo(

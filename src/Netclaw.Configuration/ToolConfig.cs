@@ -33,6 +33,12 @@ public sealed record PolicyConfiguration(
     {
         foreach (var (name, profile) in new[] { ("Personal", profiles.Personal), ("Team", profiles.Team), ("Public", profiles.Public) })
         {
+            if (profile.McpServerToolGrants is { } grants)
+            {
+                foreach (var notice in ApprovalOverrideKeys.DescribeServerSpellingNotices($"Tools.AudienceProfiles.{name}.McpServerToolGrants", grants.Keys, serverNames))
+                    yield return notice;
+            }
+
             if (profile.ApprovalPolicy is { } policy)
             {
                 foreach (var notice in ApprovalOverrideKeys.DescribeSpellingNotices($"Tools.AudienceProfiles.{name}.ApprovalPolicy", policy, serverNames))

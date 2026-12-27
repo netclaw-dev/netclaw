@@ -12,8 +12,6 @@ namespace Netclaw.Channels.Slack;
 /// </summary>
 public readonly record struct SlackChannelId(string Value)
 {
-    public static explicit operator SlackChannelId(string value) => new(value);
-
     public override string ToString() => Value;
 }
 
@@ -28,8 +26,6 @@ public readonly record struct SlackThreadTs(string Value)
     /// </summary>
     public static SlackThreadTs FromEventTs(SlackEventTs eventTs) => new(eventTs.Value);
 
-    public static explicit operator SlackThreadTs(string value) => new(value);
-
     public override string ToString() => Value;
 }
 
@@ -39,8 +35,6 @@ public readonly record struct SlackThreadTs(string Value)
 /// </summary>
 public readonly record struct SlackEventTs(string Value) : IComparable<SlackEventTs>
 {
-    public static explicit operator SlackEventTs(string value) => new(value);
-
     public override string ToString() => Value;
 
     /// <summary>
@@ -92,8 +86,6 @@ public readonly record struct SlackEventTs(string Value) : IComparable<SlackEven
 /// </summary>
 public readonly record struct SlackEventId(string Value)
 {
-    public static explicit operator SlackEventId(string value) => new(value);
-
     public override string ToString() => Value;
 
     /// <summary>
@@ -120,8 +112,6 @@ public readonly record struct SlackEventId(string Value)
 /// </summary>
 public readonly record struct SlackUserId(string Value)
 {
-    public static explicit operator SlackUserId(string value) => new(value);
-
     public override string ToString() => Value;
 }
 
@@ -130,7 +120,5 @@ public readonly record struct SlackUserId(string Value)
 /// </summary>
 public readonly record struct SlackBotId(string Value)
 {
-    public static explicit operator SlackBotId(string value) => new(value);
-
     public override string ToString() => Value;
 }

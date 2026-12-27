@@ -42,8 +42,6 @@ public sealed record SlackInboundMessage(
 
 public sealed record SlackThreadInbound(
     SessionId SessionId,
-    SlackChannelId ChannelId,
-    SlackThreadTs ThreadTs,
     SlackEventId EventId,
     TurnId TurnId,
     SenderId SenderId,

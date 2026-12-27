@@ -51,9 +51,6 @@ public sealed class FeatureSelectionStepViewModel : IWizardStepViewModel, ISecti
     public bool IsApplicable(WizardContext context) =>
         context.SelectedPosture != DeploymentPosture.Personal;
 
-    public int CurrentSubStep => 0;
-    public int SubStepCount => 1;
-
     public string GetHelpText() =>
         "  Space to toggle features, Enter to continue. Disabling a feature removes it from all audiences.";
 

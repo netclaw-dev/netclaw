@@ -83,7 +83,7 @@ document in the same diff.
 | TA-3 | `ToolAuthorizationMutationTests` (tool authorization mutation gate), `McpToolAudienceGrantsTests`, `ToolAudienceProfileDefaultsTests` |
 | TA-4 | `ToolApprovalConfigTests`, `SecurityPolicyDefaultsTests`, `ToolApprovalGateTests` |
 | TA-5 | Catalog deny rows with 0 approval service calls (`ShellApprovalDispositionMatrixTests`), `ToolAuthorizationMutationTests.Shell_hard_denial_prevents_dispatch_despite_approval`, `DispatchingToolExecutorLaunchTests`, `HardDenyParityCorpusTests`, `GlobPolicyMutationTests` (bound values), the shell analysis mutation gate (daemon kill pattern) |
-| TA-6 | `ToolPathPolicyTests`, `UnattendedPathAccessTests`, `PublicAudienceFileAccessPolicyTests`, `PathAccessPolicyMutationTests` (path access mutation gate), `DaemonToolPathPolicyFactoryTests`, `GlobPolicyMutationTests` (D5 glob match and link walk), `ShellConfigReadTests` (D6 gate), `ToolAuthorizerOrderMutationTests` with `scripts/run-shell-config-read-mutations.sh` (D6 mutation gate) |
+| TA-6 | `ToolPathPolicyTests`, `UnattendedPathAccessTests`, `PublicAudienceFileAccessPolicyTests`, `PathAccessPolicyMutationTests` (path access mutation gate), `DaemonToolPathPolicyFactoryTests`, `GlobPolicyMutationTests` (D5 glob match and link walk), `ShellConfigReadTests` (D6 gate), `ToolAuthorizerOrderMutationTests` with `scripts/run-mutation-gates.sh shell-config-read` (D6 mutation gate) |
 | TA-7 | `ShellApprovalDispositionMatrixTests` with `ShellApprovalCaseCatalog`, `MessyCommandOneTimeApprovalTests`, `ShellCommandAnalysisTests`, `PerCommandJudgmentMutationTests` (D1), `GlobPolicyMutationTests`, the shell analysis and shell assignment mutation gates |
 | TA-8 | `ToolApprovalActorTests`, `RepositoryWorktreeApprovalTests`, `ApprovalDirectoryMutationTests` (approval directory mutation gate), `ReviewedSafeShellPolicyTests`, `PathAccessPolicyMutationTests` (interactive read branch), `ApprovalPatternV3Tests` and `SubcommandEverywhereGrantTests` (legacy grant words) |
 | TA-9 | `DispatchingToolExecutorTests` correction cases, `SessionToolExecutionPipelineTests`, `ToolCorrectionDeliveryTests`, `TemporaryPathCorrectionPolicyTests` |
@@ -94,8 +94,8 @@ document in the same diff.
 | TA-14 | `DispatchingToolExecutorLaunchTests`, `ShellProcessLaunchTests`, `ShellToolTests`, background evals `queued_grant_revoked` and `queued_grant_valid` |
 | TA-15 | `DispatchingToolExecutorTests` trace cases, `AuthorizationAttemptIdTests`, `ShellPolicyEvidenceFixtureTests`, evals Category 9 |
 | TA-16 | `ApprovalsCommandTests`, `ApprovalsManagerPageTests`, `ToolAudienceProfilesDoctorCheckTests`, `SecurityPolicyDoctorCheckTests` |
-| TA-17 | `DispatchingToolExecutorTests`, `SessionToolWorkflowTests`, `ShellOnceSourceIdentityMutationTests`, `scripts/run-shell-once-identity-mutations.sh` |
-| TA-18 | `ShellNoProgramAuthorizationTests`, `ShellPolicyPathFactsTests`, `ShellProcessLaunchTests`, `NoProgramMutationTests`, `scripts/run-compound-redirect-mutations.sh` |
+| TA-17 | `DispatchingToolExecutorTests`, `SessionToolWorkflowTests`, `ShellOnceSourceIdentityMutationTests`, `scripts/run-mutation-gates.sh shell-once-identity` |
+| TA-18 | `ShellNoProgramAuthorizationTests`, `ShellPolicyPathFactsTests`, `ShellProcessLaunchTests`, `NoProgramMutationTests`, `scripts/run-mutation-gates.sh compound-redirect` |
 
 The outcome direction check (`scripts/check-approval-outcome-direction.py`)
 protects the Result column of the catalog snapshot. The focused mutation gates

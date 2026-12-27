@@ -129,25 +129,6 @@ public sealed class ContextWindowDoctorCheck : IDoctorCheck
             ProviderRuntimeConfiguration.FromJson(root));
     }
 
-    private static bool TryGetInt32(JsonNode node, out int value)
-    {
-        try
-        {
-            value = node.GetValue<int>();
-            return true;
-        }
-        catch (InvalidOperationException)
-        {
-            value = 0;
-            return false;
-        }
-        catch (FormatException)
-        {
-            value = 0;
-            return false;
-        }
-    }
-
     private async Task<int?> TryGetDaemonContextWindowAsync(CancellationToken ct)
     {
         try

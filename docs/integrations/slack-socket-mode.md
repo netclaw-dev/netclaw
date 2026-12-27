@@ -38,7 +38,6 @@ Put non-secret behavior in `~/.netclaw/config/netclaw.json`:
 {
   "Slack": {
     "Enabled": true,
-    "SocketMode": true,
     "MentionOnly": true,
     "DefaultChannelName": "openclaw"
   }
@@ -59,11 +58,11 @@ Put tokens in `~/.netclaw/config/secrets.json`:
 Supported Slack settings:
 
 - `Enabled` - toggles Slack channel startup
-- `SocketMode` - currently must be `true`
+- `SocketMode` - defaults to `true`, the only supported value, so you do not need to set it
 - `BotToken` - Slack bot token for Web API and auth
 - `AppToken` - Slack app-level token for Socket Mode
-- `DefaultChannelId` - optional hard filter to one channel ID
-- `DefaultChannelName` - optional channel name resolved at startup
+- `DefaultChannelId` - an extra allowed channel ID, beside `AllowedChannelIds`. You do not need it for a channel that `AllowedChannelIds` lists. The setup wizard does not write it. The channel editor lists the channel, and it deletes the key when you remove the channel there
+- `DefaultChannelName` - optional channel name resolved at startup. The daemon ignores it when `DefaultChannelId` is set. When the channel editor resolves the name, it replaces the key with `DefaultChannelId`
 - `MentionOnly` - if `true`, plain `message` events require bot mention
 - `MentionRequiredInThreadByChannel` - per-channel map (channel ID → bool); when `true` for a channel, thread replies there require a bot mention even in an active thread, and a mention re-reads the messages held since the last reply; unset channels default to `false`
 - `AllowDirectMessages` - defaults to `false` (secure by default)

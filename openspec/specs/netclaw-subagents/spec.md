@@ -281,8 +281,8 @@ between 5 and 600 seconds.
 
 The system SHALL emit structured `SubAgentOutput` events to session subscribers
 when a subagent starts and completes. These events SHALL be filtered under the
-`OutputFilter.ToolCalls` category. Tools that spawn subagents SHALL notify the
-session via `ToolExecutionContext.OnSubAgentActivity`.
+`OutputFilter.ToolCalls` category. The session SHALL emit these events from the
+lifecycle of the child run that it owns.
 
 #### Scenario: Subagent start event emitted
 
@@ -295,7 +295,7 @@ session via `ToolExecutionContext.OnSubAgentActivity`.
 #### Scenario: Subagent completion event emitted
 
 - **GIVEN** a subagent completes (success or failure)
-- **WHEN** the result is received by the calling tool
+- **WHEN** the owning session records the end of the child run
 - **THEN** a `SubAgentOutput` event with `Phase = Completed` is emitted
 - **AND** the event includes success status and duration
 

@@ -262,7 +262,6 @@ public sealed class WebhookRequestVerifierTests
     private static RegisteredWebhookRoute CreateRoute(WebhookRouteConfig config)
         => new(
             "github-issues",
-            "/tmp/github-issues.json",
             DateTimeOffset.Parse("2026-04-02T18:30:00Z"),
             config);
 

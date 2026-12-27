@@ -208,11 +208,6 @@ public sealed class GitHubCopilotDescriptor(
     // One parser feeds both the picker projection and the provider-local runtime
     // catalog. capabilities.type filters non-chat models but is not treated as
     // proof that /chat/completions is supported.
-    internal static ProviderProbeResult ParseCopilotModels(string json)
-    {
-        return ProjectProbeResult(ParseCopilotModelCapabilities(json));
-    }
-
     internal static IReadOnlyList<GitHubCopilotModelCapability> ParseCopilotModelCapabilities(string json)
     {
         var models = new List<GitHubCopilotModelCapability>();

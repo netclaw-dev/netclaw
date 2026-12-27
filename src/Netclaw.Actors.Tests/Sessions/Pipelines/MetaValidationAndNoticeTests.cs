@@ -80,9 +80,6 @@ public sealed class MetaValidationAndNoticeTests(ITestOutputHelper output) : Tes
         public int Invocations;
         public ToolExecutionContext? LastContext;
 
-        public Task AuthorizeAsync(FunctionCallContent toolCall, ToolExecutionContext? context = null, CancellationToken ct = default)
-            => Task.CompletedTask;
-
         // Mirror the real executor's registry-free pre-dispatch validation
         // (sentinel + meta values) so the pipeline rejects the same calls it
         // would in production. The schema/unknown-key half needs a registry and
@@ -101,14 +98,6 @@ public sealed class MetaValidationAndNoticeTests(ITestOutputHelper output) : Tes
     private sealed class RequiredRationaleExecutor : IToolExecutor
     {
         public int ExecutionCount;
-
-        public Task AuthorizeAsync(
-            FunctionCallContent toolCall,
-            ToolExecutionContext? context = null,
-            CancellationToken ct = default)
-        {
-            return Task.CompletedTask;
-        }
 
         public ToolArgumentRejection? ValidateToolCall(FunctionCallContent toolCall)
             => ToolCallMetaExtractor.ValidateRequiredRationale(
@@ -129,9 +118,6 @@ public sealed class MetaValidationAndNoticeTests(ITestOutputHelper output) : Tes
 
     private sealed class AccessDeniedExecutor(Exception denial) : IToolExecutor
     {
-        public Task AuthorizeAsync(FunctionCallContent toolCall, ToolExecutionContext? context = null, CancellationToken ct = default)
-            => Task.CompletedTask;
-
         public ToolArgumentRejection? ValidateToolCall(FunctionCallContent toolCall) => null;
 
         public Task<string> ExecuteAsync(FunctionCallContent toolCall, ToolExecutionContext? context = null, CancellationToken ct = default)
@@ -399,5 +385,4 @@ public sealed class MetaValidationAndNoticeTests(ITestOutputHelper output) : Tes
         Assert.Contains("Raw arguments prefix:", content);
         Assert.Equal(content, Assert.Single(second).Message.Content);
     }
-
 }

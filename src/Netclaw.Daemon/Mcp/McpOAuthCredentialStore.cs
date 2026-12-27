@@ -664,6 +664,10 @@ internal sealed class McpOAuthCredentialStore
             {
                 var section = root[SectionKey]?.AsObject() ?? [];
                 root[SectionKey] = section;
+
+                // Use the current spelling of the server name. The load finds the tokens by exact name, so with
+                // an older spelling the next start would need a new authorization.
+                section.Remove(serverName.Value);
                 section[serverName.Value] = JsonSerializer.SerializeToNode(credentials, JsonOptions);
                 return (root, null);
             },

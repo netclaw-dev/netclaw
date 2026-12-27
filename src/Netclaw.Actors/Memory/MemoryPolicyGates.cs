@@ -48,13 +48,6 @@ public sealed class MemoryProposalGate
         "\\b(today|tonight|tomorrow|this week|this month|right now|currently)\\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
-    public IReadOnlyList<SQLiteMemoryCurationOperation> Accept(
-        IReadOnlyList<MemoryProposal> proposals,
-        long nowMs,
-        string? boundary = null,
-        TrustAudience audience = TrustAudience.Public)
-        => Evaluate(proposals, nowMs, boundary, audience).MemoryOperations;
-
     public MemoryProposalGateResult Evaluate(
         IReadOnlyList<MemoryProposal> proposals,
         long nowMs,
@@ -118,7 +111,7 @@ public sealed class MemoryProposalGate
                     proposal.Content,
                     proposal.Rationale);
 
-                var mirrorOperation = TryBuildIdentityMirrorOperation(proposal, operation, memoryClass, nowMs, boundary, audience);
+                var mirrorOperation = TryBuildIdentityMirrorOperation(proposal, memoryClass, nowMs, boundary, audience);
                 accepted.Add(new AcceptedProposal(proposal, mirrorOperation, identityUpdate, index));
 
                 continue;
@@ -146,7 +139,7 @@ public sealed class MemoryProposalGate
 
             accepted.Add(new AcceptedProposal(
                 proposal,
-                BuildMemoryOperation(proposal, operation, memoryClass, sensitivity, recallMode, freshnessAt, expiry, content, boundary, audience),
+                BuildMemoryOperation(proposal, memoryClass, sensitivity, recallMode, freshnessAt, expiry, content, boundary, audience),
                 null,
                 index));
         }
@@ -243,7 +236,6 @@ public sealed class MemoryProposalGate
 
     private static SQLiteMemoryCurationOperation? TryBuildIdentityMirrorOperation(
         MemoryProposal proposal,
-        MemoryProposalOperation operation,
         MemoryClass memoryClass,
         long nowMs,
         string? boundary,
@@ -269,12 +261,11 @@ public sealed class MemoryProposalGate
         var freshnessAt = proposal.FreshUntilMs ?? nowMs;
         var expiry = ResolveExpiry(memoryClass, proposal.ExpiresAtMs, freshnessAt);
         var recallMode = ResolveRecallMode(memoryClass, sensitivity);
-        return BuildMemoryOperation(proposal, operation, memoryClass, sensitivity, recallMode, freshnessAt, expiry, proposal.Content, boundary, audience);
+        return BuildMemoryOperation(proposal, memoryClass, sensitivity, recallMode, freshnessAt, expiry, proposal.Content, boundary, audience);
     }
 
     private static SQLiteMemoryCurationOperation BuildMemoryOperation(
         MemoryProposal proposal,
-        MemoryProposalOperation operation,
         MemoryClass memoryClass,
         MemorySensitivity sensitivity,
         MemoryRecallMode recallMode,
@@ -403,58 +394,6 @@ public sealed record MemoryProposalGateResult(
     IReadOnlyList<IdentityProfileUpdate> IdentityUpdates,
     IReadOnlyList<MemoryProposal> AcceptedProposals,
     MemoryProposalGate.ProposalDecisionSummary Summary);
-
-public sealed class RecallPlanGate
-{
-    public RecallQueryPlan Clamp(RecallQueryPlan? plan, RecallPlanningRequest request)
-    {
-        var fallbackTerms = request.UserText
-            .Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Take(request.MaxQueryTerms)
-            .ToArray();
-
-        if (plan is null)
-        {
-            return new RecallQueryPlan(
-                request.Mode,
-                "fallback",
-                [],
-                [],
-                fallbackTerms,
-                request.Mode == "intentional"
-                    ? [MemoryClass.DurableFact.ToWireValue(), MemoryClass.Evidence.ToWireValue()]
-                    : [MemoryClass.DurableFact.ToWireValue()],
-                request.MaxResults,
-                false);
-        }
-
-        var durableFactWire = MemoryClass.DurableFact.ToWireValue();
-        var evidenceWire = MemoryClass.Evidence.ToWireValue();
-
-        var classes = request.Mode == "intentional"
-            ? plan.MemoryClasses.Where(c => string.Equals(c, durableFactWire, StringComparison.OrdinalIgnoreCase) || string.Equals(c, evidenceWire, StringComparison.OrdinalIgnoreCase)).DefaultIfEmpty(durableFactWire).Distinct(StringComparer.OrdinalIgnoreCase).ToArray()
-            : [durableFactWire];
-
-        var searchTerms = plan.SearchTerms
-            .Where(t => !string.IsNullOrWhiteSpace(t))
-            .Select(t => t.Trim())
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .Take(Math.Max(1, request.MaxQueryTerms))
-            .ToArray();
-
-        if (searchTerms.Length == 0)
-            searchTerms = fallbackTerms;
-
-        return plan with
-        {
-            Mode = request.Mode,
-            MemoryClasses = classes,
-            SearchTerms = searchTerms,
-            MaxResults = Math.Clamp(plan.MaxResults, 1, request.MaxResults),
-            AllowExpiredEvidence = request.Mode == "intentional" && plan.AllowExpiredEvidence
-        };
-    }
-}
 
 internal static class MemoryProposalExtensions
 {

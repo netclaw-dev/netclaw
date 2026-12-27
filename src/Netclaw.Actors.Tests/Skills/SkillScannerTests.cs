@@ -706,6 +706,7 @@ public class SkillScannerTests : IAsyncLifetime
 
         var merged = SkillScanner.ScanAndMerge(
             nativeSkillsDirectory: _skillsDir,
+            serverFeedSources: [],
             externalSources:
             [
                 new ResolvedExternalSource("claude-code", [commandsDir], true)
@@ -726,6 +727,7 @@ public class SkillScannerTests : IAsyncLifetime
 
         var merged = SkillScanner.ScanAndMerge(
             nativeSkillsDirectory: _skillsDir,
+            serverFeedSources: [],
             externalSources:
             [
                 new ResolvedExternalSource("team", [externalDir], true)

@@ -21,9 +21,6 @@ public sealed class SessionConnectionMapTests
         var replacedSession = map.BindNewSession(sessionId, connectionId);
 
         Assert.False(replacedSession.HasValue);
-        Assert.True(map.IsAttached(connectionId, sessionId));
-        Assert.True(map.TryGetConnectionForSession(sessionId, out var mappedConnection));
-        Assert.Equal(connectionId, mappedConnection);
         Assert.True(map.TryGetSessionForConnection(connectionId, out var mappedSession));
         Assert.Equal(sessionId, mappedSession);
     }
@@ -41,8 +38,10 @@ public sealed class SessionConnectionMapTests
 
         Assert.True(replacedSession.HasValue);
         Assert.Equal(firstSession, replacedSession.Value);
-        Assert.True(map.IsAttached(connectionId, secondSession));
-        Assert.False(map.TryGetConnectionForSession(firstSession, out _));
+        // A stale entry for the first session would detach the second session here.
+        map.AttachSession(firstSession, SignalRConnectionId.Create("connection-2"));
+        Assert.True(map.TryGetSessionForConnection(connectionId, out var attachedSession));
+        Assert.Equal(secondSession, attachedSession);
     }
 
     [Fact]
@@ -59,9 +58,14 @@ public sealed class SessionConnectionMapTests
 
         map.AttachSession(firstSession, secondConnection);
 
-        Assert.True(map.IsAttached(secondConnection, firstSession));
-        Assert.False(map.IsAttached(firstConnection, firstSession));
-        Assert.False(map.TryGetConnectionForSession(secondSession, out _));
+        Assert.True(map.TryGetSessionForConnection(secondConnection, out var movedSession));
+        Assert.Equal(firstSession, movedSession);
+        Assert.False(map.TryGetSessionForConnection(firstConnection, out _));
+
+        // A stale entry for the second session would detach the first session here.
+        map.AttachSession(secondSession, SignalRConnectionId.Create("connection-3"));
+        Assert.True(map.TryGetSessionForConnection(secondConnection, out var keptSession));
+        Assert.Equal(firstSession, keptSession);
     }
 
     [Fact]
@@ -74,8 +78,13 @@ public sealed class SessionConnectionMapTests
         map.BindNewSession(sessionId, connectionId);
         map.Disconnect(connectionId);
 
-        Assert.False(map.IsAttached(connectionId, sessionId));
-        Assert.False(map.TryGetConnectionForSession(sessionId, out _));
         Assert.False(map.TryGetSessionForConnection(connectionId, out _));
+
+        // A stale entry for the first session would detach the second session here.
+        var secondSession = new SessionId("signalr/session-2");
+        map.BindNewSession(secondSession, connectionId);
+        map.AttachSession(sessionId, SignalRConnectionId.Create("connection-2"));
+        Assert.True(map.TryGetSessionForConnection(connectionId, out var attachedSession));
+        Assert.Equal(secondSession, attachedSession);
     }
 }

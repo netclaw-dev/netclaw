@@ -26,19 +26,16 @@ public sealed class HealthCheckStepViewModel : IWizardStepViewModel
 
     private readonly DaemonManager? _daemonManager;
     private readonly DaemonApi? _daemonApi;
-    private readonly ChatNavigationState? _navigationState;
     private readonly TimeProvider _timeProvider;
     private WizardContext? _context;
 
     public HealthCheckStepViewModel(
         DaemonManager? daemonManager = null,
         DaemonApi? daemonApi = null,
-        ChatNavigationState? navigationState = null,
         TimeProvider? timeProvider = null)
     {
         _daemonManager = daemonManager;
         _daemonApi = daemonApi;
-        _navigationState = navigationState;
         _timeProvider = timeProvider ?? TimeProvider.System;
     }
 
@@ -103,9 +100,6 @@ public sealed class HealthCheckStepViewModel : IWizardStepViewModel
     public Action<string>? Navigate { get; set; }
 
     public bool IsApplicable(WizardContext context) => true;
-
-    public int CurrentSubStep => 0;
-    public int SubStepCount => 1;
 
     public string GetHelpText() => "  Validating your configuration...";
 

@@ -496,13 +496,13 @@ public sealed class ExposureModeConfigViewModelTests : WizardStepTestBase
     [Fact]
     public void Saving_when_the_session_rejects_the_file_surfaces_the_error_and_keeps_the_file()
     {
-        // The editor session adds "configVersion". A key that differs only in case makes the daemon
-        // reader see a duplicate, so the session refuses to write the file.
+        // The daemon also reads a flat key. The nested value that the editor adds beside it is a
+        // duplicate, so the session refuses to write the file.
         const string seed = """
             {
-              "ConfigVersion": 1,
+              "configVersion": 1,
               "Security": { "DeploymentPosture": "Team", "ShellExecutionMode": "SandboxOnly" },
-              "Daemon": { "ExposureMode": "local" }
+              "Daemon:ExposureMode": "local"
             }
             """;
         File.WriteAllText(Context.Paths.NetclawConfigPath, seed);

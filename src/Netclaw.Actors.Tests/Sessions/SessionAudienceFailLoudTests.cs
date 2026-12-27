@@ -75,12 +75,7 @@ public sealed class SessionToolExposureWithoutTrustContextTests : LlmSessionTest
         await EventFilter.Error(contains: "Tool exposure refused reason=audience_unresolved")
             .ExpectAsync(1, async () =>
             {
-                await sessionManager.Ask<CommandAck>(new SendUserMessage
-                {
-                    SessionId = sessionId,
-                    Content = "Use the initial tool set",
-                    Source = PersonalOperatorSource()
-                }, TimeSpan.FromSeconds(3), cancellationToken: TestContext.Current.CancellationToken);
+                await SendAsync(sessionId, "Use the initial tool set", PersonalOperatorSource());
 
                 await subscriber.ExpectMsgAsync<TextOutput>(
                     TimeSpan.FromSeconds(6),

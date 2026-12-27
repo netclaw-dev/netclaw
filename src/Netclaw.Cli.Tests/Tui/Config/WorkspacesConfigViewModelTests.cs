@@ -46,7 +46,7 @@ public sealed class WorkspacesConfigViewModelTests : IDisposable
         var customWorkspaces = Path.Combine(_dir.Path, "custom-workspaces");
         using var vm = new WorkspacesConfigViewModel(_paths);
 
-        vm.AppendText(customWorkspaces);
+        vm.DirectoryDraft.Value = customWorkspaces;
 
         Assert.True(vm.Save());
 
@@ -75,7 +75,7 @@ public sealed class WorkspacesConfigViewModelTests : IDisposable
         var before = File.ReadAllText(_paths.NetclawConfigPath);
         using var vm = new WorkspacesConfigViewModel(_paths);
 
-        vm.AppendText("https://example.com/workspaces");
+        vm.DirectoryDraft.Value = "https://example.com/workspaces";
 
         Assert.False(vm.Save());
         Assert.Equal(ConfigStatusTone.Error, vm.Status.Value.Tone);
@@ -89,7 +89,7 @@ public sealed class WorkspacesConfigViewModelTests : IDisposable
         var target = Path.Combine(_dir.Path, "workspaces");
         Directory.CreateDirectory(target);
         using var vm = new WorkspacesConfigViewModel(_paths);
-        vm.AppendText(target);
+        vm.DirectoryDraft.Value = target;
 
         // Corrupt netclaw.json so the save-time LoadJsonDict read (which sat between the two
         // try/catch blocks, outside the guard) throws JsonException rather than an IOException.
@@ -107,7 +107,7 @@ public sealed class WorkspacesConfigViewModelTests : IDisposable
         var before = File.ReadAllText(_paths.NetclawConfigPath);
         using var vm = new WorkspacesConfigViewModel(_paths);
 
-        vm.AppendText(filePath);
+        vm.DirectoryDraft.Value = filePath;
 
         Assert.False(vm.Save());
         Assert.Equal(ConfigStatusTone.Error, vm.Status.Value.Tone);
@@ -122,7 +122,7 @@ public sealed class WorkspacesConfigViewModelTests : IDisposable
         Directory.CreateDirectory(projectDir);
         File.WriteAllText(Path.Combine(projectDir, "AGENTS.md"), "project-specific instructions");
         using var vm = new WorkspacesConfigViewModel(_paths);
-        vm.AppendText(customWorkspaces);
+        vm.DirectoryDraft.Value = customWorkspaces;
 
         Assert.True(vm.Save());
         var runtimePaths = new NetclawPaths(_paths.BasePath, ReadConfiguredWorkspacesDirectory());

@@ -59,7 +59,7 @@ public sealed class SignalRAdmissionTests(ITestOutputHelper output) : TestKit(ou
         services.AddSingleton(new ModelCapabilities { ModelId = "held-model", ContextWindowTokens = 128_000 });
         services.AddSingleton(new SessionServices(new SingleClientProvider(_model),
             new StaticSystemPromptProvider("Reply to the user."), [], _context,
-            TimeProvider.System, paths, new TestSessionStorageResolver(paths)));
+            TimeProvider.System, new TestSessionStorageResolver(paths)));
         services.AddSingleton<ISessionStorageResolver>(new TestSessionStorageResolver(paths));
         services.AddSingleton<ISessionPipeline>(provider => _failInitialization
             ? new BrokenPipeline() : _queueFault ?? (ISessionPipeline)ActivatorUtilities.CreateInstance<SessionPipeline>(provider));
@@ -463,7 +463,7 @@ public sealed class SignalRAdmissionTests(ITestOutputHelper output) : TestKit(ou
             var (queue, source) = Source.Queue<SessionOutput>(16, OverflowStrategy.Fail)
                 .Via(kill.Flow<SessionOutput>()).PreMaterialize(stream);
             Output = queue;
-            return Task.FromResult(new MaterializedSession(input, source, kill));
+            return Task.FromResult(new MaterializedSession(input, source, kill, rejoin: () => { }, reportActivated: () => { }));
         }
         public Task SendFeedbackAsync(IWithSessionId feedback, CancellationToken ct = default) => throw new NotSupportedException();
         public Task<ISessionResponse> SendFeedbackAndWaitAsync(IWithSessionId feedback, CancellationToken ct = default) => throw new NotSupportedException();

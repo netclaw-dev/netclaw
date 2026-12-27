@@ -98,12 +98,7 @@ public sealed class ApprovalTurnBoundaryTests : LlmSessionTestBase
         var manager = ActorRegistry.Get<SessionManagerActorKey>();
         var subscriber = CreateTestProbe("approval-turn-mixed");
 
-        await manager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: TestContext.Current.CancellationToken);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
         await manager.Ask<CommandAck>(new SendUserMessage
         {
             SessionId = sessionId,
@@ -158,12 +153,7 @@ public sealed class ApprovalTurnBoundaryTests : LlmSessionTestBase
         var subscriber = CreateTestProbe("approval-turn-unposted");
         var ct = TestContext.Current.CancellationToken;
 
-        await manager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(10), ct);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: ct);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
         await manager.Ask<CommandAck>(new SendUserMessage
         {
             SessionId = sessionId,
@@ -214,12 +204,7 @@ public sealed class ApprovalTurnBoundaryTests : LlmSessionTestBase
         var subscriber = CreateTestProbe("approval-turn-long");
         var ct = TestContext.Current.CancellationToken;
 
-        await manager.Ask<SessionJoined>(new JoinSession(subscriber)
-        {
-            SessionId = sessionId,
-            Filter = OutputFilter.Full
-        }, TimeSpan.FromSeconds(10), ct);
-        await subscriber.ExpectMsgAsync<SessionJoined>(cancellationToken: ct);
+        await JoinAsync(subscriber, sessionId, OutputFilter.Full);
         await manager.Ask<CommandAck>(new SendUserMessage
         {
             SessionId = sessionId,

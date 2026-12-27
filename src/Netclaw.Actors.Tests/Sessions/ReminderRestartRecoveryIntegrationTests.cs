@@ -75,12 +75,7 @@ public sealed class ReminderRestartRecoveryIntegrationTests : LlmSessionTestBase
         };
 
         // Act
-        await sessionManager.Ask<CommandAck>(new SendUserMessage
-        {
-            SessionId = sessionId,
-            Content = "Finish the interrupted task",
-            Source = source
-        }, TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
+        await SendAsync(sessionId, "Finish the interrupted task", source);
         await _chatClient.FirstCallEntered.Task.WaitAsync(TestContext.Current.CancellationToken);
 
         var child = await Sys.ActorSelection($"/user/session-manager/{Uri.EscapeDataString(sessionId.Value)}")
@@ -118,7 +113,7 @@ public sealed class ReminderRestartRecoveryIntegrationTests : LlmSessionTestBase
         var completed = await outcome.ExpectMsgAsync<ReminderExecutionCompleted>(
             TimeSpan.FromSeconds(15),
             cancellationToken: TestContext.Current.CancellationToken);
-        Assert.True(completed.Success, completed.ErrorMessage);
+        Assert.Equal(new ReminderRunOutcome.Succeeded(), completed.Outcome);
         var resumedTurn = await subscriber.FishForMessageAsync<TurnCompleted>(
             turn => turn.SourceReminderId == occurrenceKey,
             TimeSpan.FromSeconds(5),

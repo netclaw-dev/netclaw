@@ -23,7 +23,7 @@ internal enum PowerShellProbeFailure
     MalformedVersion
 }
 
-internal abstract record PowerShellHostProbeResult
+internal closed record PowerShellHostProbeResult
 {
     private PowerShellHostProbeResult()
     {
@@ -298,7 +298,7 @@ internal sealed class PowerShellHostProbe(
     private sealed record BoundedText(string Text, bool Truncated);
 }
 
-internal abstract record PowerShellExecutableLookup
+internal closed record PowerShellExecutableLookup
 {
     private PowerShellExecutableLookup()
     {

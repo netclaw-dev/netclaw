@@ -97,9 +97,6 @@ public sealed record MessageSource
     /// </summary>
     public ChannelDeliveryTargetInfo? RequestedDeliveryTarget { get; init; }
 
-    public ChannelDeliveryTargetInfo? EffectiveDeliveryTarget
-        => RequestedDeliveryTarget ?? DefaultDeliveryTarget;
-
     /// <summary>
     /// True when the model input contains a quoted adopted-context window.
     /// </summary>
