@@ -303,6 +303,8 @@ public sealed class ProviderConfigurationLoaderTests : IDisposable
         var failure = Assert.Throws<ModelConfigurationException>(() => LoadProviders(paths));
 
         Assert.Contains("Providers:anthropic is invalid", failure.Message, StringComparison.Ordinal);
+        // The value can be a credential in the wrong field.
+        Assert.DoesNotContain("ENC:AAAA", failure.Message, StringComparison.Ordinal);
     }
 
     private NetclawPaths NewConfigPaths()

@@ -1008,6 +1008,21 @@ public sealed class ProviderCommandTests : IDisposable
         Assert.Equal(DateTimeOffset.Parse("2026-01-01T00:00:00+00:00"), providers["has-none"].OAuthTokenExpiry);
     }
 
+    // The daemon starts with a number in each of these fields, so a command must read it too. A command shows the
+    // endpoint, and the provider page writes it back to netclaw.json, so a secret in it must stay in secrets.json.
+    [Theory]
+    [InlineData("5", """{ "ApiKey": 12345 }""", "5 12345")]
+    [InlineData("\"http://host/v1\"", """{ "Endpoint": "https://user:secret@proxy/v1" }""", "http://host/v1 ")]
+    public void LoadProviders_reads_only_the_secret_fields_from_the_secrets_file(string endpoint, string secrets, string expected)
+    {
+        File.WriteAllText(_paths.NetclawConfigPath, $$"""{ "Providers": { "local": { "Type": "openai-compatible", "Endpoint": {{endpoint}} } } }""");
+        File.WriteAllText(_paths.SecretsPath, $$"""{ "Providers": { "local": {{secrets}} } }""");
+
+        var provider = ProviderCommand.LoadProviders(_paths)["local"];
+
+        Assert.Equal(expected, $"{provider.Endpoint} {provider.ApiKey?.Value}");
+    }
+
     [Fact]
     public void LoadProviders_with_an_expiry_that_is_not_a_date_fails_loudly()
     {
@@ -1027,9 +1042,10 @@ public sealed class ProviderCommandTests : IDisposable
             }
         });
 
-        var failure = Assert.Throws<InvalidDataException>(() => ProviderCommand.LoadProviders(_paths));
+        var failure = Assert.Throws<ModelConfigurationException>(() => ProviderCommand.LoadProviders(_paths));
 
         Assert.Contains("Providers:my-copilot:OAuthTokenExpiry", failure.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("soon", failure.Message, StringComparison.Ordinal);
     }
 
     [Fact]

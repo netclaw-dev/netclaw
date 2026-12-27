@@ -25,10 +25,14 @@ public static class ProviderConfigurationLoader
         return providers;
     }
 
-    private static ProviderEntry LoadEntry(IConfigurationSection providerSection)
+    public static ProviderEntry LoadEntry(IConfigurationSection providerSection)
     {
         try
         {
+            // The error of the binder shows the value, and that can be a credential in the wrong field.
+            var expiry = providerSection.GetSection(nameof(ProviderEntry.OAuthTokenExpiry));
+            OAuthTokenExpiryStorage.Parse(expiry.Value, expiry.Path);
+
             // Typed binding invokes SensitiveStringTypeConverter on ApiKey / OAuth tokens,
             // which decrypts ENC: ciphertext from secrets.json. VendorOptions is excluded
             // from binding via its internal setter (see ProviderEntry) and populated here.
@@ -38,7 +42,7 @@ public static class ProviderConfigurationLoader
             entry.VendorOptions = BindVendorOptions(providerSection.GetSection(nameof(ProviderEntry.VendorOptions)));
             return entry;
         }
-        catch (Exception ex) when (ex is InvalidOperationException or FormatException)
+        catch (Exception ex) when (ex is InvalidOperationException or FormatException or InvalidDataException)
         {
             // Names the provider: the binder and the VendorOptions check do not always do.
             throw new ModelConfigurationException($"Providers:{providerSection.Key} is invalid: {ex.Message}");
@@ -48,7 +52,7 @@ public static class ProviderConfigurationLoader
     /// <summary>
     /// Maps the old OpenAI-compatible key-presence contract to an explicit authentication method.
     /// </summary>
-    public static void ApplyLegacyAuthentication(ProviderEntry entry, bool authMethodConfigured)
+    private static void ApplyLegacyAuthentication(ProviderEntry entry, bool authMethodConfigured)
     {
         if (!authMethodConfigured
             && string.Equals(entry.Type, "openai-compatible", StringComparison.OrdinalIgnoreCase)

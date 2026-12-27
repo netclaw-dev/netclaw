@@ -798,6 +798,42 @@ public sealed class ChannelsConfigViewModelTests : IDisposable
         Assert.Empty(RowsOf(vm, ChannelType.Discord));
     }
 
+    // The daemon reads each plain value as text, so a number is an ID and "true" is a boolean.
+    [Theory]
+    [InlineData(""" "Enabled": "true", "AllowedChannelIds": [11111111111111111] """)]
+    [InlineData(""" "Enabled": true, "AllowDirectMessages": "False", "DefaultChannelId": 11111111111111111 """)]
+    [InlineData(""" "Enabled": true, "AllowedChannelIds": ["11111111111111111", null], "AllowedUserIds": "" """)]
+    [InlineData(""" "Enabled": true, "AllowedChannelIds": ["11111111111111111"], "ChannelAudiences": "", "MentionRequiredInThreadByChannel": [] """)]
+    [InlineData(""" "Enabled": true, "AllowedChannelIds": ["11111111111111111"], "ChannelAudiences": null, "MentionRequiredInThreadByChannel": { "11111111111111111": "true" } """)]
+    public async Task Editor_reads_the_values_that_the_daemon_accepts(string discord)
+    {
+        File.WriteAllText(_paths.NetclawConfigPath, $$"""{ "configVersion": 1, "Discord": { {{discord}} } }""");
+        WriteAllChannelSecrets();
+        var before = DaemonChannelAccess.Load(_paths).Discord;
+        using var vm = CreateViewModel();
+
+        Assert.Equal(["11111111111111111"], RowsOf(vm, ChannelType.Discord));
+        await AddChannel(vm, ChannelType.Discord, "22222222222222222");
+
+        var after = DaemonChannelAccess.Load(_paths);
+        Assert.True(after.Discord.Enabled);
+        Assert.True(after.Allows(ChannelType.Discord, "11111111111111111"));
+        Assert.True(after.Allows(ChannelType.Discord, "22222222222222222"));
+        Assert.Equal(before.MentionRequiredInThreadFor("11111111111111111"), after.Discord.MentionRequiredInThreadFor("11111111111111111"));
+    }
+
+    [Theory]
+    [InlineData("\"\"")]
+    [InlineData("[]")]
+    public void Editor_opens_when_the_section_of_another_type_has_no_settings(string discord)
+    {
+        File.WriteAllText(_paths.NetclawConfigPath, $$"""{ "configVersion": 1, "Discord": {{discord}}, "Slack": { "Enabled": true, "AllowedChannelIds": ["C111"] } }""");
+        WriteAllChannelSecrets();
+        using var vm = CreateViewModel();
+
+        Assert.Equal(["C111"], RowsOf(vm, ChannelType.Slack));
+    }
+
     // Another process can turn a type on or off while the editor is open.
     [Theory]
     [InlineData(true)]

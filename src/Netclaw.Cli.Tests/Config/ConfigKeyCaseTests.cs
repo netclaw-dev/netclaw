@@ -319,9 +319,12 @@ public sealed class ConfigKeyCaseTests : IDisposable
         Assert.Equal(0, await McpCommand.RunAsync(["mcp", "remove", "docs"], paths, output: TextWriter.Null));
         Assert.Equal(1, await McpCommand.RunAsync(["mcp", "add", "n1:work", "npx"], paths, output: TextWriter.Null));
 
-        var list = new StringWriter();
-        Assert.Equal(0, await McpCommand.RunAsync(["mcp", "get", "n1"], paths, output: list));
-        Assert.Contains("Logging:Level", list.ToString(), StringComparison.Ordinal);
+        var variables = ConfigJson.Parse(await File.ReadAllTextAsync(paths.SecretsPath, Ct))["McpServers"]!["n1"]!["EnvironmentVariables"]!;
+        Assert.Equal(["Logging:Level"], variables.AsObject().Select(static entry => entry.Key));
+        // The daemon does not give this variable to the server, so the commands do not show it.
+        var shown = new StringWriter();
+        Assert.Equal(0, await McpCommand.RunAsync(["mcp", "get", "n1"], paths, output: shown));
+        Assert.DoesNotContain("Logging", shown.ToString(), StringComparison.Ordinal);
         var overrides = ConfigJson.Parse(await File.ReadAllTextAsync(paths.NetclawConfigPath, Ct))["Tools"]!["AudienceProfiles"]!["Team"]!["ApprovalPolicy"]!["ToolOverrides"]!;
         Assert.Equal(["file_write", "file_write:control-plane"], overrides.AsObject().Select(static entry => entry.Key));
     }

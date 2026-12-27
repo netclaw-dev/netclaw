@@ -922,17 +922,17 @@ internal static class McpCommand
         if (entry.OAuthScope is not null)
             writer.WriteLine($"Scope:      {entry.OAuthScope}");
 
-        if (entry.EnvironmentVariables is { Count: > 0 })
+        if (entry.EnvironmentVariables.ToRawValues() is { Count: > 0 } variables)
         {
             writer.WriteLine("Env vars:");
-            foreach (var (k, _) in entry.EnvironmentVariables)
+            foreach (var k in variables.Keys)
                 writer.WriteLine($"  {k}=***REDACTED***");
         }
 
-        if (entry.Headers is { Count: > 0 })
+        if (entry.Headers.ToRawValues() is { Count: > 0 } headers)
         {
             writer.WriteLine("Headers:");
-            foreach (var (k, _) in entry.Headers)
+            foreach (var k in headers.Keys)
                 writer.WriteLine($"  {k}: ***REDACTED***");
         }
 
@@ -1376,55 +1376,11 @@ internal static class McpCommand
 
     internal static Dictionary<string, McpServerEntry> LoadMcpServers(NetclawPaths paths)
     {
-        // Merge netclaw.json and secrets.json McpServers sections
-        var result = new Dictionary<string, McpServerEntry>(StringComparer.OrdinalIgnoreCase);
-        var config = ConfigFileHelper.LoadJsonDict(paths.NetclawConfigPath, readOnly: true);
-        foreach (var (name, raw) in GetSectionOrNull(config, "McpServers") ?? [])
-            result[name] = ConfigFileHelper.DeserializeSection<McpServerEntry>(raw) ?? new McpServerEntry();
-
-        // Merge secrets on top
-        var secrets = ConfigFileHelper.LoadJsonDict(paths.SecretsPath, readOnly: true);
-        if (GetSectionOrNull(secrets, "McpServers") is { } secretServers)
-        {
-            foreach (var (name, raw) in secretServers)
-            {
-                if (!result.TryGetValue(name, out var entry))
-                    continue;
-
-                var secret = ConfigFileHelper.DeserializeSection<JsonElement>(raw);
-
-                if (secret.TryGetKey("EnvironmentVariables", out var envVars))
-                {
-                    entry.EnvironmentVariables ??= [];
-                    foreach (var ev in envVars.EnumerateObject())
-                    {
-                        var decrypted = ConfigFileHelper.DecryptIfEncrypted(paths, ev.Value.GetString());
-                        entry.EnvironmentVariables[ev.Name] = new SensitiveString(decrypted);
-                    }
-                }
-
-                if (secret.TryGetKey("Headers", out var hdrs))
-                {
-                    entry.Headers ??= [];
-                    foreach (var h in hdrs.EnumerateObject())
-                    {
-                        var decrypted = ConfigFileHelper.DecryptIfEncrypted(paths, h.Value.GetString());
-                        entry.Headers[h.Name] = new SensitiveString(decrypted);
-                    }
-                }
-
-                if (secret.TryGetKey("OAuthClientSecret", out var clientSecret))
-                {
-                    var storedSecret = clientSecret.GetString()
-                        ?? throw new InvalidDataException(
-                            $"MCP server '{name}' has an invalid OAuthClientSecret value.");
-                    var decrypted = ConfigFileHelper.DecryptIfEncrypted(paths, storedSecret);
-                    entry.OAuthClientSecret = new SensitiveString(decrypted);
-                }
-            }
-        }
-
-        return result;
+        return ConfigFileHelper.LoadEntriesWithSecrets(paths, "McpServers")
+            .ToDictionary(
+                static server => server.Key,
+                static server => server.Get<McpServerEntry>() ?? new McpServerEntry(),
+                StringComparer.OrdinalIgnoreCase);
     }
 
     /// <summary>

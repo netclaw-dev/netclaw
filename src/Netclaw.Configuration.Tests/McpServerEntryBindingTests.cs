@@ -139,4 +139,23 @@ public sealed class McpServerEntryBindingTests : IDisposable
 
         Assert.Equal("Bearer plaintext-token", bound["test"].Headers!["Authorization"].Value);
     }
+
+    // A null in the file gives a null in the map. The MCP SDK removes a variable with a null value from the
+    // environment that the server inherits. A header has no such rule.
+    [Fact]
+    public void A_null_variable_reaches_the_transport_and_a_null_header_does_not()
+    {
+        var bound = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["docs:Headers:X"] = null,
+                ["docs:Headers:Y"] = "y",
+                ["docs:EnvironmentVariables:A"] = null,
+                ["docs:EnvironmentVariables:B"] = "b",
+            })
+            .Build().GetSection("docs").Get<McpServerEntry>()!;
+
+        Assert.Equal(["Y"], bound.Headers.ToRawValues()!.Keys);
+        Assert.Equal(new Dictionary<string, string?> { ["A"] = null, ["B"] = "b" }, bound.EnvironmentVariables.ToRawNullableValues());
+    }
 }

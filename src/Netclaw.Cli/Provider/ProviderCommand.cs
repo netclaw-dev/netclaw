@@ -3,16 +3,12 @@
 //      Copyright (C) 2026 - 2026 Petabridge, LLC <https://petabridge.com>
 // </copyright>
 // -----------------------------------------------------------------------
-using System.Text.Json;
-using System.Text.Json.Nodes;
 using Netclaw.Cli.Config;
-using Netclaw.Cli.Json;
 using Netclaw.Cli.Model;
 using Netclaw.Configuration;
 using Netclaw.Providers;
 using Netclaw.Providers.GitHubCopilot;
 using Netclaw.Providers.OAuth;
-using Netclaw.Configuration.Secrets;
 
 namespace Netclaw.Cli.Provider;
 
@@ -512,80 +508,8 @@ internal static class ProviderCommand
     /// </summary>
     internal static Dictionary<string, ProviderEntry> LoadProviders(NetclawPaths paths)
     {
-        var result = new Dictionary<string, ProviderEntry>(StringComparer.OrdinalIgnoreCase);
-        var configuredAuthMethods = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-        var config = ConfigFileHelper.LoadJsonDict(paths.NetclawConfigPath, readOnly: true);
-        foreach (var (name, raw) in ConfigFileHelper.GetSectionOrNull(config, "Providers") ?? [])
-        {
-            var entry = ConfigFileHelper.DeserializeSection<ProviderEntry>(raw) ?? new ProviderEntry();
-            var stored = ConfigFileHelper.DeserializeSection<JsonElement>(raw);
-            if (stored.TryGetKey(nameof(ProviderEntry.VendorOptions), out var vendorOptions)
-                && vendorOptions.ValueKind == JsonValueKind.Object)
-            {
-                entry.SetVendorOptions(JsonNode.Parse(vendorOptions.GetRawText())?.AsObject());
-            }
-            if (stored.TryGetKey(nameof(ProviderEntry.AuthMethod), out _))
-                configuredAuthMethods.Add(name);
-
-            result[name] = entry;
-        }
-
-        // Merge secrets on top
-        var secrets = ConfigFileHelper.LoadSecrets(paths, readOnly: true);
-        if (ConfigFileHelper.GetSectionOrNull(secrets, "Providers") is { } secretProviders)
-        {
-            foreach (var (name, raw) in secretProviders)
-            {
-                if (!result.TryGetValue(name, out var entry))
-                    continue;
-
-                var secret = ConfigFileHelper.DeserializeSection<JsonElement>(raw);
-
-                if (secret.TryGetKey("ApiKey", out var apiKey))
-                {
-                    var decrypted = ConfigFileHelper.DecryptIfEncrypted(paths, apiKey.GetString());
-                    entry.ApiKey = new SensitiveString(decrypted);
-                }
-
-                if (secret.TryGetKey("OAuthAccessToken", out var oauthToken))
-                {
-                    var decrypted = ConfigFileHelper.DecryptIfEncrypted(paths, oauthToken.GetString());
-                    entry.OAuthAccessToken = new SensitiveString(decrypted);
-                }
-
-                if (secret.TryGetKey("OAuthRefreshToken", out var refreshToken))
-                {
-                    var decrypted = ConfigFileHelper.DecryptIfEncrypted(paths, refreshToken.GetString());
-                    entry.OAuthRefreshToken = new SensitiveString(decrypted);
-                }
-
-                if (secret.TryGetKey("OAuthAccountId", out var accountId))
-                {
-                    var decrypted = ConfigFileHelper.DecryptIfEncrypted(paths, accountId.GetString());
-                    entry.OAuthAccountId = new SensitiveString(decrypted);
-                }
-
-                if (secret.TryGetKey("OAuthTokenExpiry", out var tokenExpiry))
-                {
-                    // A key in secrets.json wins over a retired netclaw.json key, JSON null
-                    // included. A value that is not a date fails loudly, as it does in the daemon.
-                    var location = $"secrets.json Providers:{name}:OAuthTokenExpiry";
-                    if (tokenExpiry.ValueKind is not (JsonValueKind.String or JsonValueKind.Null))
-                        throw new InvalidDataException($"{location} must be a string or null, not {tokenExpiry.ValueKind}.");
-
-                    var expiryStr = tokenExpiry.ValueKind == JsonValueKind.String
-                        ? ConfigFileHelper.DecryptIfEncrypted(paths, tokenExpiry.GetString())
-                        : null;
-                    entry.OAuthTokenExpiry = OAuthTokenExpiryStorage.Parse(expiryStr, location);
-                }
-            }
-        }
-
-        foreach (var (name, entry) in result)
-            ProviderConfigurationLoader.ApplyLegacyAuthentication(entry, configuredAuthMethods.Contains(name));
-
-        return result;
+        return ConfigFileHelper.LoadEntriesWithSecrets(paths, "Providers")
+            .ToDictionary(static provider => provider.Key, ProviderConfigurationLoader.LoadEntry, StringComparer.OrdinalIgnoreCase);
     }
 
     /// <summary>

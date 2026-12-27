@@ -48,6 +48,7 @@ public static class SensitiveStringExtensions
     /// <summary>
     /// Projects a <see cref="SensitiveString"/>-valued map into raw strings — the form
     /// the SDK transport layer needs (HTTP <c>AdditionalHeaders</c> and similar).
+    /// The configuration binder gives a null value for a JSON null. Such an entry is left out.
     /// Returns <see langword="null"/> for null or empty input so the caller can pass
     /// the result straight to a transport option without an extra branch. Necessary
     /// because <see cref="SensitiveString.ToString"/> returns the redacted sentinel,
@@ -60,13 +61,14 @@ public static class SensitiveStringExtensions
     {
         if (source is not { Count: > 0 })
             return null;
-        return source.ToDictionary(kvp => kvp.Key, kvp => kvp.Value.Value, comparer ?? StringComparer.Ordinal);
+        return source.Where(static kvp => kvp.Value is not null).ToDictionary(kvp => kvp.Key, kvp => kvp.Value.Value, comparer ?? StringComparer.Ordinal);
     }
 
     /// <summary>
     /// Same as <see cref="ToRawValues"/> but with <c>string?</c> values — what
     /// <see cref="ModelContextProtocol.Client.StdioClientTransportOptions.EnvironmentVariables"/>
-    /// requires. Keep this overload distinct: there is no useful covariance from
+    /// requires. A null value stays: it removes a variable that the server would inherit.
+    /// Keep this overload distinct: there is no useful covariance from
     /// <c>Dictionary&lt;string,string&gt;</c> to a nullable-value dictionary.
     /// </summary>
     public static Dictionary<string, string?>? ToRawNullableValues(
@@ -75,7 +77,7 @@ public static class SensitiveStringExtensions
     {
         if (source is not { Count: > 0 })
             return null;
-        return source.ToDictionary(kvp => kvp.Key, kvp => (string?)kvp.Value.Value, comparer ?? StringComparer.Ordinal);
+        return source.ToDictionary(kvp => kvp.Key, kvp => kvp.Value?.Value, comparer ?? StringComparer.Ordinal);
     }
 }
 

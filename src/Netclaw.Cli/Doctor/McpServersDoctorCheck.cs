@@ -7,7 +7,6 @@ using System.Text.Json;
 using System.Net;
 using Netclaw.Cli.Config;
 using Netclaw.Cli.Daemon;
-using Netclaw.Cli.Json;
 using Netclaw.Cli.Mcp;
 using Netclaw.Configuration;
 
@@ -48,12 +47,7 @@ public sealed class McpServersDoctorCheck : IDoctorCheck
         Dictionary<string, McpServerEntry> servers;
         try
         {
-            var config = ConfigJson.Parse(File.ReadAllText(_paths.NetclawConfigPath), JsonDefaults.ConfigDocument);
-            if (!config.TryGetPropertyValue("McpServers", out var mcpSection))
-                return DoctorCheckResult.Pass("mcp-servers",
-                    "No MCP servers configured (use `netclaw mcp add` to add one)");
-
-            servers = mcpSection.Deserialize<Dictionary<string, McpServerEntry>>(JsonDefaults.ConfigRead) ?? [];
+            servers = McpCommand.LoadMcpServers(_paths);
         }
         catch (Exception ex)
         {
@@ -62,7 +56,7 @@ public sealed class McpServersDoctorCheck : IDoctorCheck
         }
 
         if (servers.Count == 0)
-            return DoctorCheckResult.Pass("mcp-servers", "No MCP servers configured");
+            return DoctorCheckResult.Pass("mcp-servers", "No MCP servers configured (use `netclaw mcp add` to add one)");
 
         var configErrors = new List<string>();
         var validServers = new Dictionary<string, McpServerEntry>();
@@ -126,7 +120,6 @@ public sealed class McpServersDoctorCheck : IDoctorCheck
         string daemonError,
         CancellationToken cancellationToken)
     {
-        var fullServers = McpCommand.LoadMcpServers(_paths);
         var statusMessages = new List<string>
         {
             $"daemon status unavailable: {daemonError}"
@@ -181,8 +174,7 @@ public sealed class McpServersDoctorCheck : IDoctorCheck
                 }
             }
 
-            var probeEntry = fullServers.TryGetValue(name, out var full) ? full : entry;
-            var probe = await _probeServer(new Netclaw.Tools.McpServerName(name), probeEntry, cancellationToken);
+            var probe = await _probeServer(new Netclaw.Tools.McpServerName(name), entry, cancellationToken);
 
             switch (probe.Status)
             {
@@ -195,7 +187,7 @@ public sealed class McpServersDoctorCheck : IDoctorCheck
                     break;
                 case McpProbeStatus.AuthFailed:
                     enabledCount++;
-                    if (IsOAuthHttpServer(probeEntry))
+                    if (IsOAuthHttpServer(entry))
                     {
                         hasUnverifiableAuth = true;
                         statusMessages.Add($"{name}: auth cannot be verified offline — daemon unavailable");
