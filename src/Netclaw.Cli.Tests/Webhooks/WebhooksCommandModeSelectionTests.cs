@@ -22,6 +22,11 @@ public sealed class WebhooksCommandModeSelectionTests : IDisposable
 {
     private const string RouteName = "mode-route";
 
+    // The name has no NETCLAW_ prefix. The daemon configuration reads each NETCLAW_* variable as a
+    // setting, and the test classes of this project run in parallel. With the prefix, the value
+    // entered the configuration that ConfigKeyCaseTests compares between two loads.
+    private const string SecretVariable = "WEBHOOK_MODE_TEST_SECRET";
+
     private readonly DisposableTempDir _dir = new();
     private readonly NetclawPaths _paths;
 
@@ -39,7 +44,7 @@ public sealed class WebhooksCommandModeSelectionTests : IDisposable
     [
         "webhooks", "set", RouteName,
         "--prompt", "Triage the delivery",
-        "--secret-env", "NETCLAW_TEST_WEBHOOK_SECRET"
+        "--secret-env", SecretVariable
     ];
 
     [Fact]
@@ -188,7 +193,7 @@ public sealed class WebhooksCommandModeSelectionTests : IDisposable
     private async Task<int> RunSetAsync(TextWriter stdout, FakeWebhookDaemon daemon, TextWriter? stderr = null)
     {
         // --secret-env keeps the shell-history warning out of the command output.
-        Environment.SetEnvironmentVariable("NETCLAW_TEST_WEBHOOK_SECRET", "test-secret-value");
+        Environment.SetEnvironmentVariable(SecretVariable, "test-secret-value");
         try
         {
             return await WebhooksCommand.RunAsync(
@@ -196,7 +201,7 @@ public sealed class WebhooksCommandModeSelectionTests : IDisposable
         }
         finally
         {
-            Environment.SetEnvironmentVariable("NETCLAW_TEST_WEBHOOK_SECRET", null);
+            Environment.SetEnvironmentVariable(SecretVariable, null);
         }
     }
 
