@@ -21,7 +21,12 @@
   <ItemGroup>
     <ProjectReference Include="../Netclaw.Channels.Mattermost/Netclaw.Channels.Mattermost.csproj" />
     <ProjectReference Include="../Netclaw.Channels.Mattermost.Bootstrap/Netclaw.Channels.Mattermost.Bootstrap.csproj" />
+    <ProjectReference Include="../Netclaw.Daemon/Netclaw.Daemon.csproj" />
     <ProjectReference Include="../Netclaw.Tests.Utilities/Netclaw.Tests.Utilities.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="../Netclaw.Actors.Tests/Channels/TestHelpers/RecordingSessionPipeline.cs" Link="TestHelpers/RecordingSessionPipeline.cs" />
   </ItemGroup>
 
 </Project>

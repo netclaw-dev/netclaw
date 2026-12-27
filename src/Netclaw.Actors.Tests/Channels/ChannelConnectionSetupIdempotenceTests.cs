@@ -186,7 +186,7 @@ public sealed class ChannelConnectionSetupIdempotenceTests(ITestOutputHelper out
             throw new NotSupportedException("Idempotence tests drive only the ConnectionRestored event path.");
     }
 
-    private sealed class RaisableMattermostGatewayClient : IMattermostGatewayClient
+    internal sealed class RaisableMattermostGatewayClient : IMattermostGatewayClient
     {
         private Func<MattermostGatewayMessage, Task>? _messageReceived;
         private Func<MattermostGatewaySnapshot, Task>? _connectionRestored;

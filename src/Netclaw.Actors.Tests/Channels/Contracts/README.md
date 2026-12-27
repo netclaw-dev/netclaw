@@ -147,6 +147,29 @@ The two identity rows also check failed replacement and an actual actor restart.
 They use a current output barrier before they accept negative transport assertions.
 The shared Discord reply fake returns synchronized snapshots of actor-written collections.
 
+#### Approval click path
+
+`Each_button_of_a_child_prompt_answers_that_prompt` guards the payload of an approval button. The case does these steps
+for each system sender:
+
+1. The real channel posts a child prompt that has the longest call ID and all option keys.
+2. The case takes the exact payload of each button from the reply client.
+3. The case sends that payload through the real decode code of the channel as a click by a permitted person.
+4. The session side must receive the full call ID and the option key of that button.
+
+`OpenApprovalClickPathAsync` is abstract, so a new channel does not compile without a click path.
+Return an `ApprovalClickPath` for your channel. Start the real channel, and replace only the connection to the platform.
+State the platform limits in `AssertPlatformLimits`.
+
+| Channel | The click enters at | The fake part |
+|---|---|---|
+| Slack | `SlackApprovalHandler.Handle` | The Socket Mode envelope and its JSON |
+| Discord | `DiscordButtonDeferred` in `DiscordNetGatewayLifecycleActor` | The socket, the JSON, and `DeferAsync` |
+| Mattermost | HTTP POST to `/api/mattermost/actions` | The server. `MattermostApprovalClickIntegrationTests` uses a real server |
+
+`SystemSenders` finds each production constant with the name `SystemSenderId` by reflection.
+It lists the other system senders by hand. Add a new sender there when production code writes it as a literal.
+
 ```csharp
 public sealed class ExampleSessionBindingContractTests(ITestOutputHelper output)
     : SessionBindingContractTests(output)
@@ -184,6 +207,11 @@ public sealed class ExampleSessionBindingContractTests(ITestOutputHelper output)
         => _replyClient.ThrowOnPost = null;
 
     protected override ChannelType ExpectedChannelType => ChannelType.Example;
+
+    // Required: start the real channel for the approval click case
+    protected override Task<ApprovalClickPath> OpenApprovalClickPathAsync(
+        ISessionPipeline pipeline, CancellationToken ct)
+        => ExampleApprovalClickPath.OpenAsync(Sys, pipeline, ct);
 }
 ```
 
@@ -266,6 +294,7 @@ All helpers live in `../TestHelpers/`:
 | `ChannelOptionsBuilder` | Channel-neutral options record that each contract maps to channel-specific options |
 | `RecordingDiscordReplyClient` | Records Discord reply posts; supports `ThrowOnPost` for failure simulation |
 | `RecordingSlackReplyClient` | Records Slack reply posts; supports `ThrowOnPost` for failure simulation |
+| `SystemSenders` | Gives the sender ID of each turn that Netclaw starts itself |
 
 For your new channel, you'll need a `Recording{Channel}ReplyClient` that implements your channel's reply client interface with the same pattern: thread-safe post recording, `ThrowOnPost`, and `Clear()`.
 

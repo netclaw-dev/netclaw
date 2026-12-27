@@ -30,6 +30,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="../Netclaw.Actors.Tests/Channels/TestHelpers/RecordingSessionPipeline.cs" Link="TestHelpers/RecordingSessionPipeline.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- Shared tiny fixture ONNX model (no network downloads in tests) — same physical files
          Netclaw.Embeddings.Tests uses, linked here for MemoryEmbeddingDoctorCheckTests and
          MemoryCommandTests (backfill-embeddings). -->
