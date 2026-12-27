@@ -137,8 +137,7 @@ public sealed class DiscordGatewayActorTests(ITestOutputHelper output) : TestKit
             ThreadOrMessageId: new DiscordThreadOrMessageId("m-setup"),
             CallId: "call-1",
             SelectedKey: ApprovalOptionKeys.ApproveOnce,
-            SenderId: new DiscordUserId("u-1"),
-            RequesterSenderId: new DiscordUserId("u-1")));
+            SenderId: new DiscordUserId("u-1")));
 
         var interaction = await sink.ExpectMsgAsync<DiscordGatewayInteraction>(
             cancellationToken: TestContext.Current.CancellationToken);

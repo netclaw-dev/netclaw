@@ -102,10 +102,7 @@ public sealed class MattermostGatewayLifecycleContractTests(ITestOutputHelper ou
     public async Task Ingress_forwarded_exactly_once_after_reconnect_cycle()
     {
         // Proves the single registered handler actually forwards (exactly
-        // once) when ready. Discord cannot drive a fully-formed inbound
-        // message through its fake transport (Discord.Net entities are not
-        // constructible), so the forwarding half of the no-duplicate-handlers
-        // behavior is asserted here.
+        // once) when ready.
         var actor = CreateLifecycleActor();
         await GetSnapshotAsync(actor);
 

@@ -595,7 +595,6 @@ public sealed class DiscordSessionBindingContractTests(ITestOutputHelper output)
             CallId: new Netclaw.Tools.ToolCallId("call-discord-cold-redraw"),
             SelectedKey: ApprovalOptionKeys.Deny,
             SenderId: new DiscordUserId("user-1"),
-            RequesterSenderId: null,
             PromptMessageId: payloadMessageId));
 
         await AwaitAssertAsync(() =>
@@ -726,7 +725,6 @@ public sealed class DiscordSessionBindingContractTests(ITestOutputHelper output)
             CallId: new Netclaw.Tools.ToolCallId("call-discord-cold-wrong-requester"),
             SelectedKey: ApprovalOptionKeys.ApproveOnce,
             SenderId: new DiscordUserId("attacker"),
-            RequesterSenderId: null,
             PromptMessageId: new DiscordMessageId("987654321098765432")));
 
         await AwaitAssertAsync(() =>
@@ -759,7 +757,6 @@ public sealed class DiscordSessionBindingContractTests(ITestOutputHelper output)
             CallId: new Netclaw.Tools.ToolCallId("call-discord-stale"),
             SelectedKey: ApprovalOptionKeys.Deny,
             SenderId: new DiscordUserId("user-1"),
-            RequesterSenderId: null,
             PromptMessageId: new DiscordMessageId("987654321098765999")));
 
         await AwaitAssertAsync(

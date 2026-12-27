@@ -247,8 +247,11 @@ ready timeouts never fire on their own — tests drive them with
 
 Lifecycle behaviors unique to your platform stay as extra `[Fact]`s on the
 fixture — e.g. Discord's spurious-Connected-while-Ready clean reconnect, and
-Mattermost's ingress-forwarded-exactly-once-after-reconnect check (Discord
-cannot construct a forwardable `SocketUserMessage`).
+Mattermost's ingress-forwarded-exactly-once-after-reconnect check.
+
+`IDiscordGatewayTransport` raises plain records (`DiscordReceivedMessage` and
+`DiscordButtonClick`). A test creates them with `new`. Do not create a
+Discord.Net socket entity by reflection.
 
 ## Shared test helpers
 

@@ -110,8 +110,7 @@ public sealed class DiscordConversationActorTests(ITestOutputHelper output) : Te
             ThreadOrMessageId: new DiscordThreadOrMessageId("thread-ch-500"),
             CallId: "call-1",
             SelectedKey: ApprovalOptionKeys.ApproveOnce,
-            SenderId: new DiscordUserId("u-1"),
-            RequesterSenderId: new DiscordUserId("u-1")));
+            SenderId: new DiscordUserId("u-1")));
 
         var approval = await sink.ExpectMsgAsync<DiscordApprovalResponse>(
             cancellationToken: TestContext.Current.CancellationToken);
@@ -135,8 +134,7 @@ public sealed class DiscordConversationActorTests(ITestOutputHelper output) : Te
             ThreadOrMessageId: new DiscordThreadOrMessageId("thread-ch-cold"),
             CallId: "call-cold",
             SelectedKey: ApprovalOptionKeys.ApproveOnce,
-            SenderId: new DiscordUserId("u-1"),
-            RequesterSenderId: new DiscordUserId("u-1")));
+            SenderId: new DiscordUserId("u-1")));
 
         var approval = await sink.ExpectMsgAsync<DiscordApprovalResponse>(
             cancellationToken: TestContext.Current.CancellationToken);
@@ -172,8 +170,7 @@ public sealed class DiscordConversationActorTests(ITestOutputHelper output) : Te
             ThreadOrMessageId: new DiscordThreadOrMessageId("thread-ch-acl"),
             CallId: callId,
             SelectedKey: ApprovalOptionKeys.ApproveOnce,
-            SenderId: new DiscordUserId(senderId),
-            RequesterSenderId: null);
+            SenderId: new DiscordUserId(senderId));
     }
 
     // Regression for the #939 code-review finding: for top-level guild prompts
@@ -199,7 +196,7 @@ public sealed class DiscordConversationActorTests(ITestOutputHelper output) : Te
             $"conv-replychannel-{Guid.NewGuid():N}");
 
         // Top-level guild prompt: ThreadOrMessageId is the MESSAGE ID (per
-        // DiscordNetGatewayClient.ResolveChannelContext default branch), distinct
+        // DiscordNetGatewayLifecycleActor.ResolveChannelContext default branch), distinct
         // from ChannelId / ReplyChannelId.
         conversation.Tell(new DiscordGatewayInteraction(
             ChannelId: new DiscordChannelId("ch-1"),
@@ -207,7 +204,6 @@ public sealed class DiscordConversationActorTests(ITestOutputHelper output) : Te
             CallId: "call-guild",
             SelectedKey: ApprovalOptionKeys.ApproveOnce,
             SenderId: new DiscordUserId("u-1"),
-            RequesterSenderId: new DiscordUserId("u-1"),
             PromptMessageId: new DiscordMessageId("987654321098765432"),
             ReplyChannelId: new DiscordReplyChannelId("ch-1")));
 

@@ -8,7 +8,6 @@ using Akka.Configuration;
 using Akka.Hosting;
 using Akka.Hosting.TestKit;
 using Discord;
-using Discord.WebSocket;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -272,13 +271,13 @@ public sealed class DiscordGatewayLifecycleRetryTimeoutTests(ITestOutputHelper o
             remove { }
         }
 
-        public event Func<SocketMessage, Task> MessageReceived
+        public event Func<DiscordReceivedMessage, Task>? MessageReceived
         {
             add { }
             remove { }
         }
 
-        public event Func<SocketMessageComponent, Task> ButtonExecuted
+        public event Func<DiscordButtonClick, Task>? ButtonExecuted
         {
             add { }
             remove { }
