@@ -522,6 +522,7 @@ An ordinary config event still triggers validation when the raw bytes match.
 A secret-only event creates no reload signal.
 When `netclaw.json` is a symbolic link, a write to its target gives no event in the config folder.
 The actor then repeats the startup hash check every 5 seconds.
+A linked file that returns with the loaded bytes after a read error causes no restart.
 Invalid candidates retain the current host and report the rejection.
 
 The actor owns its watcher, timer, and one in-flight restart request.

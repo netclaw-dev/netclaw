@@ -71,7 +71,6 @@ internal sealed class ConfigWatcherActor : ReceiveActor, IWithTimers
     private IDisposable? _watcher;
     private CancellationTokenRegistration _applicationStartedRegistration;
     private (string Reason, string? Content)? _lastRejection;
-    private string? _seenHash;
     private bool _hostStarted;
     private bool _reloadDue;
     private bool _restartRequested;
@@ -90,7 +89,6 @@ internal sealed class ConfigWatcherActor : ReceiveActor, IWithTimers
     {
         _paths = paths;
         _baseline = baseline;
-        _seenHash = baseline.NetclawJsonHash;
         _restartCoordinator = restartCoordinator;
         _rejectedConfig = rejectedConfig;
         _plugins = plugins.ToArray();
@@ -154,16 +152,23 @@ internal sealed class ConfigWatcherActor : ReceiveActor, IWithTimers
         try
         {
             var currentHash = ConfigReloadBaseline.HashNetclawJson(ConfigReloadBaseline.ReadNetclawJson(_paths));
-            if (!NeedsStartupReload(_seenHash, currentHash))
+            var checkedHash = _lastRejection is { } rejection ? rejection.Content : _baseline.NetclawJsonHash;
+            if (!NeedsStartupReload(checkedHash, currentHash))
                 return;
 
-            _seenHash = currentHash;
+            // After a read error, the content of the running host needs no restart. A rejected content is always
+            // checked again: the cause can be another file, such as secrets.json.
+            if (_lastRejection is { Content: null } && currentHash == _baseline.NetclawJsonHash)
+            {
+                _rejectedConfig.Clear();
+                _lastRejection = null;
+                return;
+            }
+
             ScheduleReload();
         }
         catch (InvalidDataException ex)
         {
-            // The next content that can be read is a change, so that it clears this rejection.
-            _seenHash = null;
             Reject(DaemonConfigurationSources.DescribeLoadFailure(ex), null);
         }
     }
@@ -247,6 +252,8 @@ internal sealed class ConfigWatcherActor : ReceiveActor, IWithTimers
         catch (Exception ex)
         {
             _restartRequested = false;
+            // The check of a linked file does not repeat this restart. An event or a new edit does.
+            _lastRejection = (ex.Message, contentHash);
             _log.Error(ex, "Config reload failed. Keeping previous config.");
         }
     }
