@@ -3,7 +3,40 @@
 //      Copyright (C) 2026 - 2026 Petabridge, LLC <https://petabridge.com>
 // </copyright>
 // -----------------------------------------------------------------------
+using Akka.Actor;
+using Akka.Hosting;
+using Netclaw.Actors.Channels;
+
 namespace Netclaw.Actors.Hosting;
+
+/// <summary>
+/// Selects the gateway that delivers a trusted session turn to a session of a channel.
+/// All automated deliveries use this one selection.
+/// </summary>
+internal static class ChannelGatewayResolver
+{
+    // The switch has no discard arm. A new ChannelType member then fails the build (CS8509).
+    // CS8524 reports only values that have no name, and such a value throws at runtime.
+#pragma warning disable CS8524
+    /// <returns>
+    /// <c>null</c> when the channel type has no gateway, or when its gateway is not registered.
+    /// </returns>
+    public static IActorRef? ResolveChannelGateway(this IReadOnlyActorRegistry registry, ChannelType channelType)
+        => channelType switch
+        {
+            ChannelType.Slack => registry.TryGet<SlackGatewayActorKey>(out var slack) ? slack : null,
+            ChannelType.Discord => registry.TryGet<DiscordGatewayActorKey>(out var discord) ? discord : null,
+            ChannelType.Mattermost => registry.TryGet<MattermostGatewayActorKey>(out var mattermost) ? mattermost : null,
+            // The TUI and SignalR sessions share the SignalR gateway.
+            ChannelType.Tui or ChannelType.SignalR =>
+                registry.TryGet<SignalRGatewayActorKey>(out var signalr) ? signalr : null,
+            // A headless run has no gateway that can receive a later turn.
+            ChannelType.Headless => null,
+            // Reminder and Webhook name an automation source. No transport owns a session of these types.
+            ChannelType.Reminder or ChannelType.Webhook => null
+        };
+#pragma warning restore CS8524
+}
 
 /// <summary>
 /// Marker type for ActorRegistry lookup of the session manager

@@ -571,14 +571,7 @@ public sealed class BackgroundJobManagerActor : ReceiveActor, IWithTimers
 
         var deliverMsg = new DeliverTrustedSessionTurn(sessionId, content, source);
 
-        var registry = ActorRegistry.For(Context.System);
-        var gateway = originChannelType switch
-        {
-            ChannelType.Slack => registry.TryGet<SlackGatewayActorKey>(out var slack) ? slack : null,
-            ChannelType.Tui => registry.TryGet<SignalRGatewayActorKey>(out var signalr) ? signalr : null,
-            ChannelType.SignalR => registry.TryGet<SignalRGatewayActorKey>(out var signalr2) ? signalr2 : null,
-            _ => null
-        };
+        var gateway = ActorRegistry.For(Context.System).ResolveChannelGateway(originChannelType);
 
         if (gateway is null)
         {

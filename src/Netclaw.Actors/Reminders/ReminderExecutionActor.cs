@@ -255,7 +255,7 @@ internal sealed class ReminderExecutionActor : ReceiveActor, IWithTimers
                 return;
             }
 
-            var gateway = ResolveGatewayFor(originChannelType);
+            var gateway = ActorRegistry.For(Context.System).ResolveChannelGateway(originChannelType);
             if (gateway is null)
             {
                 ReportOutcome(new ReminderRunOutcome.Failed($"Mode B unsupported origin channel type: {originChannelType}"));
@@ -396,20 +396,6 @@ internal sealed class ReminderExecutionActor : ReceiveActor, IWithTimers
 
         _awaitingReminderSessionAck = false;
         ReportOutcome(new ReminderRunOutcome.Failed($"Session rejected restart reminder: {nack.Reason}"));
-    }
-
-    private IActorRef? ResolveGatewayFor(ChannelType originChannelType)
-    {
-        var registry = ActorRegistry.For(Context.System);
-        return originChannelType switch
-        {
-            ChannelType.Slack => registry.TryGet<SlackGatewayActorKey>(out var slack) ? slack : null,
-            ChannelType.Discord => registry.TryGet<DiscordGatewayActorKey>(out var discord) ? discord : null,
-            ChannelType.Mattermost => registry.TryGet<MattermostGatewayActorKey>(out var mattermost) ? mattermost : null,
-            ChannelType.Tui => registry.TryGet<SignalRGatewayActorKey>(out var signalr) ? signalr : null,
-            ChannelType.SignalR => registry.TryGet<SignalRGatewayActorKey>(out var signalr2) ? signalr2 : null,
-            _ => null
-        };
     }
 
     private TrustBoundary GetPersistedBoundaryOrThrow()
