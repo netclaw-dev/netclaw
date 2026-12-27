@@ -386,9 +386,15 @@ public abstract class OneShotReminderTestBase : TestKit, IAsyncDisposable
     }
 
     /// <summary>
-    /// Returns the execution id of the next run that the manager started. Use it with
-    /// <see cref="RunMode.Hold"/>: the run stays active until the test completes it.
+    /// Returns the execution id of the next run that the manager started, after that run entered the session
+    /// pipeline. It requires <see cref="RunMode.Hold"/>: the run stays active until the test completes it.
     /// </summary>
+    /// <remarks>
+    /// The "Dispatched" log line comes from <c>PreStart</c> of the execution actor, before the actor calls the
+    /// pipeline. The log line alone does not prove that the pipeline counted the run, so this method also waits
+    /// for the signal of the pipeline. Without it, a test that completes the run through the manager can read
+    /// <see cref="RunModePipeline.InvocationCount"/> before the execution actor reaches the pipeline.
+    /// </remarks>
     protected async Task<Guid> AwaitDispatchAsync()
     {
         const string prefix = "ReminderExecution Dispatched: execution_id=";
@@ -404,6 +410,7 @@ public abstract class OneShotReminderTestBase : TestKit, IAsyncDisposable
             Assert.True(dispatches.Length > _dispatchesTaken, "No execution has started.");
             found = dispatches[_dispatchesTaken++];
         }, TimeSpan.FromSeconds(10), cancellationToken: TestContext.Current.CancellationToken);
+        await Pipeline.AwaitHeldRunEnteredAsync(TestContext.Current.CancellationToken);
         return found;
     }
 
@@ -579,6 +586,10 @@ public abstract class OneShotReminderTestBase : TestKit, IAsyncDisposable
     protected sealed class RunModePipeline : ISessionPipeline
     {
         private readonly TaskCompletionSource _hold = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        // One permit for each held run, released after the count. A semaphore serves successive held runs. One
+        // TaskCompletionSource stays complete after the first run.
+        private readonly SemaphoreSlim _heldRunEntered = new(0);
         private int _invocationCount;
 
         public volatile RunMode Mode = RunMode.Succeed;
@@ -586,6 +597,10 @@ public abstract class OneShotReminderTestBase : TestKit, IAsyncDisposable
         public int InvocationCount => Volatile.Read(ref _invocationCount);
 
         public void ReleaseHeldRuns() => _hold.TrySetCanceled();
+
+        /// <summary>Completes when the next held run entered the pipeline and the pipeline counted it.</summary>
+        public Task AwaitHeldRunEnteredAsync(CancellationToken cancellationToken)
+            => _heldRunEntered.WaitAsync(cancellationToken);
 
         public async Task<MaterializedSession> CreateAsync(
             SessionId sessionId,
@@ -599,6 +614,7 @@ public abstract class OneShotReminderTestBase : TestKit, IAsyncDisposable
                 case RunMode.Fail:
                     throw new InvalidOperationException(FailureText);
                 case RunMode.Hold:
+                    _heldRunEntered.Release();
                     await _hold.Task.WaitAsync(cancellationToken);
                     throw new InvalidOperationException("The held run was released.");
                 case RunMode.Deny:
