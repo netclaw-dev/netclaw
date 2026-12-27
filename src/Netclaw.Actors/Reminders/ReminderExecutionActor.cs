@@ -69,7 +69,6 @@ internal sealed class ReminderExecutionActor : ReceiveActor, IWithTimers
     /// backstop can never fire after settlement stops the actor.
     /// </summary>
     public ITimerScheduler Timers { get; set; } = null!;
-    private bool _settlementStarted;
 
     private bool RoutesBackToOriginSession => _definition.Delivery.Kind == DeliveryKind.CurrentSession;
 
@@ -197,7 +196,7 @@ internal sealed class ReminderExecutionActor : ReceiveActor, IWithTimers
         catch (Exception ex)
         {
             LogFullException(ex, "ReminderExecution InitializationFailed");
-            ReportOutcome(false, ex.Message);
+            ReportOutcome(new ReminderRunOutcome.Failed(ex.Message));
         }
     }
 
@@ -259,7 +258,7 @@ internal sealed class ReminderExecutionActor : ReceiveActor, IWithTimers
             var gateway = ResolveGatewayFor(originChannelType);
             if (gateway is null)
             {
-                ReportOutcome(false, $"Mode B unsupported origin channel type: {originChannelType}");
+                ReportOutcome(new ReminderRunOutcome.Failed($"Mode B unsupported origin channel type: {originChannelType}"));
                 return;
             }
 
@@ -277,21 +276,21 @@ internal sealed class ReminderExecutionActor : ReceiveActor, IWithTimers
 
                         // Admission ends the run. What the session does with the fire
                         // after the ack is the session's job, not the reminder system's.
-                        ReportOutcome(true);
+                        ReportOutcome(new ReminderRunOutcome.Succeeded());
                         break;
 
                     case CommandNack nack:
                         _log.Warning(
                             "reminder_current_session_nack execution_id={ExecutionId} reminder_id={ReminderId} session_id={SessionId} reason={Reason}",
                             _executionId, _definition.Id, sessionId.Value, nack.Reason);
-                        ReportOutcome(false, $"Session rejected reminder delivery: {nack.Reason}");
+                        ReportOutcome(new ReminderRunOutcome.Failed($"Session rejected reminder delivery: {nack.Reason}"));
                         break;
 
                     default:
                         _log.Warning(
                             "reminder_current_session_unexpected_reply execution_id={ExecutionId} reminder_id={ReminderId} reply_type={ReplyType}",
                             _executionId, _definition.Id, ack?.GetType().FullName ?? "null");
-                        ReportOutcome(false, "Unexpected reply from channel gateway");
+                        ReportOutcome(new ReminderRunOutcome.Failed("Unexpected reply from channel gateway"));
                         break;
                 }
             }
@@ -300,13 +299,13 @@ internal sealed class ReminderExecutionActor : ReceiveActor, IWithTimers
                 _log.Warning(
                     "reminder_current_session_timeout execution_id={ExecutionId} reminder_id={ReminderId} session_id={SessionId} timeout={Timeout}",
                     _executionId, _definition.Id, sessionId.Value, ReminderSettings.DefaultAckTimeout);
-                ReportOutcome(false, "Timed out waiting for session ack");
+                ReportOutcome(new ReminderRunOutcome.Failed("Timed out waiting for session ack"));
             }
         }
         catch (Exception ex)
         {
             LogFullException(ex, "ReminderExecution CurrentSession InitializationFailed");
-            ReportOutcome(false, ex.Message);
+            ReportOutcome(new ReminderRunOutcome.Failed(ex.Message));
         }
     }
 
@@ -367,7 +366,7 @@ internal sealed class ReminderExecutionActor : ReceiveActor, IWithTimers
                 "reminder_restart_noop_settled execution_id={ExecutionId} session_id={SessionId}",
                 _executionId,
                 _sessionIdValue);
-            ReportOutcome(true);
+            ReportOutcome(new ReminderRunOutcome.Succeeded());
             return;
         }
 
@@ -396,7 +395,7 @@ internal sealed class ReminderExecutionActor : ReceiveActor, IWithTimers
             return;
 
         _awaitingReminderSessionAck = false;
-        ReportOutcome(false, $"Session rejected restart reminder: {nack.Reason}");
+        ReportOutcome(new ReminderRunOutcome.Failed($"Session rejected restart reminder: {nack.Reason}"));
     }
 
     private IActorRef? ResolveGatewayFor(ChannelType originChannelType)
@@ -540,7 +539,7 @@ internal sealed class ReminderExecutionActor : ReceiveActor, IWithTimers
                 {
                     var reason = _accumulator.LastErrorMessage
                         ?? $"Reminder session turn ended with outcome {unrelatedTurn.Outcome}.";
-                    ReportOutcome(false, reason);
+                    ReportOutcome(new ReminderRunOutcome.Failed(reason));
                     return;
                 }
             }
@@ -563,19 +562,11 @@ internal sealed class ReminderExecutionActor : ReceiveActor, IWithTimers
                         break;
 
                     var result = _accumulator.GetAccumulatedText();
-                    var notifyFailureMessage = _accumulator.BuildNotifyFailureMessage(
-                        _definition.Delivery.Kind == DeliveryKind.Channel,
-                        _definition.DeliveryRequired);
-                    // A denial is not a failure: it is deterministic, so a retry cannot help, and the model may
-                    // have finished another way. A delivery failure still is one, and is retried as before. A denied
-                    // notification is a denial: nothing was sent, but the retry would get the same denial.
-                    var deniedMessage = _accumulator.DeniedCallMessage;
-                    var success = notifyFailureMessage is null || _accumulator.NotifyDenied;
-                    var failureMessage = success ? deniedMessage : notifyFailureMessage;
+                    var outcome = ReminderRunOutcome.OfCompletedTurn(_accumulator, _definition);
                     _log.Info(
-                        $"ReminderExecution Completed: execution_id={_executionId} reminder_id={_definition.Id} title={_definition.Title} success={success} tool_denied={deniedMessage is not null} output_length={result.Length} notify_attempted={_accumulator.NotifyAttempted} notify_failed={_accumulator.NotifyFailed} dispatched_at={_dispatchedAt} completed_at={_timeProvider.GetUtcNow()}");
+                        $"ReminderExecution Completed: execution_id={_executionId} reminder_id={_definition.Id} title={_definition.Title} success={outcome is not ReminderRunOutcome.Failed} tool_denied={_accumulator.DeniedCallMessage is not null} output_length={result.Length} notify_attempted={_accumulator.NotifyAttempted} notify_failed={_accumulator.NotifyFailed} dispatched_at={_dispatchedAt} completed_at={_timeProvider.GetUtcNow()}");
 
-                    ReportOutcome(success, failureMessage, toolDenied: success && deniedMessage is not null);
+                    ReportOutcome(outcome);
                     break;
                 }
 
@@ -587,7 +578,8 @@ internal sealed class ReminderExecutionActor : ReceiveActor, IWithTimers
                         _log.Error(_accumulator.LastErrorCause, "{0}\n{1}", failedMsg, _accumulator.LastErrorCause.ToString());
                     else
                         _log.Warning("{0}", failedMsg);
-                    ReportOutcome(false, _accumulator.LastErrorMessage);
+                    // The accumulator set the message from this ErrorOutput, whose Message is required.
+                    ReportOutcome(new ReminderRunOutcome.Failed(_accumulator.LastErrorMessage!));
                     break;
                 }
         }
@@ -602,74 +594,64 @@ internal sealed class ReminderExecutionActor : ReceiveActor, IWithTimers
         _log.Warning(
             "ReminderExecution Stalled: execution_id={0} reminder_id={1} title={2} no session output for {3} (elapsed={4}); concluding as failed to release the execution guard.",
             _executionId, _definition.Id, _definition.Title, ExecutionStallTimeout, elapsed);
-        ReportOutcome(false, $"Reminder execution stalled: no session output for {ExecutionStallTimeout}.");
+        ReportOutcome(new ReminderRunOutcome.Failed($"Reminder execution stalled: no session output for {ExecutionStallTimeout}."));
     }
 
     private void HandleExecutionAttemptTimeout()
     {
-        if (_completed || _settlementStarted)
+        if (_completed)
             return;
 
         if (_awaitingReminderSessionAck)
         {
             _awaitingReminderSessionAck = false;
-            ReportOutcome(false, $"Timed out waiting for session recovery acknowledgement after {ReminderSettings.DefaultAckTimeout}.");
+            ReportOutcome(new ReminderRunOutcome.Failed($"Timed out waiting for session recovery acknowledgement after {ReminderSettings.DefaultAckTimeout}."));
             return;
         }
 
         _log.Warning(
             "ReminderExecution reached its absolute limit: execution_id={0} reminder_id={1} title={2} timeout={3}.",
             _executionId, _definition.Id, _definition.Title, ExecutionAttemptTimeout);
-        ReportOutcome(false, $"Reminder execution exceeded {ExecutionAttemptTimeout}.");
+        ReportOutcome(new ReminderRunOutcome.Failed($"Reminder execution exceeded {ExecutionAttemptTimeout}."));
     }
 
     private void HandleOutputStreamTerminated(OutputStreamTerminated terminated)
     {
-        if (_completed || _settlementStarted)
+        if (_completed)
             return;
 
         var reason = terminated.Failure?.Message ?? "Session output ended without a terminal result.";
-        ReportOutcome(false, reason);
+        ReportOutcome(new ReminderRunOutcome.Failed(reason));
     }
 
-    private void ReportOutcome(bool success, string? errorMessage = null, bool toolDenied = false)
+    private void ReportOutcome(ReminderRunOutcome outcome)
     {
-        if (_completed || _settlementStarted)
+        if (_completed)
             return;
 
-        _settlementStarted = true;
+        _completed = true;
 
         Context.SetReceiveTimeout(null);
         Timers.Cancel(ExecutionAttemptTimerKey);
 
-        _completed = true;
-
-        var durationMs = (long)(_timeProvider.GetUtcNow() - _dispatchedAt).TotalMilliseconds;
-        var history = new HistoryRecord(
-            FiredAt: _dispatchedAt,
-            Success: success && !toolDenied,
-            DurationMs: durationMs,
-            SessionId: _sessionIdValue ?? $"reminder/{_definition.Id}/unknown",
-            ErrorMessage: errorMessage,
-            ToolDenied: toolDenied);
-
-        if (toolDenied)
+        var warning = outcome switch
         {
-            _log.Warning(
-                $"ReminderExecution ReportDenied: execution_id={_executionId} reminder_id={_definition.Id} title={_definition.Title} status=denied error_message={errorMessage}");
-        }
-        else if (!success)
-        {
-            _log.Warning(
-                $"ReminderExecution ReportFailed: execution_id={_executionId} reminder_id={_definition.Id} title={_definition.Title} success=false error_message={errorMessage}");
-        }
+            ReminderRunOutcome.Succeeded => null,
+            ReminderRunOutcome.Denied denied =>
+                $"ReminderExecution ReportDenied: execution_id={_executionId} reminder_id={_definition.Id} title={_definition.Title} status=denied error_message={denied.Reason}",
+            ReminderRunOutcome.Failed failed =>
+                $"ReminderExecution ReportFailed: execution_id={_executionId} reminder_id={_definition.Id} title={_definition.Title} success=false error_message={failed.Reason}",
+        };
+        if (warning is not null)
+            _log.Warning(warning);
 
         Context.Parent.Tell(new ReminderExecutionCompleted(
             _executionId,
             _definition.Id,
-            success,
-            history,
-            errorMessage));
+            outcome,
+            FiredAt: _dispatchedAt,
+            DurationMs: (long)(_timeProvider.GetUtcNow() - _dispatchedAt).TotalMilliseconds,
+            SessionId: _sessionIdValue ?? $"reminder/{_definition.Id}/unknown"));
     }
 
     private void HandleExecutionAccepted(ReminderExecutionAccepted accepted)

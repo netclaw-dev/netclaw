@@ -95,7 +95,7 @@ public sealed class ReminderExecutionReplyTextTests : LlmSessionTestBase
                 var completed = await probe.ExpectMsgAsync<ReminderExecutionCompleted>(
                     TimeSpan.FromSeconds(30),
                     cancellationToken: TestContext.Current.CancellationToken);
-                Assert.True(completed.Success, completed.ErrorMessage);
+                Assert.Equal(new ReminderRunOutcome.Succeeded(), completed.Outcome);
             }, cancellationToken: TestContext.Current.CancellationToken);
     }
 

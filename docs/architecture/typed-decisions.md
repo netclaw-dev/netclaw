@@ -37,6 +37,7 @@ flowchart LR
 | Delivery retry | `DecideReady`, `DecideBusy` | `src/Netclaw.Actors/Sessions/Handlers/DeliveryRetryHandler.cs` |
 | Authorization | `AuthorizationDecision` | `src/Netclaw.Actors/Authorization/AuthorizationDecision.cs` |
 | Reminder replies | `ReminderSavedResponse`, `EnableReminderResponse`, `DisableReminderResponse` | `src/Netclaw.Actors/Reminders/ReminderProtocol.cs` |
+| Reminder run end | `ReminderRunOutcome.OfCompletedTurn`, `ReminderRunOutcome` | `src/Netclaw.Actors/Reminders/ReminderRunOutcome.cs` |
 | Reminder settlement | `SettlementTarget`, `EnvelopeAction` | `src/Netclaw.Actors/Reminders/ReminderSettlement.cs`, `ReminderManagerActor.cs` |
 | Webhook routes | `RouteSaveResponse`, `RouteResponse` | `src/Netclaw.Actors/Webhooks/WebhookRouteProtocol.cs` |
 | Skill activation | `SkillActivationDecision` | `src/Netclaw.Actors/Skills/SkillActivationRouter.cs` |

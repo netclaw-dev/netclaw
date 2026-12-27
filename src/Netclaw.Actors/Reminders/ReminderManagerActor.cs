@@ -25,7 +25,7 @@ public sealed partial class ReminderManagerActor : ReceiveActor, IWithTimers
     public const string ShardRegionName = "netclaw-reminders";
     public const string EntityId = "manager";
 
-    /// <summary>The denial text for a denied run whose outcome carries none. The live settlement and the status pass share it.</summary>
+    /// <summary>The denial text for a stored history row of a denied run that carries none.</summary>
     private const string DeniedToolCallMessage = "A tool call was denied.";
 
     /// <summary>
@@ -968,21 +968,16 @@ public sealed partial class ReminderManagerActor : ReceiveActor, IWithTimers
         var sessionId = definition?.Delivery.Kind == DeliveryKind.CurrentSession
             ? definition.Delivery.SessionId ?? $"reminder/{terminated.Id}/unknown"
             : $"reminder/{terminated.Id}/{execution.Envelope.DueTimeUtc.ToUnixTimeMilliseconds()}";
-        var history = new HistoryRecord(
-            execution.StartedAt,
-            Success: false,
-            DurationMs: (long)(now - execution.StartedAt).TotalMilliseconds,
-            sessionId,
-            reason);
 
         try
         {
             await SettleExecutionOutcomeAsync(new ReminderExecutionCompleted(
                 terminated.ExecutionId,
                 terminated.Id,
-                Success: false,
-                history,
-                reason), execution);
+                new ReminderRunOutcome.Failed(reason),
+                FiredAt: execution.StartedAt,
+                DurationMs: (long)(now - execution.StartedAt).TotalMilliseconds,
+                sessionId), execution);
         }
         catch (Exception ex)
         {
@@ -993,44 +988,46 @@ public sealed partial class ReminderManagerActor : ReceiveActor, IWithTimers
     }
 
     private async Task SettleExecutionOutcomeAsync(
-        ReminderExecutionCompleted outcome,
+        ReminderExecutionCompleted completed,
         ActiveReminderExecution execution)
     {
-        await AppendHistorySafelyAsync(outcome.Id, outcome.History);
+        await AppendHistorySafelyAsync(completed.Id, completed.History);
 
         // Design D5: a settlement ends only the occurrence that it ran. A definition that another save
         // replaced during the run, or that a cancel deleted, is not this occurrence's to change.
         var envelope = execution.Envelope;
-        var target = ReminderSettlement.TargetOf(_definitionStore.Get(outcome.Id), envelope);
+        var target = ReminderSettlement.TargetOf(_definitionStore.Get(completed.Id), envelope);
 
-        if (outcome.Success && outcome.History.ToolDenied)
+        if (completed.Outcome is ReminderRunOutcome.Succeeded && target is not SettlementTarget.Superseded)
+            _deniedAlerts.Remove(completed.Id);
+
+        // Each pair of outcome and target has an arm, and the switch has no default arm. A new outcome or a
+        // new target fails the build here.
+        await ((completed.Outcome, target) switch
         {
-            await SettleDeniedExecutionAsync(outcome, envelope, target);
-            return;
-        }
+            (ReminderRunOutcome.Denied denied, _) =>
+                SettleDeniedExecutionAsync(completed.Id, denied.Reason, envelope, target),
+            (ReminderRunOutcome.Succeeded or ReminderRunOutcome.Failed, SettlementTarget.Superseded superseded) =>
+                SettleSupersededOccurrenceAsync(completed.Id, completed.Outcome, envelope, superseded.Definition),
 
-        if (outcome.Success && target is not SettlementTarget.Superseded)
-            _deniedAlerts.Remove(outcome.Id);
+            (ReminderRunOutcome.Succeeded, SettlementTarget.Missing) =>
+                AckWithoutDefinitionAsync(completed.Id, envelope),
+            (ReminderRunOutcome.Succeeded, SettlementTarget.OneShot oneShot) =>
+                CompleteOneShotAsync(oneShot.Definition, envelope),
+            (ReminderRunOutcome.Succeeded, SettlementTarget.Series series) =>
+                ResetSeriesAsync(series.Definition, envelope),
 
-        // Each target has an arm, and the switch has no default arm. A new target fails the build here.
-        await (target switch
-        {
-            SettlementTarget.Superseded superseded =>
-                SettleSupersededOccurrenceAsync(outcome, envelope, superseded.Definition),
-            SettlementTarget.Missing => outcome.Success
-                ? AckWithoutDefinitionAsync(outcome.Id, envelope)
-                : FailWithoutDefinitionAsync(outcome.Id, envelope, FailureReasonOf(outcome)),
-            SettlementTarget.OneShot oneShot => outcome.Success
-                ? CompleteOneShotAsync(oneShot.Definition, envelope)
-                : FailOneShotAsync(oneShot.Definition, envelope, FailureReasonOf(outcome)),
-            SettlementTarget.Series series => outcome.Success
-                ? ResetSeriesAsync(series.Definition, envelope)
-                : FailSeriesAsync(series.Definition, envelope, FailureReasonOf(outcome)),
+            (ReminderRunOutcome.Failed failed, SettlementTarget.Missing) =>
+                FailWithoutDefinitionAsync(completed.Id, envelope, AlertReasonOf(failed)),
+            (ReminderRunOutcome.Failed failed, SettlementTarget.OneShot oneShot) =>
+                FailOneShotAsync(oneShot.Definition, envelope, AlertReasonOf(failed)),
+            (ReminderRunOutcome.Failed failed, SettlementTarget.Series series) =>
+                FailSeriesAsync(series.Definition, envelope, AlertReasonOf(failed)),
         });
     }
 
-    private static string FailureReasonOf(ReminderExecutionCompleted outcome) =>
-        string.IsNullOrWhiteSpace(outcome.ErrorMessage) ? "Reminder execution failed." : outcome.ErrorMessage;
+    private static string AlertReasonOf(ReminderRunOutcome.Failed failed) =>
+        string.IsNullOrWhiteSpace(failed.Reason) ? "Reminder execution failed." : failed.Reason;
 
     private async Task AppendHistorySafelyAsync(ReminderId id, HistoryRecord history)
     {
@@ -1050,18 +1047,19 @@ public sealed partial class ReminderManagerActor : ReceiveActor, IWithTimers
     /// schedule alone. A retry of the old occurrence would run the new definition early.
     /// </summary>
     private async Task SettleSupersededOccurrenceAsync(
-        ReminderExecutionCompleted outcome,
+        ReminderId id,
+        ReminderRunOutcome outcome,
         ReminderEnvelope<ReminderPayload> envelope,
         ReminderDefinition definition)
     {
         _log.Warning(
             "Reminder '{0}' was set again during a run of the occurrence due {1:u}. The run ended with success={2}. The new definition and its schedule stay.",
-            outcome.Id.Value, envelope.DueTimeUtc, outcome.Success);
+            id.Value, envelope.DueTimeUtc, outcome is ReminderRunOutcome.Succeeded);
 
         // The run failed even though the definition is new. The owner still gets the failure alert, but the
         // failure does not count against the new definition.
-        if (!outcome.Success)
-            ReportExecutionFailure(outcome.Id, definition, count: 1, FailureReasonOf(outcome), willDisable: false);
+        if (outcome is ReminderRunOutcome.Failed failed)
+            ReportExecutionFailure(id, definition, count: 1, AlertReasonOf(failed), willDisable: false);
 
         await AckOccurrenceAsync(definition, envelope);
     }
@@ -1074,27 +1072,27 @@ public sealed partial class ReminderManagerActor : ReceiveActor, IWithTimers
     /// keeps the <c>denied</c> row.
     /// </summary>
     private async Task SettleDeniedExecutionAsync(
-        ReminderExecutionCompleted outcome,
+        ReminderId id,
+        string reason,
         ReminderEnvelope<ReminderPayload> envelope,
         SettlementTarget target)
     {
-        var reason = outcome.ErrorMessage ?? DeniedToolCallMessage;
-        _log.Warning("Reminder '{0}' ran with a denied tool call: {1}", outcome.Id.Value, reason);
+        _log.Warning("Reminder '{0}' ran with a denied tool call: {1}", id.Value, reason);
 
-        if (!_deniedAlerts.TryGetValue(outcome.Id, out var alerted) || alerted != reason)
+        if (!_deniedAlerts.TryGetValue(id, out var alerted) || alerted != reason)
         {
-            _deniedAlerts[outcome.Id] = reason;
-            var title = target.StoredDefinition?.Title ?? outcome.Id.Value;
+            _deniedAlerts[id] = reason;
+            var title = target.StoredDefinition?.Title ?? id.Value;
             _notificationSink.Emit(OperationalAlert.Create(
                 _timeProvider,
                 "reminder.tool_denied",
                 AlertType.ReminderExecutionFailed,
                 $"Reminder '{title}' was denied a tool: {reason}",
                 AlertSeverity.Warning,
-                source: outcome.Id.Value,
+                source: id.Value,
                 context: new Dictionary<string, string>
                 {
-                    ["reminderId"] = outcome.Id.Value,
+                    ["reminderId"] = id.Value,
                     ["title"] = title,
                     ["error"] = reason
                 }));

@@ -113,7 +113,7 @@ public sealed class ReminderRestartRecoveryIntegrationTests : LlmSessionTestBase
         var completed = await outcome.ExpectMsgAsync<ReminderExecutionCompleted>(
             TimeSpan.FromSeconds(15),
             cancellationToken: TestContext.Current.CancellationToken);
-        Assert.True(completed.Success, completed.ErrorMessage);
+        Assert.Equal(new ReminderRunOutcome.Succeeded(), completed.Outcome);
         var resumedTurn = await subscriber.FishForMessageAsync<TurnCompleted>(
             turn => turn.SourceReminderId == occurrenceKey,
             TimeSpan.FromSeconds(5),
