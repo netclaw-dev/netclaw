@@ -4,6 +4,7 @@
 // </copyright>
 // -----------------------------------------------------------------------
 using Netclaw.Cli.Config;
+using Netclaw.Cli.Doctor;
 using Netclaw.Configuration;
 using Netclaw.Tests.Utilities;
 using Xunit;
@@ -24,7 +25,8 @@ public sealed class ConfigFileHelperLinkTests : IDisposable
 
     public ConfigFileHelperLinkTests()
     {
-        _target = Path.Combine(_dir.Path, "dotfiles-netclaw.json");
+        // The temp folder of macOS is behind a link, and a save writes to the resolved path.
+        _target = Path.Combine(HomeIdentity.Canonical(_dir.Path), "dotfiles-netclaw.json");
         _link = Path.Combine(_dir.Path, "netclaw.json");
         File.WriteAllText(_target, Original);
         if (!OperatingSystem.IsWindows())
@@ -54,6 +56,21 @@ public sealed class ConfigFileHelperLinkTests : IDisposable
         Assert.Equal(28, ex.HResult);
         Assert.Equal(_target, new FileInfo(_link).LinkTarget);
         Assert.Equal(Original, File.ReadAllText(_target));
+    }
+
+    [Fact]
+    public async Task A_doctor_fix_changes_the_target_and_keeps_the_link()
+    {
+        if (OperatingSystem.IsWindows())
+            return; // a symbolic link needs a privilege there
+
+        const string repaired = """{ "configVersion": 1, "repaired": true }""";
+        var plan = new DoctorFixPlan([new DoctorFileFix.NetclawConfig(_link, [new ConfigFixStep.Edit("a repair")], Original, repaired)], []);
+
+        await new DoctorFixService(new NetclawPaths(_dir.Path)).ApplyAsync(plan, TestContext.Current.CancellationToken);
+
+        Assert.Equal(_target, new FileInfo(_link).LinkTarget);
+        Assert.Equal(repaired, File.ReadAllText(_target));
     }
 
     [Theory]

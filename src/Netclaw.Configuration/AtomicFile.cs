@@ -115,12 +115,12 @@ public static class AtomicFile
     /// <see cref="CanReplaceLink"/>, the link itself is replaced. Any other write error is thrown: a replaced link
     /// is detached from its file, and a full disk is no reason for that.
     /// </summary>
-    public static void WriteThroughLink(string path, Action<string> write)
+    internal static void WriteThroughLink(string path, Action<string> write)
     {
         ArgumentNullException.ThrowIfNull(write);
 
-        var info = new FileInfo(path);
-        var target = info.LinkTarget is null ? path : info.ResolveLinkTarget(returnFinalTarget: true)?.FullName ?? path;
+        // ResolveLinkTarget is wrong for a relative target in a linked folder: it removes the ".." first.
+        var target = new FileInfo(path).LinkTarget is null ? path : HomeIdentity.Canonical(path);
         try
         {
             write(target);
@@ -131,6 +131,10 @@ public static class AtomicFile
         }
     }
 
+    /// <summary>Replaces the text of a file. The file keeps its Unix mode, and a symbolic link stays a link.</summary>
+    internal static void ReplaceText(string path, string contents)
+        => WriteThroughLink(path, file => WriteAllText(file, contents, temp => CopyUnixMode(file, temp)));
+
     // .NET on Unix puts the errno in IOException.HResult. These values are the same on Linux and macOS.
     private const int BusyErrno = 16;
     private const int ReadOnlyFileSystemErrno = 30;
@@ -139,7 +143,7 @@ public static class AtomicFile
     /// True for the write errors that mean the link's target cannot take the file: permission
     /// denied, a read-only file system, or a busy file (a single-file bind mount).
     /// </summary>
-    public static bool CanReplaceLink(Exception ex)
+    internal static bool CanReplaceLink(Exception ex)
         => ex is UnauthorizedAccessException
            || (ex is IOException { HResult: BusyErrno or ReadOnlyFileSystemErrno } && !OperatingSystem.IsWindows());
 

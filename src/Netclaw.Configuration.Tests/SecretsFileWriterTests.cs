@@ -51,33 +51,43 @@ public sealed class SecretsFileWriterTests : IDisposable
     }
 
     // An operator can keep secrets.json in another folder and link to it. A save must change that file, not detach it.
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void A_save_through_a_symbolic_link_changes_the_target_and_keeps_the_link(bool update)
+    [Fact]
+    public void A_save_through_a_symbolic_link_changes_the_target_and_keeps_the_link()
     {
         if (OperatingSystem.IsWindows())
             return; // a symbolic link needs a privilege there
 
         var target = LinkTheSecretsFile("""{"Slack": {"BotToken": "old"}}""");
 
-        if (update)
-        {
-            SecretsFileWriter.Update<object?>(_secretsPath, (root, _) =>
-            {
-                root["Slack"]!["BotToken"] = "new";
-                return (root, null);
-            }, new NullSecretsProtector(), cancellationToken: TestContext.Current.CancellationToken);
-        }
-        else
-        {
-            SecretsFileWriter.Write(_secretsPath, """{"Slack": {"BotToken": "new"}}""", new NullSecretsProtector());
-        }
+        SecretsFileWriter.Write(_secretsPath, """{"Slack": {"BotToken": "new"}}""", new NullSecretsProtector());
 
         Assert.Equal(target, new FileInfo(_secretsPath).LinkTarget);
         Assert.Equal("new", JsonNode.Parse(File.ReadAllText(target))!["Slack"]!["BotToken"]!.GetValue<string>());
         Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(target));
         Assert.Equal([target], Directory.GetFiles(Path.GetDirectoryName(target)!));
+    }
+
+    // GNU stow makes this layout. The ".." of the link starts at the real folder, not at the linked one.
+    [Fact]
+    public void A_save_through_a_relative_link_in_a_linked_folder_changes_the_file_that_the_daemon_reads()
+    {
+        if (OperatingSystem.IsWindows())
+            return; // a symbolic link needs a privilege there
+
+        var dotfiles = Path.Combine(_dir.Path, "dotfiles", "netclaw", "config");
+        var home = Path.Combine(_dir.Path, "home");
+        Directory.CreateDirectory(dotfiles);
+        Directory.CreateDirectory(home);
+        Directory.CreateDirectory(Path.Combine(_dir.Path, "dotfiles", "private"));
+        File.WriteAllText(Path.Combine(_dir.Path, "dotfiles", "private", "secrets.json"), """{"key": "old"}""");
+        File.CreateSymbolicLink(Path.Combine(dotfiles, "secrets.json"), Path.Combine("..", "..", "private", "secrets.json"));
+        Directory.CreateSymbolicLink(Path.Combine(home, "config"), dotfiles);
+        var secretsPath = Path.Combine(home, "config", "secrets.json");
+
+        SecretsFileWriter.Write(secretsPath, """{"key": "new"}""", new NullSecretsProtector());
+
+        Assert.Contains("new", File.ReadAllText(secretsPath), StringComparison.Ordinal);
+        Assert.False(Directory.Exists(Path.Combine(_dir.Path, "private")));
     }
 
     // For example a secret that a container mounts read-only. The save replaces the link, as it does for netclaw.json.

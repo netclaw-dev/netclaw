@@ -892,7 +892,7 @@ public sealed class ProviderManagerViewModel : ReactiveViewModel
         {
             try
             {
-                AtomicFile.WriteThroughLink(_paths.NetclawConfigPath, file => AtomicFile.WriteAllText(file, configBefore, temp => AtomicFile.CopyUnixMode(file, temp)));
+                AtomicFile.ReplaceText(_paths.NetclawConfigPath, configBefore);
             }
             catch (Exception rollbackError)
             {
