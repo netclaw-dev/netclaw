@@ -378,7 +378,7 @@
   { "id": "child-owner-and-report", "group": "child-owner-and-report",
     "why": "One invocation for the four child gates below and the continuing-turn scan. Its config limits the tests to the classes that kill these mutants.",
     "runs": [
-      {"output": "child-owner-and-report", "project": "Netclaw.Actors", "tests": "Netclaw.Actors.MutationTests", "config": "stryker-child-owner-and-report.json", "total": 75, "skip": ["Ignored", "CompileError"], "match": "lines", "targetsOf": ["child-owner", "child-control", "reminder-report-once", "child-approval-close"], "targets": [
+      {"output": "child-owner-and-report", "project": "Netclaw.Actors", "tests": "Netclaw.Actors.MutationTests", "config": "stryker-child-owner-and-report.json", "total": 81, "skip": ["Ignored", "CompileError"], "match": "lines", "targetsOf": ["child-owner", "child-control", "reminder-report-once", "child-approval-close"], "targets": [
         {"name": "continuing-turn-scan", "file": "Sessions/Handlers/SessionInputFlow.cs", "text": "_buffer.FindIndex(static queued => queued.IsReplay || !BufferedAuthority(queued.Message).IsChildConsentNotice)", "mutants": 2} ] } ] },
   { "id": "chat-close-dispatch-expiry", "group": "child-owner-and-report",
     "why": "#2642: a held bind reply permits text dispatch at 1.5 seconds after Close, but refuses it at two seconds.",
@@ -446,10 +446,10 @@
         {"name": "notice", "file": "Sessions/SessionState.ChildRuns.cs", "from": "var run = ChildRuns.GetValueOrDefault(notice.RunId);", "to": "Only a child run with a working-context delta can carry a reviewed working context.\");", "mutants": 21, "why": "A run gets one notice, and the notice has the authority of the run owner."},
         {"name": "resume", "file": "Sessions/Handlers/SessionExecutionLifetime.cs", "after": "if (!first.HasSameRequester(candidate))", "from": "if (!first.HasSameRequester(candidate))", "to": "count++;", "mutants": 4, "why": "A restart resume takes the leading inputs of one requester."} ] } ] },
   { "id": "child-control", "group": null,
-    "why": "#2524: a reminder turn and a person turn of one session manage each other's runs. No turn reaches a run of another session.",
+    "why": "#2524: a reminder turn and a person turn of one session manage each other's runs, and each turn of a session manages a run that a background job turn started. No turn reaches a run of another session.",
     "runs": [
-      {"output": "child-control", "project": "Netclaw.Actors", "tests": "Netclaw.Actors.MutationTests", "config": "stryker-config.json", "total": 16, "skip": ["Ignored"], "match": "lines", "targets": [
-        {"name": "control", "file": "Channels/TurnContext.cs", "from": "internal bool CanControlChildRunOf(TurnContext owner)", "to": "ReminderExecutionActor.ReminderSourceKind;", "mutants": 16} ] } ] },
+      {"output": "child-control", "project": "Netclaw.Actors", "tests": "Netclaw.Actors.MutationTests", "config": "stryker-config.json", "total": 22, "skip": ["Ignored"], "match": "lines", "targets": [
+        {"name": "control", "file": "Channels/TurnContext.cs", "from": "internal bool CanControlChildRunOf(TurnContext owner)", "to": "BackgroundJobManagerActor.SourceKind;", "mutants": 22} ] } ] },
   { "id": "reminder-report-once", "group": null,
     "why": "One report for each reminder fire, and the retry link of a delivery.",
     "runs": [

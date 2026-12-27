@@ -3,7 +3,7 @@ name: agent-coordination
 description: "Coordinate substantial code tasks, architecture plans, independent research, and defect repairs through scoped child tasks and reviewed artifacts."
 metadata:
   author: netclaw
-  version: "1.5.3"
+  version: "1.5.4"
 ---
 
 # Agent Coordination
@@ -103,6 +103,8 @@ Do not create a tight status poll loop. Normal completion uses the notice.
 Status and cancellation retain the owner-session and original eligible requester boundary under current policy.
 A reminder turn may check and cancel any child run of its own session with the same audience, boundary, and channel type, including a run that a person started.
 Any other turn of that session, with the same audience, boundary, and channel type, may check and cancel a child run that a reminder turn started.
+Any turn of that session, with the same audience, boundary, and channel type, may check and cancel a child run that the delivery turn of a background job started.
+A job delivery turn may not check or cancel a child run that a person started.
 An approval notice turn may check and cancel any child run of its own session with the same audience, boundary, and channel type.
 A turn cannot reach a child run of another session.
 For child diagnosis, read the exact `log` path from `result.md` with ordinary file tools.

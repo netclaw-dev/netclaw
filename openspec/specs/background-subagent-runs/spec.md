@@ -52,7 +52,7 @@ The same accepted start identity SHALL NOT start a second child. A retry with th
 
 ### Requirement: Child execution keeps the parent's authority
 
-The system SHALL preserve the original requester, audience, and authority boundary for child tools, approvals, status, and cancellation. A child result SHALL NOT grant authority. A child worker SHALL remain ephemeral and SHALL NOT restart an uncertain external action after owner recovery. Status SHALL distinguish durable acceptance from terminal completion. The run owner's status response SHALL include the pending approval count. Other requesters SHALL NOT see that count. An approval for a stale or unrelated run, call, requester, or attempt SHALL grant no authority.
+The system SHALL preserve the original requester, audience, and authority boundary for child tools, approvals, status, and cancellation. A child result SHALL NOT grant authority. A child worker SHALL remain ephemeral and SHALL NOT restart an uncertain external action after owner recovery. Status SHALL distinguish durable acceptance from terminal completion. The run owner's status response SHALL include the pending approval count. Other requesters SHALL NOT see that count, unless a requirement of this specification lets them control the run. An approval for a stale or unrelated run, call, requester, or attempt SHALL grant no authority.
 
 The system SHALL persist cancellation intent before it acknowledges the intent. That acknowledgement SHALL NOT mean that the run is complete. The system SHALL report terminal cancellation only after the local dispatch confirms closure, and it SHALL start no new dispatch after closure. An uncertain external effect SHALL remain explicit.
 
@@ -75,6 +75,7 @@ The system SHALL persist cancellation intent before it acknowledges the intent. 
 #### Scenario: Status enforces run ownership
 
 - **GIVEN** one requester owns a child run
+- **AND** no requirement of this specification lets another requester control that run
 - **WHEN** another requester asks for its status
 - **THEN** the system denies that status request
 - **AND** the owner can observe recorded progress and pending approval facts
@@ -93,7 +94,7 @@ The system SHALL persist cancellation intent before it acknowledges the intent. 
 - **THEN** the response includes a pending approval count of one
 - **WHEN** that approval settles and the owner requests status again
 - **THEN** the response includes a pending approval count of zero
-- **AND** a non-owner cannot observe that count
+- **AND** a non-owner that no requirement of this specification lets control the run cannot observe that count
 
 #### Scenario: Stale approval does not grant authority
 
@@ -203,3 +204,55 @@ The path SHALL preserve accepted identities, terminal results, authority, pendin
 - **WHEN** the candidate starts a session with those records
 - **THEN** it does not write the new child journal format to that session
 - **AND** it reports the compatibility failure clearly
+
+### Requirement: Every turn of the session controls a child run that a background job started
+
+When the delivery turn of a background job started a child run, the session SHALL let any turn of the same session read the status of the run and cancel it. The session SHALL require the same session, the same audience, the same trust boundary, and the same channel type as the original context of the run. It SHALL ignore the sender ID and the principal classification of both turns.
+
+The delivery turn of a background job is a turn whose recorded principal classification is `VerifiedAutomation`, whose recorded source kind is `background-job`, and whose recorded transport authenticity is `LocalProcess`. The background job manager sets all three. A turn that lacks one of the three SHALL NOT be a job delivery turn. The sender ID SHALL NOT make a turn a job delivery turn. A webhook sender can set the source kind to `background-job`, but the webhook path sets the transport authenticity `Verified`.
+
+The rule SHALL apply to the turn that started the run only. A job delivery turn as the requester SHALL get no right from this requirement over a run that another turn started.
+
+The decision belongs to the session actor that owns the run. The original context of the run is durable in the session journal. The context of the request is call-local to the tool batch that asks. The refusal text SHALL stay the same for a missing run and for a run of another requester.
+
+#### Scenario: A person cancels a waiting child run that a background job turn started
+
+- **GIVEN** the delivery turn of a background job in a Slack thread session started a child run
+- **AND** the run waits for consent, so the session is paused
+- **WHEN** a person turn of the same session, with the same audience, boundary, and channel type, asks for the status of the run and then asks to cancel it
+- **THEN** the system returns the status and the pending approval count
+- **AND** it records the end of the run and withdraws its open consent request
+- **AND** the pause ends when no other child consent request is open
+- **AND** a restart brings back neither the request nor the pause
+
+#### Scenario: Another person controls a child run that a background job turn started
+
+- **GIVEN** Alice started a background job, and its delivery turn started a child run in a shared channel session
+- **WHEN** Bob, a person of the same session with the same audience, boundary, and channel type, asks to cancel the run
+- **THEN** the system persists the cancellation intent
+
+#### Scenario: A turn that differs in a kept fact cannot control the run
+
+- **GIVEN** the delivery turn of a background job in session A started a child run
+- **WHEN** a turn of session B, or a turn with another audience, another trust boundary, or another channel type asks for the status of the run or asks to cancel it
+- **THEN** the system denies both requests with the not-available error
+- **AND** it persists no cancellation intent, and an open consent request of the run stays open
+
+#### Scenario: A webhook turn with the source kind background-job is not a job delivery turn
+
+- **GIVEN** a webhook sender set the event type `background-job`, and the webhook turn started a child run
+- **WHEN** a person turn of the same session asks for the status of the run or asks to cancel it
+- **THEN** the system denies both requests with the not-available error
+
+#### Scenario: The sender ID alone does not make a job delivery turn
+
+- **GIVEN** a turn with the sender ID `background-job-system` and with no source kind `background-job` started a child run
+- **WHEN** a person turn of the same session asks to cancel the run
+- **THEN** the system denies the request with the not-available error
+
+#### Scenario: A background job turn cannot control the run of a person
+
+- **GIVEN** a person turn in a session started a child run
+- **WHEN** the delivery turn of a background job in the same session asks for the status of the run or asks to cancel it
+- **THEN** the system denies both requests with the not-available error
+- **AND** it persists no cancellation intent
