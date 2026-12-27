@@ -253,7 +253,7 @@ public sealed class DiscordGatewayLifecycleContractTests(ITestOutputHelper outpu
         }
     }
 
-    private sealed class FakeDiscordGatewayTransport : IDiscordGatewayTransport
+    internal sealed class FakeDiscordGatewayTransport : IDiscordGatewayTransport
     {
         private Func<Task>? _connected;
         private Func<Task>? _ready;

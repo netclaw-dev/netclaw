@@ -1795,7 +1795,7 @@ public class SubAgentSpawnIntegrationTests : LlmSessionTestBase
     {
         var longest = request with
         {
-            Options = ApprovalButtonValueTests.AllOptions,
+            Options = ChildPromptExamples.AllOptions,
             RequesterSenderId = new SenderId(BackgroundJobManagerActor.SystemSenderId)
         };
         foreach (var prompt in new[] { request, longest })

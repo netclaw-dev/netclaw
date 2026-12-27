@@ -133,6 +133,9 @@ public sealed class MattermostSessionBindingContractTests(ITestOutputHelper outp
 
     protected override ChannelType ExpectedChannelType => ChannelType.Mattermost;
 
+    protected override Task<ApprovalClickPath> OpenApprovalClickPathAsync(ISessionPipeline pipeline, CancellationToken ct)
+        => MattermostApprovalClickPath.OpenAsync(Sys, pipeline, ct);
+
     protected override IReadOnlyList<RenderedPrompt> GetPromptRedraws()
         => _replyClient.Updates.Select(update => new RenderedPrompt(
             string.Join("\n", new[] { update.Text }.Concat((update.Attachments ?? [])

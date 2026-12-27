@@ -206,7 +206,7 @@ public sealed class SlackChannelHealthContractTests(ITestOutputHelper output)
         await base.AfterAllAsync();
     }
 
-    private sealed class StubAuthApi : IAuthApi
+    internal sealed class StubAuthApi : IAuthApi
     {
         public Task<bool> Revoke(bool test, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
@@ -222,7 +222,7 @@ public sealed class SlackChannelHealthContractTests(ITestOutputHelper output)
             throw new NotSupportedException();
     }
 
-    private sealed class FakeSlackSocketModeClient : ISlackSocketModeClient
+    internal sealed class FakeSlackSocketModeClient : ISlackSocketModeClient
     {
         private readonly Lock _sync = new();
         private int _connectCount;
