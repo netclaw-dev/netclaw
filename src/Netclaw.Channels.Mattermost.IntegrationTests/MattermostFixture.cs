@@ -21,6 +21,9 @@ namespace Netclaw.Channels.Mattermost.IntegrationTests;
 /// </summary>
 public sealed class MattermostFixture : IAsyncLifetime
 {
+    /// <summary>The name of the test host for a request that starts in the Mattermost container.</summary>
+    public const string HostNameInContainer = "host.docker.internal";
+
     private static readonly BootstrapOptions SeedOptions = new();
 
     private IContainer? _container;
@@ -68,6 +71,12 @@ public sealed class MattermostFixture : IAsyncLifetime
 
             foreach (var (name, value) in MattermostBootstrapper.DefaultEnvironmentVariables)
                 builder = builder.WithEnvironment(name, value);
+
+            // The server calls the button callback of a test on this host. By default the server refuses an address in a
+            // private network. Docker gives the host this name inside the container.
+            builder = builder
+                .WithExtraHost(HostNameInContainer, "host-gateway")
+                .WithEnvironment("MM_SERVICESETTINGS_ALLOWEDUNTRUSTEDINTERNALCONNECTIONS", HostNameInContainer);
 
             container = builder
                 .WithWaitStrategy(Wait.ForUnixContainer()

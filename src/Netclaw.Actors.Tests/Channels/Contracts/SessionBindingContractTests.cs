@@ -19,6 +19,7 @@ using Netclaw.Actors.Tests.Channels.TestHelpers;
 using Netclaw.Channels;
 using Netclaw.Configuration;
 using Netclaw.Security;
+using Netclaw.Tests.Utilities;
 using Xunit;
 using static Netclaw.Actors.Sessions.SessionProtocol;
 using static Netclaw.Actors.Reminders.ReminderProtocol;
@@ -69,6 +70,12 @@ public abstract class SessionBindingContractTests : TestKit
     protected abstract ChannelType ExpectedChannelType { get; }
 
     protected abstract SessionIngressGate IngressGate { get; }
+
+    /// <summary>
+    /// Starts the real channel with <paramref name="pipeline"/> as its session side, and opens one thread. The case
+    /// <see cref="Each_button_of_a_child_prompt_answers_that_prompt"/> clicks through it.
+    /// </summary>
+    protected abstract Task<ApprovalClickPath> OpenApprovalClickPathAsync(ISessionPipeline pipeline, CancellationToken ct);
 
     protected TimeProvider Clock { get; set; } = TimeProvider.System;
 
@@ -1903,6 +1910,43 @@ public abstract class SessionBindingContractTests : TestKit
             new ToolInteractionOption(ApprovalOptionKeys.DenyKey, ApprovalOptionKeys.DenyLabel)
         ]
     };
+
+    // A button payload must carry the full call ID of its prompt. A payload that lost a part of it names no prompt, so
+    // the click has no effect and the child waits. The requester is a system sender, because its ID is the longest.
+    // Planted bug: the codec cuts the call ID to fit the platform limit, or the token store keeps a cut call ID.
+    [Theory]
+    [MemberData(nameof(SystemSenders.Rows), MemberType = typeof(SystemSenders))]
+    public async Task Each_button_of_a_child_prompt_answers_that_prompt(string systemSenderId)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var pipeline = new RecordingSessionPipeline(
+            sessionId => [ChildPromptExamples.CreateForSystemSender(sessionId, systemSenderId)]);
+        await using var path = await OpenApprovalClickPathAsync(pipeline, ct);
+        var prompt = ChildPromptExamples.CreateForSystemSender(path.SessionId, systemSenderId);
+        await AwaitAssertAsync(() => Assert.NotEmpty(path.GetPostedButtons()), cancellationToken: ct);
+        var buttons = path.GetPostedButtons();
+        Assert.Equal(prompt.Options.Count, buttons.Count);
+        path.AssertPlatformLimits();
+
+        for (var index = 0; index < buttons.Count; index++)
+        {
+            await path.ClickAsync(buttons[index], ct);
+
+            var expectedCount = index + 1;
+            await AwaitAssertAsync(
+                () => Assert.Equal(expectedCount, pipeline.RecordedFeedback.OfType<ToolInteractionResponse>().Count()),
+                cancellationToken: ct);
+            Assert.Equal(
+                new ToolInteractionResponse
+                {
+                    SessionId = path.SessionId,
+                    CallId = prompt.CallId,
+                    SelectedKey = prompt.Options[index].Key,
+                    SenderId = new SenderId(path.PersonId)
+                },
+                pipeline.RecordedFeedback.OfType<ToolInteractionResponse>().Last());
+        }
+    }
 
     private static string WithdrawalText(Netclaw.Actors.Sessions.WithdrawReason reason)
         => Netclaw.Actors.Tests.Sessions.ChildWithdrawalTexts.For(reason);

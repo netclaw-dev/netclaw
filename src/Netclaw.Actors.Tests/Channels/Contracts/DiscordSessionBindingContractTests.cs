@@ -123,6 +123,9 @@ public sealed class DiscordSessionBindingContractTests(ITestOutputHelper output)
 
     protected override ChannelType ExpectedChannelType => ChannelType.Discord;
 
+    protected override Task<ApprovalClickPath> OpenApprovalClickPathAsync(ISessionPipeline pipeline, CancellationToken ct)
+        => DiscordApprovalClickPath.OpenAsync(Sys, pipeline, ct);
+
     protected override IReadOnlyList<RenderedPrompt> GetPromptRedraws()
         => _replyClient.Updates.ToList().Select(update => new RenderedPrompt(update.Text, !update.RemoveComponents)).ToList();
 

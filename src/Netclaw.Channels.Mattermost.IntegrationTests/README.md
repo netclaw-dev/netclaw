@@ -46,6 +46,15 @@ Run only the typing case:
 NETCLAW_RUN_MATTERMOST_INTEGRATION_TESTS=1 dotnet test src/Netclaw.Channels.Mattermost.IntegrationTests/Netclaw.Channels.Mattermost.IntegrationTests.csproj --filter FullyQualifiedName~MattermostTypingIntegrationTests
 ```
 
+The approval click case covers the buttons of a child prompt:
+
+- The server keeps one action for each option, also with the longest call ID.
+- The test user clicks through `POST /api/v4/posts/{id}/actions/{actionId}` with a session token.
+- The server calls the real callback endpoint of the daemon, which runs in the test process.
+- The session side receives the full call ID and the option key.
+
+The container reaches the test process through `host.docker.internal`. A host firewall can block that connection.
+
 The fixture uses `mattermost/mattermost-preview:latest`.
 The local proof on 2026-10-05 used Mattermost Server 11.11.1.
 Its image digest was `sha256:90319a856c49f0aef1000ab473ad76be3a8a97bef196424764638ee132eb61bc`.

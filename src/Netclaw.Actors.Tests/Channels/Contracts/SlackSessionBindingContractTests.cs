@@ -109,6 +109,9 @@ public sealed class SlackSessionBindingContractTests(ITestOutputHelper output)
 
     protected override ChannelType ExpectedChannelType => ChannelType.Slack;
 
+    protected override Task<ApprovalClickPath> OpenApprovalClickPathAsync(ISessionPipeline pipeline, CancellationToken ct)
+        => SlackApprovalClickPath.OpenAsync(Sys, pipeline, ct);
+
     protected override IReadOnlyList<RenderedPrompt> GetPromptRedraws()
         => _replyClient.Updates.Select(update => new RenderedPrompt(
             string.Join("\n", new[] { update.Text }.Concat((update.Blocks ?? [])
