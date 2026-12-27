@@ -51,7 +51,7 @@ public sealed class SchemaFixResolverTests
 
         Assert.True(result);
         Assert.Single(fixes);
-        Assert.Contains("High", fixes[0]);
+        Assert.Contains("High", fixes[0].Name);
         Assert.Equal("High", config["Servers"]!["alpha"]!["Level"]!.GetValue<string>());
     }
 
@@ -179,7 +179,7 @@ public sealed class SchemaFixResolverTests
 
         Assert.True(result);
         Assert.Single(fixes);
-        Assert.Contains("configVersion", fixes[0]);
+        Assert.Contains("configVersion", fixes[0].Name);
         Assert.Equal(1, config["configVersion"]!.GetValue<int>());
     }
 
@@ -248,7 +248,7 @@ public sealed class SchemaFixResolverTests
 
         Assert.True(result);
         Assert.Single(fixes);
-        Assert.Contains("CapabilityClass", fixes[0]);
+        Assert.Contains("CapabilityClass", fixes[0].Name);
         Assert.Null(config["Servers"]!["alpha"]!["CapabilityClass"]);
         Assert.Equal("stdio", config["Servers"]!["alpha"]!["Transport"]!.GetValue<string>());
     }
