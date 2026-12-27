@@ -322,7 +322,7 @@ public sealed class IdentityRedoPageTests : IDisposable
                 _ => new InitExistingInstallViewModel(
                     _paths,
                     new InitNavigationState(),
-                    (_, _) => Task.FromResult(new DaemonResult(true, "stopped")),
+                    (_, _) => Task.FromResult<DaemonResult>(new DaemonResult.Succeeded("stopped")),
                     _ => { },
                     new FakeTimeProvider()));
             builder.RegisterRoute<IdentityRedoPage, IdentityRedoViewModel>(

@@ -39,7 +39,7 @@ public sealed class InitExistingInstallPageTests : IDisposable
         var releaseDelete = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var (terminal, app, vm, services) = CreateHeadlessApp(
             out var input,
-            (_, _) => Task.FromResult(new DaemonResult(true, "Daemon stopped.")),
+            (_, _) => Task.FromResult<DaemonResult>(new DaemonResult.Succeeded("Daemon stopped.")),
             path =>
             {
                 if (path == _paths.ConfigDirectory)
