@@ -172,6 +172,22 @@ def seed_documents(conn, fixtures):
     conn.commit()
 
 
+def oversized_travel_fixture():
+    """One eligible fact. Keep the answer in the excerpt that find_memories returns."""
+    prefix = "Travel preferences: My travel booking code is KESTREL-7349. "
+    return {"seedDocuments": [{
+        "documentId": "doc-eval-oversized-travel",
+        "anchorId": "anchor:eval-oversized-travel",
+        "anchorType": "preference",
+        "canonicalName": "travel-preferences",
+        "title": "Travel preferences and travel booking code",
+        "markdownBody": prefix.ljust(152_063, "x"),
+        "sensitivity": "normal",
+        "recallMode": "auto",
+        "confidence": 0.99,
+    }]}
+
+
 def main():
     parser = argparse.ArgumentParser(
         description="Seed eval memories into netclaw database"
@@ -182,10 +198,17 @@ def main():
                         help="Delete all memory rows first, in the same transaction as the seed")
     parser.add_argument("--idle-wait-seconds", type=float, default=30,
                         help="With --reset: how long to wait for the curation worker to go idle")
+    parser.add_argument("--oversized-travel", action="store_true",
+                        help="With --reset, replace the normal fixtures with one oversized travel preference")
     args = parser.parse_args()
+    if args.oversized_travel and not args.reset:
+        parser.error("--oversized-travel requires --reset")
 
-    with open(args.fixtures) as f:
-        fixtures = json.load(f)
+    if args.oversized_travel:
+        fixtures = oversized_travel_fixture()
+    else:
+        with open(args.fixtures) as f:
+            fixtures = json.load(f)
 
     # The daemon writes to the same file. Wait for its lock instead of failing.
     conn = sqlite3.connect(args.db_path, timeout=LOCK_WAIT_SECONDS)

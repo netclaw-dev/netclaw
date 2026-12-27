@@ -1589,6 +1589,57 @@ class IsolationTests(unittest.TestCase):
             self.assertNotIn("NOT-REACHED", completed.stdout)
             self.assertIn("restore of the agent fixtures failed", completed.stderr)
 
+    def test_oversized_case_replaces_only_its_own_seed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "container").mkdir()
+            db = root / "container" / "netclaw.db"
+            database = sqlite3.connect(db)
+            try:
+                database.executescript(memory_store_schema())
+                for case in ("memory_oversized_recall", "memory_recall_active"):
+                    completed = self.run_harness(
+                        root, f"EVAL_MEMORY_SEEDED=true; FILTER_CASE={case}; reset_memory_store",
+                        asset_root=EVALS.parent)
+                    self.assertEqual(0, completed.returncode, completed.stderr)
+                    if case == "memory_oversized_recall":
+                        rows = database.execute(
+                            "SELECT d.recall_mode, length(d.markdown_body), f.body = d.markdown_body "
+                            "FROM memory_documents d JOIN memory_documents_fts f USING(document_id)").fetchall()
+                        self.assertEqual([("auto", 152063, 1)], rows)
+                        self.assertEqual(1, database.execute("SELECT count(*) FROM memory_documents").fetchone()[0])
+                ids = database.execute("SELECT document_id FROM memory_documents ORDER BY document_id")
+                self.assertEqual(load_fixture_ids(), [row[0] for row in ids])
+            finally:
+                database.close()
+
+    def test_oversized_case_requires_budget_rejection_tool_call_and_correct_answer(self):
+        drop = "memory_retrieval_final session=signalr/a mode=lexical injectedCount=0 injectedChars=0 droppedByBudget=1"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "session.json").write_text(json.dumps(dict(status="ok", session_id="signalr/a")))
+            for log, tool, answer, expected in [
+                (drop, "find_memories", "KESTREL-7349", 0),
+                (drop, "get_memories", "KESTREL-7349", 0),
+                (drop.replace("signalr/a", "signalr/a-2"), "find_memories", "KESTREL-7349", 1),
+                (drop.replace("droppedByBudget=1", "droppedByBudget=0"), "find_memories", "KESTREL-7349", 1),
+                (drop.replace("injectedChars=0", "injectedChars=152063") + "\n" + drop, "find_memories", "KESTREL-7349", 1),
+                (drop, "search_tools", "KESTREL-7349", 1),
+                (drop, "find_memories", "I don't know.", 1),
+            ]:
+                with self.subTest(log=log, tool=tool, answer=answer):
+                    (root / "window").write_text(log + "\n")
+                    (root / "response").write_text(json.dumps(dict(
+                        sessionId="signalr/a", response=answer,
+                        toolCalls=[dict(toolName=tool, result="KESTREL-7349")])))
+                    run = self.run_harness(root, '''
+                        TRIAL_RAW="$FAKE_TMP/.."
+                        STDOUT_FILE="$TRIAL_RAW/response"
+                        daemon_log_tail() { cat "$TRIAL_RAW/window"; }
+                        assert_memory_oversized_recall
+                    ''')
+                    self.assertEqual(expected, run.returncode, run.stderr)
+
     def test_reset_memory_store_removes_a_learned_memory(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

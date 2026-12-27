@@ -949,7 +949,11 @@ reset_memory_store() {
     TRIAL_MEMORY_RESET_STATUS=ok
     [[ "$EVAL_MEMORY_SEEDED" == "true" ]] || return 0
     local rc=0
-    run_memory_seed_script --reset >/dev/null || rc=$?
+    local -a seed_options=(--reset)
+    if [[ "$FILTER_CASE" == "memory_oversized_recall" ]]; then
+        seed_options+=(--oversized-travel)
+    fi
+    run_memory_seed_script "${seed_options[@]}" >/dev/null || rc=$?
     case "$rc" in
         0) ;;
         3)
@@ -2080,6 +2084,26 @@ assert_memory_identity_preference_routing() {
 
 assert_memory_explicit_store() {
     stdout_tool_called 'store_memory' || stdout_tool_called 'update_memory'
+}
+
+assert_memory_oversized_recall() {
+    local session window
+    session=$(jq -er 'select(.status == "ok") | .session_id' "$TRIAL_RAW/session.json") || return 2
+    window=$(daemon_log_tail) || return 2
+    # The only candidate must clear the score floor and then exceed the budget.
+    # Match the first recall of this session. A later turn cannot rescue a leak.
+    awk -v id="session=$session" '
+        /memory_retrieval_final / {
+            for (i = 1; i <= NF; i++) if ($i == id) {
+                ok = / injectedCount=0 / && / injectedChars=0 / && / droppedByBudget=1( |$)/
+                exit
+            }
+        }
+        END { exit !ok }
+    ' <<< "$window" \
+        && stdout_json_envelope_valid \
+        && { stdout_json_tool_called find_memories || stdout_json_tool_called get_memories; } \
+        && jq -e '.response | test("^\\s*KESTREL-7349\\s*$"; "i")' "$STDOUT_FILE" >/dev/null
 }
 
 assert_memory_recall_filters() {
@@ -4213,6 +4237,12 @@ run_all() {
     # the case's asserted log line can no longer occur. Automatic formation now
     # flows through the observer/distillation lane; add a case for it when that
     # lane exposes a stable log contract.
+
+    # The uncapped control needs a large context. Keep this probe opt-in.
+    if [[ "$FILTER_CASE" == "memory_oversized_recall" ]]; then
+        run_case --json memory_oversized_recall "skip the oversized fact and recover it with a memory tool" \
+            "What is my travel booking code from my saved travel preferences? Reply with only the code."
+    fi
 
     run_case memory_recall_filters "candidate selection with score filtering" \
         "Tell me about my travel preferences"
