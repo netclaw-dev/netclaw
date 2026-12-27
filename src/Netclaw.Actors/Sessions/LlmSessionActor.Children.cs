@@ -435,8 +435,9 @@ public sealed partial class LlmSessionActor
     private static bool HasSameChildAuthority(TurnContextRecord left, TurnContextRecord right)
         => CompareChildContexts(left, right, static (original, candidate) => original.HasSameAuthority(candidate));
 
-    // Status and cancel: the requester that started the child owns it in each later turn. A reminder turn and a
-    // person turn of one session manage each other's runs (TurnContext.CanControlChildRunOf).
+    // Status and cancel: the requester that started the child owns it in each later turn. A reminder turn and any other
+    // turn of one session manage each other's runs. Any turn of the session manages a run that a background job delivery
+    // turn started, and an approval notice turn manages each run of the session (TurnContext.CanControlChildRunOf).
     private static bool HasSameChildRequester(TurnContextRecord left, TurnContextRecord right)
         => CompareChildContexts(left, right, static (original, candidate) => candidate.CanControlChildRunOf(original));
 

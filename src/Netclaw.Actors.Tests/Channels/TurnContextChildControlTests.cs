@@ -17,8 +17,10 @@ namespace Netclaw.Actors.Tests.Channels;
 /// and cancel is <see cref="TurnContext.CanControlChildRunOf"/>. The instance is the requesting turn and the
 /// argument is the turn that started the run. <see cref="TurnContext.HasSameRequester"/> keeps its meaning,
 /// because input batching also uses it (see <see cref="TurnContextRequesterTests"/>).
+/// Any turn of the session also manages a run that a background job delivery turn started.
 /// The focused mutation gate links this file.
-/// Source: openspec/changes/reminder-turn-manages-own-children, design D1.
+/// Source: openspec/changes/reminder-turn-manages-own-children, design D1, and the requirement "Every turn of the
+/// session controls a child run that a background job started" of background-subagent-runs.
 /// </summary>
 public sealed class TurnContextChildControlTests
 {
@@ -163,12 +165,74 @@ public sealed class TurnContextChildControlTests
         Assert.False(job.CanControlChildRunOf(Reminder()));
     }
 
-    // A background job turn is not a reminder turn, so two such turns keep the six-fact rule.
+    // Owner decision of 27 December 2026. No person has the sender of a job delivery turn, so the six-fact rule let no
+    // person stop such a run. Any turn of the session controls it now, whatever the sender and the principal.
+    [Theory]
+    [InlineData("local", PrincipalClassification.Operator)]
+    [InlineData("bob", PrincipalClassification.TrustedInternal)]
+    [InlineData(null, PrincipalClassification.UntrustedExternal)]
+    [InlineData("background-job-system", PrincipalClassification.VerifiedAutomation)]
+    public void Any_turn_of_the_session_controls_a_run_that_a_background_job_turn_started(string? sender, PrincipalClassification principal)
+    {
+        var requester = Person() with
+        {
+            RequesterSenderId = sender is null ? null : new SenderId(sender),
+            RequesterPrincipal = principal
+        };
+
+        Assert.True(requester.CanControlChildRunOf(BackgroundJob()));
+    }
+
+    [Theory]
+    [InlineData("session")]
+    [InlineData("audience")]
+    [InlineData("boundary")]
+    [InlineData("channel")]
+    public void A_person_that_differs_in_a_kept_fact_does_not_control_a_run_that_a_background_job_turn_started(string field)
+    {
+        var person = field switch
+        {
+            "session" => Person() with { SessionId = new SessionId("other-session") },
+            "audience" => Person() with { Audience = TrustAudience.Team },
+            "boundary" => Person() with { Boundary = TrustBoundary.Public },
+            "channel" => Person() with { ChannelType = ChannelType.Slack },
+            _ => throw new ArgumentOutOfRangeException(nameof(field), field, null)
+        };
+
+        Assert.False(person.CanControlChildRunOf(BackgroundJob()));
+    }
+
+    // The rule is for the owner side only. A job delivery turn as the requester gets no right over the run of a person.
     [Fact]
     public void A_background_job_turn_does_not_control_a_run_that_a_person_started()
     {
         Assert.False(BackgroundJob().CanControlChildRunOf(Person()));
-        Assert.False(Person().CanControlChildRunOf(BackgroundJob()));
+    }
+
+    // Three facts together make a job delivery turn. An owner that lacks one of them keeps the six-fact rule, also when
+    // it carries the sender id "background-job-system". A webhook sender can name its event type "background-job", but
+    // the webhook path sets the authenticity Verified.
+    [Theory]
+    [InlineData("principal")]
+    [InlineData("authenticity")]
+    [InlineData("source-kind")]
+    [InlineData("no-source-kind")]
+    [InlineData("sender-only")]
+    public void An_owner_that_lacks_a_fact_of_a_background_job_turn_keeps_the_six_fact_rule(string missing)
+    {
+        var job = BackgroundJob();
+        var owner = missing switch
+        {
+            "principal" => job with { RequesterPrincipal = PrincipalClassification.Operator },
+            "authenticity" => job with { Provenance = job.Provenance with { TransportAuthenticity = TransportAuthenticity.Verified } },
+            "source-kind" => job with { Provenance = job.Provenance with { SourceKind = new SourceKind("child-consent") } },
+            "no-source-kind" => job with { Provenance = job.Provenance with { SourceKind = null } },
+            "sender-only" => Person() with { RequesterSenderId = job.RequesterSenderId },
+            _ => throw new ArgumentOutOfRangeException(nameof(missing), missing, null)
+        };
+
+        Assert.False(Person().CanControlChildRunOf(owner));
+        Assert.True((owner with { TurnId = new TurnId("later") }).CanControlChildRunOf(owner));
     }
 
     // S1 of the review of PR #2550. A webhook sender sets the source kind through the event header or the route
@@ -189,8 +253,8 @@ public sealed class TurnContextChildControlTests
         // As the run starter: a person of another sender cannot manage its run.
         Assert.False(bob.CanControlChildRunOf(webhook));
         Assert.False(Person().CanControlChildRunOf(webhook));
-        // It cannot manage the run of another automation turn either.
-        Assert.False(webhook.CanControlChildRunOf(BackgroundJob()));
+        // It cannot manage the run of a background job turn either: a webhook turn always has the channel type Webhook.
+        Assert.False((webhook with { ChannelType = ChannelType.Webhook }).CanControlChildRunOf(BackgroundJob()));
     }
 
     [Fact]

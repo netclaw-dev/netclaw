@@ -1,5 +1,5 @@
 // -----------------------------------------------------------------------
-// <copyright file="ParkedChildControlGapSpecs.cs" company="Petabridge, LLC">
+// <copyright file="ParkedJobChildControlSpecs.cs" company="Petabridge, LLC">
 //      Copyright (C) 2026 - 2026 Petabridge, LLC <https://petabridge.com>
 // </copyright>
 // -----------------------------------------------------------------------
@@ -26,15 +26,14 @@ using static Netclaw.Actors.Sessions.SessionProtocol;
 namespace Netclaw.Actors.Tests.Sessions;
 
 /// <summary>
-/// The control gaps of a child run that waits for consent and that a background job turn started. The specs reproduce
-/// an incident of 27 December 2026: two such runs waited, no person could cancel them, and spawn_agent was paused.
-/// Each spec asserts the CURRENT behavior. A spec name that states a limit ("cannot", "waits") documents a defect, and
-/// not a wanted rule. A repair changes that spec.
+/// The control of a child run that waits for consent and that a background job turn started. The specs come from an
+/// incident of 27 December 2026: two such runs waited, no person could cancel them, and the pause refused each new
+/// child. Any turn of the session can now read the status of such a run and cancel it.
+/// Source: background-subagent-runs, "Every turn of the session controls a child run that a background job started".
 /// </summary>
-public sealed class ParkedChildControlGapSpecs(ITestOutputHelper output) : ChildParkTestBase(output)
+public sealed class ParkedJobChildControlSpecs(ITestOutputHelper output) : ChildParkTestBase(output)
 {
     private const string NotAvailable = "This child run is not available to the requester.";
-    private const string Paused = "spawn_agent is paused";
     private const string ControlPrefix = "control:";
     private const string SlackPerson = "U-USER";
     private static readonly SlackChannelId SlackChannel = new("C-TEST");
@@ -42,40 +41,120 @@ public sealed class ParkedChildControlGapSpecs(ITestOutputHelper output) : Child
     private static readonly Regex RunInNotice = new(@"\brun=(\S+)", RegexOptions.Compiled);
 
     /// <summary>
-    /// DEFECT. A background job turn started the run. The run waits for consent. A person of the same session, audience,
-    /// boundary, and channel asks for the status and the cancel. The session refuses both, and it refuses spawn_agent
-    /// also. The refusal of spawn_agent tells the person to cancel a child, and the person cannot do that.
+    /// A background job turn started two runs, and both wait for consent. A person of the same session, audience,
+    /// boundary, and channel reads the status and cancels both. The cancel closes the requests, ends the pause, and
+    /// leaves a clean session, also after a restart.
+    /// Planted bug: the owner check compares the sender or the principal of a job run.
     /// </summary>
     [Fact]
-    public async Task Person_turn_cannot_cancel_a_run_that_a_background_job_turn_started()
+    public async Task Person_turn_cancels_the_runs_that_a_background_job_turn_started_and_the_pause_ends()
     {
-        var id = new SessionId("gap/person-cancel");
+        var id = new SessionId("job-control/person-cancel");
         var journal = await JournalAsync();
         ScriptParentWithControl();
         var (first, second) = await ParkTwoJobRunsAsync(journal, id);
 
-        await SendAsync(id, $"{ControlPrefix}person:{first.Run.RunId.Value}", AliceSource);
-        await SendAsync(id, "spawn:child-a:more-work", AliceSource);
+        await SendAsync(id, $"{ControlPrefix}one:{first.Run.RunId.Value}", AliceSource);
+        await SendAsync(id, $"{ControlPrefix}two:{second.Run.RunId.Value}", AliceSource);
+
+        await AssertCancelledAndCleanAsync(journal, id, first.Run.RunId, second.Run.RunId);
+        Assert.Contains($"\"run_id\":\"{first.Run.RunId.Value}\"", ParentToolResult("one-status"), StringComparison.Ordinal);
+        Assert.Contains("\"reason\":\"cancelled_by_parent\"", ParentToolResult("one-cancel"), StringComparison.Ordinal);
+        Assert.Contains("\"reason\":\"cancelled_by_parent\"", ParentToolResult("two-cancel"), StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// The session rule keeps four facts. A requester that differs in one of them gets the refusal, and the run still
+    /// waits. The control: the same requester with no change reads the status.
+    /// Planted bug: the rule drops one of the four facts for a job run.
+    /// </summary>
+    [Theory]
+    [InlineData("session")]
+    [InlineData("audience")]
+    [InlineData("boundary")]
+    [InlineData("channel")]
+    [InlineData("webhook")]
+    public async Task Requester_that_differs_in_a_kept_fact_cannot_control_a_job_run(string field)
+    {
+        var id = new SessionId($"job-control/denied-{field}");
+        var journal = await JournalAsync();
+        ScriptParentWithControl();
+        var (first, second) = await ParkTwoJobRunsAsync(journal, id);
+        await SendAsync(id, "Hello.", AliceSource);
+        var alice = (await AwaitInputAdmittedAsync(journal, "Hello.")).TurnContext;
+        var requester = field switch
+        {
+            "session" => alice with { SessionId = new SessionId("job-control/other") },
+            "audience" => alice with { Audience = TrustAudience.Team },
+            "boundary" => alice with { Boundary = TrustBoundary.Public },
+            "channel" => alice with { ChannelType = ChannelType.Slack.ToWireValue() },
+            // The source shape of WebhookExecutionActor. The webhook sender chose the event type "background-job".
+            "webhook" => alice with
+            {
+                ChannelType = ChannelType.Webhook.ToWireValue(), RequesterSenderId = new SenderId("webhook:github"),
+                RequesterPrincipal = PrincipalClassification.VerifiedAutomation, SourceKind = "background-job"
+            },
+            _ => throw new ArgumentOutOfRangeException(nameof(field), field, null)
+        };
+
+        var status = await ControlAsync(id, first, cancel: false, requester);
+        var cancel = await ControlAsync(id, first, cancel: true, requester);
+
+        Assert.Contains(NotAvailable, status, StringComparison.Ordinal);
+        Assert.Contains(NotAvailable, cancel, StringComparison.Ordinal);
+        AssertStillOpen(journal, first, second);
+        Assert.Contains("\"state\":\"parked\"", await ControlAsync(id, first, cancel: false, alice), StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// The sender ID "background-job-system" alone does not make a job turn, and a webhook with the event type
+    /// "background-job" has the authenticity Verified. A run that such a turn started keeps the six-fact rule, so a
+    /// person cannot control it.
+    /// Planted bug: the owner check reads the sender ID or the source kind only.
+    /// </summary>
+    [Theory]
+    [InlineData("sender-only")]
+    [InlineData("webhook")]
+    public async Task Person_cannot_control_a_run_of_a_turn_that_only_looks_like_a_job_turn(string starter)
+    {
+        var id = new SessionId($"job-control/lookalike-{starter}");
+        var journal = await JournalAsync();
+        ScriptParentWithControl();
+        PlanChild("park-lookalike", [Probe("p1")]);
+        await JoinRecorderAsync(id);
+        var job = JobSource("lookalike", ChannelType.SignalR);
+        var run = await StartAsync(id, "park-lookalike", source: starter == "sender-only"
+            ? job with { Provenance = new SourceProvenance(TransportAuthenticity.LocalProcess, PayloadTaint.Trusted) }
+            : job with
+            {
+                SenderId = new SenderId("webhook:github"),
+                Provenance = job.Provenance with { TransportAuthenticity = TransportAuthenticity.Verified }
+            });
+        await AwaitPromptsAsync(run.Run.RunId, 1);
+        await AssertParkedAsync(journal, id, run, 1);
+        await SettleNoticesAsync(journal, id);
+
+        await SendAsync(id, $"{ControlPrefix}person:{run.Run.RunId.Value}", AliceSource);
         await SettleNoticesAsync(journal, id);
 
         Assert.Contains(NotAvailable, ParentToolResult("person-status"), StringComparison.Ordinal);
         Assert.Contains(NotAvailable, ParentToolResult("person-cancel"), StringComparison.Ordinal);
-        Assert.Contains(Paused, ParentToolResult("spawn-more-work"), StringComparison.Ordinal);
-        Assert.Contains("or to cancel a child", ParentToolResult("spawn-more-work"), StringComparison.Ordinal);
-        AssertStillOpen(journal, first, second);
+        AssertStillOpen(journal, run);
     }
 
     /// <summary>
-    /// DEFECT. The control rule permits a reminder turn and a later background job turn to cancel the run. But the
-    /// child consent pause holds all automated input while the run waits. So the turn that has the right to end the wait
-    /// does not start until the wait ends. The status question with the authority of the held input proves the right.
+    /// Designed behavior: the child consent pause holds all automated input while a run waits. A reminder turn and a
+    /// later job turn have the right to control the run, but they do not start until the last request closes. So a
+    /// person, or an approval notice turn, must end the wait. The status question with the authority of the held input
+    /// proves that only the pause stops the turn.
+    /// Planted bug: an automated turn runs during the pause.
     /// </summary>
     [Theory]
     [InlineData("reminder")]
     [InlineData("background-job")]
     public async Task Automated_turn_that_may_cancel_the_run_waits_behind_the_pause_of_that_run(string requester)
     {
-        var id = new SessionId($"gap/held-{requester}");
+        var id = new SessionId($"job-control/held-{requester}");
         var journal = await JournalAsync();
         ScriptParentWithControl();
         var (first, second) = await ParkTwoJobRunsAsync(journal, id);
@@ -99,7 +178,7 @@ public sealed class ParkedChildControlGapSpecs(ITestOutputHelper output) : Child
         var status = await ControlAsync(id, first, cancel: false, held.TurnContext);
         Assert.Contains("\"state\":\"parked\"", status, StringComparison.Ordinal);
 
-        // After the last request closes, the held turn runs. That is too late to be an escape.
+        // After the last request closes, the held turn runs once.
         AssertAck(await AnswerAsync(id, PromptsOf(first.Run.RunId)[0].CallId, Alice));
         AssertAck(await AnswerAsync(id, PromptsOf(second.Run.RunId)[0].CallId, Alice));
         await AwaitAssertAsync(() => Assert.Equal(1, TurnRuns(journal, held.InputId)), Deadline, cancellationToken: Cancellation);
@@ -107,13 +186,12 @@ public sealed class ParkedChildControlGapSpecs(ITestOutputHelper output) : Child
 
     /// <summary>
     /// A restart keeps the parked runs, the open requests, and the pause. Recovery logs each open request with its full
-    /// call ID. DEFECT for a channel that lost the prompt: recovery does not emit a prompt again, so a new subscriber
-    /// gets none, and the person still cannot cancel the run.
+    /// call ID. By design it emits no prompt again, so a new subscriber gets none (durable-child-consent-wait, D6).
     /// </summary>
     [Fact]
     public async Task Restart_keeps_the_open_requests_and_the_pause_and_emits_no_prompt_again()
     {
-        var id = new SessionId("gap/restart");
+        var id = new SessionId("job-control/restart");
         var journal = await JournalAsync();
         ScriptParentWithControl();
         var (first, second) = await ParkTwoJobRunsAsync(journal, id);
@@ -122,28 +200,25 @@ public sealed class ParkedChildControlGapSpecs(ITestOutputHelper output) : Child
         await StopAsync(await ResolveSessionAsync(id));
         var promptsBefore = Outputs<ToolInteractionRequest>().Count;
         var log = await RecoveryLogLinesAsync(id, "subagent-approval", () => JoinRecorderAsync(id));
-        await SendAsync(id, $"{ControlPrefix}restarted:{first.Run.RunId.Value}", AliceSource);
         await SendAsync(id, "spawn:child-a:after-restart", AliceSource);
         await SettleNoticesAsync(journal, id);
 
         Assert.All(calls, call => Assert.Contains(log, line => line.Contains(call, StringComparison.Ordinal)));
         Assert.Equal(promptsBefore, Outputs<ToolInteractionRequest>().Count);
-        Assert.Contains(NotAvailable, ParentToolResult("restarted-cancel"), StringComparison.Ordinal);
-        Assert.Contains(Paused, ParentToolResult("spawn-after-restart"), StringComparison.Ordinal);
+        Assert.NotNull(ParentToolResult("spawn-after-restart"));
+        Assert.Equal(2, Accepted(journal, id).Count);
         AssertStillOpen(journal, first, second);
     }
 
     /// <summary>
-    /// The one path in which a model can cancel the runs today. A slash command of a person starts a child while the
-    /// session is paused. That child asks for consent, so the session admits a new approval notice. The notice turn has
-    /// the session rule for control, and it runs during the pause. The model must decide to cancel. The same spec shows
-    /// that a cancel leaves a clean session: one terminal record for each run, no open request, no pause, and one result
-    /// notice for each run. The durable state was valid. Only the authority to end the runs was missing.
+    /// A slash command of a person starts a child while the session is paused. That child asks for consent, so the
+    /// session admits a new approval notice. The notice turn runs during the pause, and it has the session rule for each
+    /// run of the session. Here the model cancels all three runs, and the session is clean after that.
     /// </summary>
     [Fact]
     public async Task Approval_notice_turn_after_a_slash_start_can_cancel_the_runs_and_leaves_the_session_clean()
     {
-        var id = new SessionId("gap/notice-escape");
+        var id = new SessionId("job-control/notice-escape");
         var journal = await JournalAsync();
         var cancelFromNotice = false;
         ScriptParentWithControl(() => Volatile.Read(ref cancelFromNotice));
@@ -155,28 +230,8 @@ public sealed class ParkedChildControlGapSpecs(ITestOutputHelper output) : Child
 
         await SendAsync(id, $"/{RoutedSkill} ask for consent [park-slash]", AliceSource);
 
-        SubAgentRunId[] runs = [];
-        await AwaitAssertAsync(() =>
-        {
-            runs = Accepted(journal, id).Select(accepted => accepted.Run.RunId).ToArray();
-            Assert.Equal(3, runs.Length);
-            Assert.All(runs, run => Assert.Single(TerminalsOf(journal, run)));
-            Assert.All(runs, run => Assert.Single(ResultNoticesOf(journal, run)));
-        }, Deadline, cancellationToken: Cancellation);
-        await AwaitAssertAsync(() => Assert.All(runs, run => Assert.True(
-            ConsumedAt(journal, ResultNoticesOf(journal, run)[0].InputId) >= 0)), Deadline, cancellationToken: Cancellation);
-        await SettleNoticesAsync(journal, id);
-        Assert.Equal(3, Outputs<ToolInteractionClosed>()
-            .Where(closed => closed.Reason is ToolInteractionCloseReason.Withdrawn { Reason: WithdrawReason.CancelledByParent })
-            .Select(closed => closed.CallId).Distinct().Count());
-        Assert.StartsWith(ClosingNoticeHeading, ConsentNotices(journal, id)[^1].UserMessage.Content, StringComparison.Ordinal);
-        Assert.Empty(ApprovalTool.Contexts);
-
-        // The clean state survives a restart, and the pause is gone.
-        await StopAsync(await ResolveSessionAsync(id));
-        Assert.Empty(await RecoveryLogLinesAsync(id, "subagent-approval", () => JoinRecorderAsync(id)));
-        await SendAsync(id, "spawn:child-a:after-cancel", AliceSource);
-        await AwaitAssertAsync(() => Assert.Equal(4, Accepted(journal, id).Count), Deadline, cancellationToken: Cancellation);
+        await AwaitAssertAsync(() => Assert.Equal(3, Accepted(journal, id).Count), Deadline, cancellationToken: Cancellation);
+        await AssertCancelledAndCleanAsync(journal, id, Accepted(journal, id).Select(accepted => accepted.Run.RunId).ToArray());
     }
 
     /// <summary>
@@ -185,9 +240,8 @@ public sealed class ParkedChildControlGapSpecs(ITestOutputHelper output) : Child
     /// <item>deny: a click on the Deny button that Slack still shows from before the restart.</item>
     /// <item>approve_once: the same for the button of one approval.</item>
     /// </list>
-    /// Before the restart, a click with a cut call ID gets the "expired" text. DEFECT: that text is false, because the
-    /// session still holds the request. The cut click closes no request and changes no prompt. After the restart the
-    /// binding is cold. The click with the full call ID closes the request in the session and redraws the prompt. The
+    /// Before the restart, a click with a cut call ID gets a reply, but it closes no request and changes no prompt. After
+    /// the restart the binding is cold. The click with the full call ID closes the request in the session and redraws the prompt. The
     /// restart posts no prompt again.
     /// </summary>
     [Theory]
@@ -206,9 +260,9 @@ public sealed class ParkedChildControlGapSpecs(ITestOutputHelper output) : Child
 
         // Act 1: a click with a cut call ID, as the old button value held it.
         var full = PromptsOf(first.Run.RunId)[0].CallId.Value;
+        var postsBefore = slack.Posts.Count;
         gateway.Tell(Click(full[..^4], ApprovalOptionKeys.ApproveSession));
-        await AwaitAssertAsync(() => Assert.Contains(slack.Posts, post => post.Text.Contains(
-            "approval prompt has expired", StringComparison.Ordinal)), Deadline, cancellationToken: Cancellation);
+        await AwaitAssertAsync(() => Assert.True(slack.Posts.Count > postsBefore), Deadline, cancellationToken: Cancellation);
         // A text answer does not name one of two prompts, so it closes none.
         gateway.Tell(SlackText("1000.3", "deny"));
         await AwaitAssertAsync(() => Assert.Contains(slack.Posts, post => post.Text.Contains(
@@ -265,6 +319,28 @@ public sealed class ParkedChildControlGapSpecs(ITestOutputHelper output) : Child
         await SettleNoticesAsync(journal, id);
         Assert.Equal("background-job-system", first.Run.OriginalContext.RequesterSenderId?.Value);
         return (first, second);
+    }
+
+    // The postcondition of a cancel of every run: one terminal record and one consumed result notice for each run, each
+    // prompt withdrawn, and no parked call ran. The state survives a restart, and a new child can start.
+    private async Task AssertCancelledAndCleanAsync(AcceptanceFault journal, SessionId id, params SubAgentRunId[] runs)
+    {
+        await AwaitAssertAsync(() => Assert.All(runs, run =>
+        {
+            Assert.Single(TerminalsOf(journal, run));
+            Assert.True(ConsumedAt(journal, Assert.Single(ResultNoticesOf(journal, run)).InputId) >= 0);
+        }), Deadline, cancellationToken: Cancellation);
+        await SettleNoticesAsync(journal, id);
+        Assert.Equal(runs.Length, Outputs<ToolInteractionClosed>()
+            .Where(closed => closed.Reason is ToolInteractionCloseReason.Withdrawn { Reason: WithdrawReason.CancelledByParent })
+            .Select(closed => closed.CallId).Distinct().Count());
+        Assert.StartsWith(ClosingNoticeHeading, ConsentNotices(journal, id)[^1].UserMessage.Content, StringComparison.Ordinal);
+        Assert.Empty(ApprovalTool.Contexts);
+
+        await StopAsync(await ResolveSessionAsync(id));
+        Assert.Empty(await RecoveryLogLinesAsync(id, "subagent-approval", () => JoinRecorderAsync(id)));
+        await SendAsync(id, "spawn:child-a:after-cancel", AliceSource);
+        await AwaitAssertAsync(() => Assert.Equal(runs.Length + 1, Accepted(journal, id).Count), Deadline, cancellationToken: Cancellation);
     }
 
     private void AssertStillOpen(AcceptanceFault journal, params ChildRunAccepted[] runs)

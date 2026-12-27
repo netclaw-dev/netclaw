@@ -172,6 +172,9 @@ public sealed class ChildOwnerActorSpecs(ITestOutputHelper output) : LlmSessionT
     /// Rows 7 and 8: a webhook turn can carry the source kind "reminder" because the webhook sender sets it.
     /// Such a turn is not a reminder turn, so it cannot reach the run of a person, and a person cannot reach its run.
     /// Rows 7 and 8 need a reminder test that also requires the authenticity LocalProcess.
+    /// Rows 9 to 11 follow the owner decision of 27 December 2026: any person of the session controls a run that a
+    /// background job turn started. The rule is for the owner side only, so a job turn does not control the run of a
+    /// person.
     /// </summary>
     [Theory]
     [InlineData("person", "reminder", true)]
@@ -182,7 +185,10 @@ public sealed class ChildOwnerActorSpecs(ITestOutputHelper output) : LlmSessionT
     [InlineData("background-job", "reminder", true)]
     [InlineData("person", "webhook-reminder", false)]
     [InlineData("webhook-reminder", "person", false)]
-    public async Task Child_control_that_involves_a_reminder_turn_follows_the_rule_in_its_own_session(
+    [InlineData("background-job", "person", true)]
+    [InlineData("background-job", "other-person", true)]
+    [InlineData("person", "background-job", false)]
+    public async Task Child_control_that_involves_a_reminder_or_job_turn_follows_the_rule_in_its_own_session(
         string starter, string controller, bool allowed)
     {
         // Arrange
