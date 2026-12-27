@@ -161,8 +161,8 @@ internal static class NotificationWebhookSecretsMigration
                 if (moved is not null)
                     Merge(target, moved);
 
-                if (webhook.Url is not null && FindKey(target, UrlKey) is null)
-                    target[UrlKey] = webhook.Url;
+                if (webhook.Url is not null && !HoldsReadable(target, UrlKey))
+                    Replace(target, UrlKey, webhook.Url);
 
                 if (webhook.Headers.Count == 0)
                     continue;
@@ -170,8 +170,8 @@ internal static class NotificationWebhookSecretsMigration
                 var headers = GetOrAddObject(target, HeadersKey);
                 foreach (var (name, value) in webhook.Headers)
                 {
-                    if (FindKey(headers, name) is null)
-                        headers[name] = value;
+                    if (!HoldsReadable(headers, name))
+                        Replace(headers, name, value);
                 }
             }
 
@@ -179,6 +179,10 @@ internal static class NotificationWebhookSecretsMigration
             return (changed ? root : null, changed);
         }, protector);
     }
+
+    // netclaw.json loses its value after this update, so a value that nobody can decrypt must not win.
+    private static bool HoldsReadable(JsonObject target, string name)
+        => FindKey(target, name) is { } key && !SecretsFileWriter.IsUnreadable(target[key]);
 
     // Source values replace target values of the same name.
     private static void Merge(JsonObject target, JsonObject source)
@@ -200,6 +204,9 @@ internal static class NotificationWebhookSecretsMigration
 
     private static void Replace(JsonObject target, string name, JsonNode? value)
     {
+        if (SecretsFileWriter.IsUnreadable(value) && HoldsReadable(target, name))
+            return;
+
         if (FindKey(target, name) is { } existing)
             target.Remove(existing);
 

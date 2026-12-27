@@ -62,7 +62,7 @@ internal sealed class ApprovalStoreFileAccess : IApprovalStoreFileAccess
                     throw;
                 }
             }
-            catch (IOException) when (Environment.TickCount64 < deadline)
+            catch (IOException ex) when (Environment.TickCount64 < deadline && IsHeldByAnother(ex))
             {
                 Thread.Sleep(25);
             }
@@ -82,6 +82,12 @@ internal sealed class ApprovalStoreFileAccess : IApprovalStoreFileAccess
             }
         }
     }
+
+    // .NET puts the Windows error or the errno in HResult. EWOULDBLOCK is 11 on Linux and 35 on macOS.
+    private static bool IsHeldByAnother(IOException ex)
+        => OperatingSystem.IsWindows()
+            ? ex.HResult is unchecked((int)0x80070020) or unchecked((int)0x80070021) // sharing violation, lock violation
+            : ex.HResult == (OperatingSystem.IsMacOS() ? 35 : 11);
 
     public byte[] ReadAllBytes(string path)
     {

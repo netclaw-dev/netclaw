@@ -1,6 +1,6 @@
 ## 1. Lock between processes
 
-- [x] 1.1 Take the lock file of the approval store in `SecretsFileWriter`. Verify that a second lock holder is refused during an update.
+- [x] 1.1 Take the lock file of the approval store in `SecretsFileWriter`. Verify that a second lock holder is refused during an update, also through a link to the folder, and that a held lock is waited for.
 - [x] 1.2 Fail with an error when the lock is not available. Verify that `secrets.json` does not change.
 - [x] 1.3 Run eight `netclaw secrets set` processes at the same time. Verify that each secret is in the file.
 

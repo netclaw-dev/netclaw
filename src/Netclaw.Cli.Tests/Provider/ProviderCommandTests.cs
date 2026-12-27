@@ -834,6 +834,19 @@ public sealed class ProviderCommandTests : IDisposable
         Assert.False(noneSecrets.RootElement.GetProperty("Providers").TryGetProperty("local", out _));
     }
 
+    // The key files can be lost. Then this command is the repair, so a secret that nobody can read must not stop it.
+    [Fact]
+    public async Task Add_WithSecretsThatCannotBeDecrypted_SavesTheNewKey()
+    {
+        File.WriteAllText(_paths.SecretsPath, """{ "Providers": { "my-vllm": { "ApiKey": "ENC:lost" } }, "Slack": { "BotToken": "ENC:lost" } }""");
+
+        Assert.Equal(0, await ProviderCommand.RunAsync(
+            ["provider", "add", "my-vllm", "openai-compatible", "--endpoint", "https://gateway.example.test/v1", "--api-key", "sk-new"], _paths, output: _output));
+
+        Assert.Equal("sk-new", ProviderCommand.LoadProviders(_paths)["my-vllm"].ApiKey?.Value);
+        Assert.Contains("\"BotToken\": \"ENC:lost\"", File.ReadAllText(_paths.SecretsPath), StringComparison.Ordinal);
+    }
+
     [Fact]
     public void LoadProviders_LegacyOpenAiCompatibleApiKey_SelectsApiKeyAuth()
     {

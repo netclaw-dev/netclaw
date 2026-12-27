@@ -116,11 +116,13 @@ public sealed class RetiredOAuthExpiryDoctorTests : IDisposable
             { "configVersion": 1, "Providers": {
                 "moved": { "Type": "github-copilot", "OAuthTokenExpiry": "2026-01-01T00:00:00+02:00" },
                 "kept": { "Type": "github-copilot", "OAuthTokenExpiry": "2026-02-01T00:00:00+00:00" },
-                "hidden": { "Type": "github-copilot", "OAuthTokenExpiry": "2026-03-01T00:00:00+00:00" } } }
+                "hidden": { "Type": "github-copilot", "OAuthTokenExpiry": "2026-03-01T00:00:00+00:00" },
+                "unreadable": { "Type": "github-copilot", "OAuthTokenExpiry": "2026-04-01T00:00:00+00:00" } } }
             """);
         WriteSecrets("""
             { "Providers": {
                 "moved": { "OAuthAccessToken": "access-1" },
+                "unreadable": { "OAuthTokenExpiry": "ENC:lost" },
                 "kept": { "OAuthAccessToken": "access-2", "OAuthTokenExpiry": "2026-06-01T00:00:00.0000000+00:00" },
                 "hidden": { "OAuthAccessToken": "access-3", "OAuthTokenExpiry": null } } }
             """);
@@ -135,6 +137,7 @@ public sealed class RetiredOAuthExpiryDoctorTests : IDisposable
         Assert.StartsWith("ENC:", providers.GetProperty("moved").GetProperty("OAuthAccessToken").GetString(), StringComparison.Ordinal);
         Assert.Equal("2026-06-01T00:00:00.0000000+00:00", providers.GetProperty("kept").GetProperty("OAuthTokenExpiry").GetString());
         Assert.Equal(JsonValueKind.Null, providers.GetProperty("hidden").GetProperty("OAuthTokenExpiry").ValueKind);
+        Assert.Equal("2026-04-01T00:00:00.0000000+00:00", providers.GetProperty("unreadable").GetProperty("OAuthTokenExpiry").GetString());
         Assert.DoesNotContain("OAuthTokenExpiry", File.ReadAllText(_paths.NetclawConfigPath), StringComparison.Ordinal);
     }
 

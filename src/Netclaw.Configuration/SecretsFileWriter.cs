@@ -70,6 +70,10 @@ public static class SecretsFileWriter
         return outcome.Result;
     }
 
+    /// <summary>True for a value that <see cref="Update"/> could not decrypt. Nobody can use it.</summary>
+    internal static bool IsUnreadable(JsonNode? value)
+        => value is JsonValue text && text.TryGetValue<string>(out var stored) && ISecretsProtector.IsEncrypted(stored);
+
     private static JsonObject ReadUnlocked(string secretsPath, ISecretsProtector protector)
     {
         ArgumentNullException.ThrowIfNull(protector);
@@ -319,7 +323,8 @@ public static class SecretsFileWriter
     /// </summary>
     private static IDisposable AcquireSecretsLock(string secretsPath, CancellationToken cancellationToken)
     {
-        var path = ResolveFolderLink(secretsPath);
+        // Two spellings of one folder, such as a link and its target, get two gates here but one lock file.
+        var path = Path.GetFullPath(secretsPath);
         var gate = Gates.GetOrAdd(path, static _ => new SemaphoreSlim(1, 1));
         if (!gate.Wait(SecretsLockTimeout, cancellationToken))
             throw new TimeoutException($"Timed out waiting to update secrets file '{secretsPath}'.");
@@ -337,28 +342,7 @@ public static class SecretsFileWriter
         }
     }
 
-    private static readonly ConcurrentDictionary<string, SemaphoreSlim> Gates =
-        new(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
-
-    /// <summary>
-    /// Two spellings of the same file must share one lock, so a symlinked config directory
-    /// does not hand concurrent writers separate locks and lose an update. Only the
-    /// immediate parent is resolved; a symlink deeper in the path is not a shape
-    /// <see cref="NetclawPaths"/> produces.
-    /// </summary>
-    private static string ResolveFolderLink(string secretsPath)
-    {
-        var fullPath = Path.GetFullPath(secretsPath);
-        var directory = Path.GetDirectoryName(fullPath)
-            ?? throw new InvalidOperationException("Secrets path has no parent directory.");
-        if (Directory.Exists(directory))
-        {
-            directory = new DirectoryInfo(directory).ResolveLinkTarget(returnFinalTarget: true)?.FullName
-                        ?? directory;
-        }
-
-        return Path.Combine(directory, Path.GetFileName(fullPath));
-    }
+    private static readonly ConcurrentDictionary<string, SemaphoreSlim> Gates = new(StringComparer.Ordinal);
 
     private sealed class SecretsLock(SemaphoreSlim gate, FileStream lockFile) : IDisposable
     {

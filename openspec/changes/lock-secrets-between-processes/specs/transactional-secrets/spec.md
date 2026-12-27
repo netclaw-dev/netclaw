@@ -3,8 +3,8 @@
 ### Requirement: Secrets mutation is a serialized transaction
 
 The system SHALL provide a path-scoped transactional update operation for
-secrets.json that derives its lock identity from the canonical path — resolving a
-symlinked parent directory so two spellings of one file share a lock — then holds
+secrets.json that takes a lock file beside secrets.json — so two spellings of one
+configuration folder share a lock — then holds
 that lock across reading the latest file, decryption of encrypted leaves, JSON
 parsing, the caller's mutation, serialization, encryption, and atomic file
 replacement with permission hardening. A caller that adopts this transaction SHALL

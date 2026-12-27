@@ -944,12 +944,34 @@ public sealed class ProviderManagerViewModelTests : IDisposable
         Assert.Equal("sk-new-key", ProviderCommand.LoadProviders(_paths)["my-vllm"].ApiKey?.Value);
     }
 
+    // Another process stores a wrong key while the screen is open, and the operator types the right one again.
+    [Fact]
+    public async Task OpenAiCompatibleFix_ReplaceKey_WritesTheKeyThatTheScreenAlreadyKnows()
+    {
+        WriteOpenAiCompatibleProvider("sk-good");
+        using var vm = CreateViewModel();
+        await ActivateAndProbeAsync(vm);
+        WriteOpenAiCompatibleProvider("sk-wrong");
+
+        vm.StartFixCredentials(vm.DisplayProviders.Single(p => p.ConfiguredName == "my-vllm"));
+        vm.AdvanceToFixOptionalApiKeyUpdate();
+        vm.SelectFixOptionalApiKeyUpdate(OptionalApiKeyUpdate.Replace);
+        vm.FixApiKey = "sk-good";
+        vm.SubmitFixCredentials();
+        await vm.ProbeCompletion!.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await vm.EagerProbeCompletion!.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        Assert.Equal("sk-good", ProviderCommand.LoadProviders(_paths)["my-vllm"].ApiKey?.Value);
+    }
+
     [Fact]
     public async Task OpenAiCompatibleFix_KeepKey_UsesStoredKey()
     {
         WriteOpenAiCompatibleProvider("sk-old-key");
         using var vm = CreateViewModel();
         await ActivateAndProbeAsync(vm);
+        // Another process saves a new key while the screen is open.
+        WriteOpenAiCompatibleProvider("sk-rotated");
 
         var item = vm.DisplayProviders.Single(p => p.ConfiguredName == "my-vllm");
         vm.StartFixCredentials(item);
@@ -959,10 +981,10 @@ public sealed class ProviderManagerViewModelTests : IDisposable
         await vm.ProbeCompletion!.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
         await vm.EagerProbeCompletion!.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
 
-        Assert.Equal("sk-old-key", _fakeProbe.LastApiKey);
+        Assert.Equal("sk-rotated", _fakeProbe.LastApiKey);
         var providers = ProviderCommand.LoadProviders(_paths);
         Assert.Equal(AuthMethod.ApiKey, providers["my-vllm"].AuthMethod);
-        Assert.Equal("sk-old-key", providers["my-vllm"].ApiKey?.Value);
+        Assert.Equal("sk-rotated", providers["my-vllm"].ApiKey?.Value);
     }
 
     [Fact]

@@ -354,7 +354,16 @@ public sealed class SecretsFileWriterTests : IDisposable
     [Fact]
     public void Update_keeps_other_processes_out_until_the_new_file_is_in_place()
     {
-        SecretsFileWriter.Update(_secretsPath, (root, _) =>
+        // Another process can use another spelling of the config folder.
+        var spelling = _secretsPath;
+        if (!OperatingSystem.IsWindows()) // a symbolic link needs a privilege there
+        {
+            var link = Path.Combine(_dir.Path, "link");
+            Directory.CreateSymbolicLink(link, Path.GetDirectoryName(_secretsPath)!);
+            spelling = Path.Combine(link, Path.GetFileName(_secretsPath));
+        }
+
+        SecretsFileWriter.Update(spelling, (root, _) =>
         {
             Assert.Throws<ApprovalStoreException>(TakeLockOfAnotherProcess);
             root["Slack"] = "new";
@@ -376,6 +385,31 @@ public sealed class SecretsFileWriterTests : IDisposable
             new PrefixProtector(), cancellationToken: TestContext.Current.CancellationToken));
 
         Assert.Equal("""{"Slack":"old"}""", File.ReadAllText(_secretsPath));
+    }
+
+    [Fact]
+    public void A_lock_that_another_process_holds_is_worth_a_wait()
+    {
+        var lockPath = _secretsPath + ".lock";
+        var wait = TimeSpan.FromMilliseconds(200);
+        using var held = ApprovalStoreFileAccess.Instance.AcquireLock(lockPath, TimeSpan.Zero);
+        var clock = Stopwatch.StartNew();
+
+        Assert.Throws<ApprovalStoreException>(() => ApprovalStoreFileAccess.Instance.AcquireLock(lockPath, wait));
+
+        // The system clock that measures the wait has steps of up to 16 ms.
+        Assert.True(clock.Elapsed > wait / 2, $"The wait took only {clock.Elapsed}.");
+    }
+
+    // Only a lock that another process holds is worth a wait. A read-only file system, for example, stays read-only.
+    [Fact]
+    public async Task A_lock_file_that_cannot_exist_fails_without_a_wait()
+    {
+        var tooLong = Path.Combine(_dir.Path, new string('a', 300));
+
+        await Assert.ThrowsAsync<ApprovalStoreException>(() => Task
+            .Run(() => ApprovalStoreFileAccess.Instance.AcquireLock(tooLong, TimeSpan.FromSeconds(20)), TestContext.Current.CancellationToken)
+            .WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
     }
 
     // The key files can be lost. Then the operator must be able to save a new value.

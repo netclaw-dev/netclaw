@@ -866,7 +866,9 @@ public sealed class ProviderManagerViewModel : ReactiveViewModel
                 {
                     var secretProviders = ConfigFileHelper.GetOrCreateSection(latest, "Providers");
                     var secret = ConfigFileHelper.GetOrCreateSection(secretProviders, name);
-                    secret[nameof(ProviderEntry.ApiKey)] = NewApiKey;
+                    // "Keep current key" must not write the key that this screen read before.
+                    if (FixOptionalApiKeyUpdate != OptionalApiKeyUpdate.KeepCurrent)
+                        secret[nameof(ProviderEntry.ApiKey)] = NewApiKey;
 
                     // The key replaces a sign-in. The other secrets of the provider, such as VendorOptions, stay.
                     secret.Remove(nameof(ProviderEntry.OAuthAccessToken));
