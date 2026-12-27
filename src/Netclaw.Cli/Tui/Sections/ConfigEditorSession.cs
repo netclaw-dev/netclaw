@@ -98,7 +98,7 @@ internal sealed class ConfigEditorSession
                 if (before is null)
                     File.Delete(_paths.SecretsPath);
                 else
-                    AtomicFile.WriteAllText(_paths.SecretsPath, before, AtomicFile.HardenOwnerOnly);
+                    AtomicFile.WriteThroughLink(_paths.SecretsPath, file => AtomicFile.WriteAllText(file, before, AtomicFile.HardenOwnerOnly));
                 return false;
             });
         }

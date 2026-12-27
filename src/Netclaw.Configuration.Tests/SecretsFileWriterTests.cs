@@ -50,6 +50,79 @@ public sealed class SecretsFileWriterTests : IDisposable
         Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, mode);
     }
 
+    // An operator can keep secrets.json in another folder and link to it. A save must change that file, not detach it.
+    [Fact]
+    public void A_save_through_a_symbolic_link_changes_the_target_and_keeps_the_link()
+    {
+        if (OperatingSystem.IsWindows())
+            return; // a symbolic link needs a privilege there
+
+        var target = LinkTheSecretsFile("""{"Slack": {"BotToken": "old"}}""");
+
+        SecretsFileWriter.Write(_secretsPath, """{"Slack": {"BotToken": "new"}}""", new NullSecretsProtector());
+
+        Assert.Equal(target, new FileInfo(_secretsPath).LinkTarget);
+        Assert.Equal("new", JsonNode.Parse(File.ReadAllText(target))!["Slack"]!["BotToken"]!.GetValue<string>());
+        Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(target));
+        Assert.Equal([target], Directory.GetFiles(Path.GetDirectoryName(target)!));
+    }
+
+    // GNU stow makes this layout. The ".." of the link starts at the real folder, not at the linked one.
+    [Fact]
+    public void A_save_through_a_relative_link_in_a_linked_folder_changes_the_file_that_the_daemon_reads()
+    {
+        if (OperatingSystem.IsWindows())
+            return; // a symbolic link needs a privilege there
+
+        var dotfiles = Path.Combine(_dir.Path, "dotfiles", "netclaw", "config");
+        var home = Path.Combine(_dir.Path, "home");
+        Directory.CreateDirectory(dotfiles);
+        Directory.CreateDirectory(home);
+        Directory.CreateDirectory(Path.Combine(_dir.Path, "dotfiles", "private"));
+        File.WriteAllText(Path.Combine(_dir.Path, "dotfiles", "private", "secrets.json"), """{"key": "old"}""");
+        File.CreateSymbolicLink(Path.Combine(dotfiles, "secrets.json"), Path.Combine("..", "..", "private", "secrets.json"));
+        Directory.CreateSymbolicLink(Path.Combine(home, "config"), dotfiles);
+        var secretsPath = Path.Combine(home, "config", "secrets.json");
+
+        SecretsFileWriter.Write(secretsPath, """{"key": "new"}""", new NullSecretsProtector());
+
+        Assert.Contains("new", File.ReadAllText(secretsPath), StringComparison.Ordinal);
+        Assert.False(Directory.Exists(Path.Combine(_dir.Path, "private")));
+    }
+
+    // For example a secret that a container mounts read-only. The save replaces the link, as it does for netclaw.json.
+    [Fact]
+    public void A_save_replaces_a_symbolic_link_to_a_folder_that_is_read_only()
+    {
+        if (OperatingSystem.IsWindows() || Environment.UserName == "root")
+            return; // needs POSIX permissions and a non-root user
+
+        var target = LinkTheSecretsFile("""{"key": "old"}""");
+        var folder = Path.GetDirectoryName(target)!;
+        File.SetUnixFileMode(folder, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+        try
+        {
+            SecretsFileWriter.Write(_secretsPath, """{"key": "new"}""", new NullSecretsProtector());
+        }
+        finally
+        {
+            File.SetUnixFileMode(folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+
+        Assert.Null(new FileInfo(_secretsPath).LinkTarget);
+        Assert.Contains("new", File.ReadAllText(_secretsPath), StringComparison.Ordinal);
+        Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(_secretsPath));
+        Assert.Contains("old", File.ReadAllText(target), StringComparison.Ordinal);
+    }
+
+    private string LinkTheSecretsFile(string json)
+    {
+        var target = Path.Combine(Directory.CreateDirectory(Path.Combine(_dir.Path, "dotfiles")).FullName, "netclaw-secrets.json");
+        File.WriteAllText(target, json);
+        File.CreateSymbolicLink(_secretsPath, target);
+        return target;
+    }
+
     [Fact]
     public void Write_creates_parent_directories()
     {

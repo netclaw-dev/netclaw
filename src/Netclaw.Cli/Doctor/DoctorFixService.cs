@@ -456,12 +456,6 @@ public sealed class DoctorFixService
             ConfigFixStep.Edit => [],
         };
 
-    private static void CopyFileMode(string source, string temp)
-    {
-        if (!OperatingSystem.IsWindows() && File.Exists(source))
-            File.SetUnixFileMode(temp, File.GetUnixFileMode(source));
-    }
-
     internal const string ToolApprovalHygieneFixName = "tool approval grants";
 
     /// <summary>
@@ -563,7 +557,7 @@ public sealed class DoctorFixService
         cancellationToken.ThrowIfCancellationRequested();
         // The rewrite keeps the file's mode: a netclaw.json that holds a token and is
         // owner-only must not come back readable by others.
-        AtomicFile.WriteAllText(fix.FilePath, fix.UpdatedText, temp => CopyFileMode(fix.FilePath, temp));
+        AtomicFile.ReplaceText(fix.FilePath, fix.UpdatedText);
     }
 }
 

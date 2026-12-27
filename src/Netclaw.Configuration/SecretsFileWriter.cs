@@ -87,7 +87,7 @@ public static class SecretsFileWriter
 
         // Atomic rename, with owner-only perms applied to the temp BEFORE it becomes the
         // destination so secrets.json is never momentarily world-readable.
-        AtomicFile.WriteAllText(secretsPath, json, hardenTempPermissions: SetOwnerOnlyPermissions);
+        AtomicFile.WriteThroughLink(secretsPath, file => AtomicFile.WriteAllText(file, json, hardenTempPermissions: SetOwnerOnlyPermissions));
     }
 
     /// <summary>

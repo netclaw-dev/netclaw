@@ -343,7 +343,7 @@ internal static class McpCommand
                 if (configBefore is null)
                     File.Delete(paths.NetclawConfigPath);
                 else
-                    AtomicFile.WriteAllText(paths.NetclawConfigPath, configBefore, temp => AtomicFile.CopyUnixMode(paths.NetclawConfigPath, temp));
+                    AtomicFile.ReplaceText(paths.NetclawConfigPath, configBefore);
             }
             catch (Exception rollbackError)
             {

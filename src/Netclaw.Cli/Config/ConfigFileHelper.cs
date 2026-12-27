@@ -281,36 +281,11 @@ internal static class ConfigFileHelper
         Dictionary<string, object> data,
         Action<string, string, Action<string>?> atomicWrite)
     {
-        var info = new FileInfo(path);
-        var target = info.LinkTarget is null ? path : info.ResolveLinkTarget(returnFinalTarget: true)?.FullName ?? path;
         var json = JsonSerializer.Serialize(data, JsonDefaults.ConfigFile);
         ConfigJson.RequireLoads(json, Path.GetFileName(path));
 
-        try
-        {
-            WriteKeepingMode(target, data, json, atomicWrite);
-        }
-        catch (Exception ex) when (target != path && CanReplaceLink(ex))
-        {
-            // The link's target cannot take a new file: another owner, a read-only file system, or
-            // a single file mounted into a container (busy). Replace the link itself, as saves did
-            // before links were followed. Any other write failure, such as a full disk, is a save
-            // error: replacing the link would detach it.
-            WriteKeepingMode(path, data, json, atomicWrite);
-        }
+        AtomicFile.WriteThroughLink(path, file => WriteKeepingMode(file, data, json, atomicWrite));
     }
-
-    // .NET on Unix puts the errno in IOException.HResult. These values are the same on Linux and macOS.
-    private const int BusyErrno = 16;
-    private const int ReadOnlyFileSystemErrno = 30;
-
-    /// <summary>
-    /// True for the write errors that mean the link's target cannot take the file: permission
-    /// denied, a read-only file system, or a busy file (a single-file bind mount).
-    /// </summary>
-    internal static bool CanReplaceLink(Exception ex)
-        => ex is UnauthorizedAccessException
-           || (ex is IOException { HResult: BusyErrno or ReadOnlyFileSystemErrno } && !OperatingSystem.IsWindows());
 
     private static void WriteKeepingMode(string path, Dictionary<string, object> data, string json, Action<string, string, Action<string>?> atomicWrite)
     {

@@ -90,7 +90,7 @@ public sealed class ConfigEditorSessionTests : IDisposable
 
         Exception ex = unauthorized ? new UnauthorizedAccessException() : new IOException("write failed", errno);
 
-        Assert.Equal(unauthorized || errno is 30 or 16, ConfigFileHelper.CanReplaceLink(ex));
+        Assert.Equal(unauthorized || errno is 30 or 16, AtomicFile.CanReplaceLink(ex));
     }
 
     [Fact]
@@ -339,6 +339,26 @@ public sealed class ConfigEditorSessionTests : IDisposable
         Assert.Equal(secrets, File.Exists(_paths.SecretsPath) ? File.ReadAllText(_paths.SecretsPath) : null);
         if (secrets is not null && !OperatingSystem.IsWindows())
             Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(_paths.SecretsPath));
+    }
+
+    [Fact]
+    public void Save_that_cannot_write_the_config_file_restores_the_secrets_behind_a_link()
+    {
+        if (OperatingSystem.IsWindows())
+            return; // a symbolic link needs a privilege there
+
+        const string secrets = """{ "configVersion": 1, "Slack": { "BotToken": "old" } }""";
+        File.WriteAllText(_paths.NetclawConfigPath, """{ "configVersion": 1 }""");
+        var target = Path.Combine(_dir.Path, "dotfiles-secrets.json");
+        File.WriteAllText(target, secrets);
+        File.CreateSymbolicLink(_paths.SecretsPath, target);
+        var session = SessionWithNewToken();
+
+        using (BlockWritesOfTheConfigFileOnly())
+            Assert.True(Record.Exception(session.Save) is IOException or UnauthorizedAccessException);
+
+        Assert.Equal(target, new FileInfo(_paths.SecretsPath).LinkTarget);
+        Assert.Equal(secrets, File.ReadAllText(target));
     }
 
     [Fact]
