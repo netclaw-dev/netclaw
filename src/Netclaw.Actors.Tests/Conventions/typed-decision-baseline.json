@@ -3,7 +3,6 @@
     "Netclaw.Actors.Jobs.BackgroundJobProtocol.BackgroundJobStatusResponse": "open: change it to a closed record family",
     "Netclaw.Actors.Memory.MemoryPolicyDecision": "open: change it to a closed record family",
     "Netclaw.Actors.Reminders.HistoryRecord": "wire shape: a line of the reminder history file",
-    "Netclaw.Actors.Reminders.ReminderExecutionCompleted": "open: change it to a closed record family",
     "Netclaw.Actors.Reminders.ReminderManagerActor.ReminderAudienceAuthorizationResult": "open: change it to a closed record family",
     "Netclaw.Actors.Reminders.ReminderManagerActor.ReminderBoundaryValidationResult": "open: change it to a closed record family",
     "Netclaw.Actors.Reminders.ReminderManagerActor.ScheduleAttempt": "open: change it to a closed record family",
