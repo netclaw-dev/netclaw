@@ -30,6 +30,9 @@ internal static class DiscordApprovalPromptBuilder
     /// </summary>
     internal const int MaxDisplayTextChars = ApprovalOptionKeys.MaxCommandTextChars;
 
+    /// <summary>Discord rejects a button whose <c>custom_id</c> has more than 100 characters.</summary>
+    private const int MaxCustomIdChars = 100;
+
     // Field budgets. A candidate verb can be the full text of one command, so
     // the header, the verb list, and the resolution line bound it again.
     private const int MaxToolNameChars = 100;
@@ -353,8 +356,14 @@ internal static class DiscordApprovalPromptBuilder
     private static string GetReplyLetter(int index)
         => ((char)('A' + index)).ToString();
 
+    /// <summary>
+    /// Makes the <c>custom_id</c> of one button. The value omits the requester sender ID, because the longest option key
+    /// (32) and a child prompt call ID (52 or more) leave at most 14 characters for it, and a snowflake has 17 to 20.
+    /// Nothing reads that field: the binding and the session check a click against the requester that they stored.
+    /// </summary>
     internal static string BuildButtonValue(ToolInteractionRequest request, ToolInteractionOption option)
-        => ApprovalButtonValueCodec.Encode(request, option);
+        => ApprovalButtonValueCodec.Encode(
+            request.CallId.Value, option.Key.Value, requesterSenderId: null, MaxCustomIdChars);
 
     private static DiscordButtonStyle GetButtonStyle(string optionKey)
     {

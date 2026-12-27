@@ -30,6 +30,9 @@ internal static class SlackApprovalBlockBuilder
     /// </summary>
     internal const int MaxDisplayTextChars = 2500;
 
+    /// <summary>Slack rejects a button whose <c>value</c> has more than 2000 characters.</summary>
+    private const int MaxButtonValueChars = 2000;
+
     // Field budgets. A candidate verb can be the full text of one command, so
     // the header, the verb list, and the resolution line bound it again.
     private const int MaxHeaderVerbChars = 200;
@@ -474,7 +477,8 @@ internal static class SlackApprovalBlockBuilder
         => ((char)('A' + index)).ToString();
 
     internal static string BuildButtonValue(ToolInteractionRequest request, ToolInteractionOption option)
-        => ApprovalButtonValueCodec.Encode(request, option);
+        => ApprovalButtonValueCodec.Encode(
+            request.CallId.Value, option.Key.Value, request.RequesterSenderId?.Value, MaxButtonValueChars);
 
     internal static bool TryParseButtonValue(string? value, out string? callId, out string? selectedKey, out string? requesterSenderId)
         => ApprovalButtonValueCodec.TryDecode(value, out callId, out selectedKey, out requesterSenderId);

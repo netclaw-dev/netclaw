@@ -670,6 +670,39 @@ public sealed class DiscordSessionBindingContractTests(ITestOutputHelper output)
         }, cancellationToken: ct);
     }
 
+    // A button that cannot hold the full call ID cannot work. The binding posts no such button: it refuses a child
+    // prompt, and it posts a parent prompt as text.
+    // Planted bug: the button build runs outside the error handler, so the binding restarts without end and the call waits.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_call_id_that_does_not_fit_a_button_posts_no_button(bool child)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var sid = new SessionId($"session-discord-oversized-call-id-{child}");
+        var request = ChildApprovalRequest(sid) with
+        {
+            CallId = new Netclaw.Tools.ToolCallId(new string('c', 100)),
+            Lifetime = child ? ToolInteractionLifetime.UntilClosed : ToolInteractionLifetime.UntilTurnEnd
+        };
+        var pipeline = new RecordingSessionPipeline(_ =>
+        [
+            request,
+            // The binding handles outputs in order, so this post proves that it handled the prompt and stays alive.
+            new TextOutput("after-prompt-marker") { SessionId = sid }
+        ]);
+
+        CreateBindingActor(sid, pipeline, new ConfigurablePromptInjectionDetector(PromptInjectionResult.Safe()));
+
+        await AwaitAssertAsync(
+            () => Assert.Contains(GetPostedTexts(), text => text.Contains("after-prompt-marker", StringComparison.Ordinal)),
+            cancellationToken: ct);
+        Assert.All(_replyClient.Posts, post => Assert.True(post.Buttons is null or { Count: 0 }));
+        Assert.Equal(!child, GetPostedTexts().Any(text => text.Contains("Reply with", StringComparison.Ordinal)));
+        Assert.Equal(child, pipeline.RecordedFeedback.OfType<ToolInteractionResponse>().Any(feedback =>
+            feedback.CallId == request.CallId && feedback.SelectedKey.Value == ApprovalOptionKeys.PromptUnavailable));
+    }
+
     // Code-review regression (#939): a non-requester click on a cold-spawned
     // binding MUST NOT redraw. Session WrongRequester nack surfaces the warning
     // and leaves the prompt UI intact.

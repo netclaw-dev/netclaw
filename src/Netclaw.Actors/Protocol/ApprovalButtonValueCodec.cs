@@ -4,7 +4,6 @@
 // </copyright>
 // -----------------------------------------------------------------------
 using Netclaw.Configuration;
-using static Netclaw.Actors.Sessions.SessionProtocol;
 
 namespace Netclaw.Actors.Protocol;
 
@@ -13,14 +12,23 @@ namespace Netclaw.Actors.Protocol;
 /// custom IDs / values. Used by both Slack and Discord channel adapters.
 /// Format: <c>callId|optionKey|requesterSenderId</c>
 /// </summary>
+/// <remarks>
+/// The call ID is the only field that identifies the prompt, so a value always holds the full call ID. The requester
+/// sender ID is information only. No requester check reads it: the binding and the session check the click against the
+/// requester that they stored with the prompt.
+/// </remarks>
 public static class ApprovalButtonValueCodec
 {
-    public const int MaxEncodedLength = 100;
-
-    public static string Encode(ToolInteractionRequest request, ToolInteractionOption option)
-        => Encode(request.CallId.Value, option.Key.Value, request.RequesterSenderId?.Value);
-
-    public static string Encode(string callId, string optionKey, string? requesterSenderId)
+    /// <summary>Makes the value of one button.</summary>
+    /// <param name="callId">The call ID of the prompt.</param>
+    /// <param name="optionKey">The option that the button selects.</param>
+    /// <param name="requesterSenderId">The requester of the prompt, or <c>null</c> when the value does not hold it.</param>
+    /// <param name="maxLength">The longest value that the platform of the channel accepts.</param>
+    /// <exception cref="ArgumentException">
+    /// The value does not fit <paramref name="maxLength"/>, or a field contains the delimiter. The codec never cuts a
+    /// field: a cut call ID matches no open prompt, so the button cannot work.
+    /// </exception>
+    public static string Encode(string callId, string optionKey, string? requesterSenderId, int maxLength)
     {
         ArgumentNullException.ThrowIfNull(callId);
         ArgumentNullException.ThrowIfNull(optionKey);
@@ -29,12 +37,12 @@ public static class ApprovalButtonValueCodec
         if (optionKey.Contains('|', StringComparison.Ordinal))
             throw new ArgumentException("optionKey must not contain the pipe delimiter '|'.", nameof(optionKey));
 
-        var suffix = $"|{optionKey}|{requesterSenderId ?? string.Empty}";
-        var maxCallIdLength = MaxEncodedLength - suffix.Length;
-        var truncatedCallId = callId.Length > maxCallIdLength
-            ? callId[..maxCallIdLength]
-            : callId;
-        return $"{truncatedCallId}{suffix}";
+        var value = $"{callId}|{optionKey}|{requesterSenderId}";
+        if (value.Length > maxLength)
+            throw new ArgumentException(
+                $"The approval button value for call '{callId}' has {value.Length} characters. The channel permits {maxLength}.",
+                nameof(callId));
+        return value;
     }
 
     /// <summary>
