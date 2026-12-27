@@ -140,7 +140,8 @@ public sealed class DiscordApprovalPromptBuilderTests
         Assert.True(ApprovalButtonValueCodec.TryDecode(encoded, out var callId, out var selectedKey, out var requesterSenderId));
         Assert.Equal("call-rt", callId);
         Assert.Equal(ApprovalOptionKeys.ApproveOnce, selectedKey);
-        Assert.Equal("user-123", requesterSenderId);
+        // The custom_id omits the requester. The session checks the click against the requester that it stored.
+        Assert.Null(requesterSenderId);
     }
 
     [Fact]
