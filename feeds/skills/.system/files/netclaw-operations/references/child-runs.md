@@ -10,7 +10,9 @@ The notice joins a running turn of the same requester, or it runs in its own tur
 Use `check_agent_run` with the accepted `run_id` when status or intervention is necessary.
 The original owner authority applies to status, cancellation, and downstream consent.
 One exception covers status and cancellation: a reminder turn and any other turn of one session manage each other's child runs, when the audience, boundary, and channel type match.
-The error `This child run is not available to the requester` means that the run is not yours, is in another session, or does not exist. It does not mean that the run was lost.
+A second exception covers a child run that the delivery turn of a background job started: any turn of that session can check and cancel it, when the audience, boundary, and channel type match.
+A job delivery turn cannot check or cancel a run that a person started.
+The error `This child run is not available to the requester` means that this turn cannot manage the run, that the run is in another session, or that it does not exist. It does not mean that the run was lost.
 Status includes the lifecycle state and `pending_approval_count`.
 A later ordinary parent message does not cancel the child.
 
