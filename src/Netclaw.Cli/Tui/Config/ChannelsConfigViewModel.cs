@@ -853,19 +853,7 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
         var added = fresh.Count + corrected.Count > 1
             ? $"Added {Pluralize(fresh.Count + corrected.Count, "channel", "channels")} and saved."
             : fresh.Count == 1 ? $"Added {fresh[0]} at the {DefaultChannelAudience()} default and saved." : $"Added {corrected[0]} and saved.";
-        if (!AutosaveCompletedAction(CountNamesWithoutId(_activeAdapterType) == 0 ? added : $"{added} Looking up the channel ID..."))
-            return false;
-
-        // The daemon refuses each direct message while they are off. An ID in the list does not change that.
-        if (_activeAdapterType == ChannelType.Slack
-            && !GetAllowDirectMessages(ChannelType.Slack)
-            && fresh.Concat(corrected).FirstOrDefault(IsSlackDirectMessageId) is { } directMessage)
-        {
-            Status.Value = new ConfigStatusMessage(
-                $"Saved, but {directMessage} has no effect until you enable direct messages.", ConfigStatusTone.Warning);
-        }
-
-        return true;
+        return AutosaveCompletedAction(CountNamesWithoutId(_activeAdapterType) == 0 ? added : $"{added} Looking up the channel ID...");
 
         // A Slack name in capitals, such as "GENERAL" or "GPU4", has the form of an ID. A text without a digit is an ID
         // only when it is long enough. The stored name of the default channel is never one: as DefaultChannelId, it
@@ -1757,7 +1745,16 @@ public sealed class ChannelsConfigViewModel : ReactiveViewModel
         var slack = Step.GetAdapterViewModel<SlackStepViewModel>(ChannelType.Slack);
         var resolved = slack.LastChannelResolution?.Resolved.FirstOrDefault(channel =>
             string.Equals(channel.Id, channelId, StringComparison.Ordinal));
-        return resolved is null ? channelId : $"#{resolved.Name}";
+        if (resolved is not null)
+            return $"#{resolved.Name}";
+
+        // The daemon refuses each direct message while they are off. An ID in the list does not change that.
+        // The name of the default channel is never such an ID.
+        return IsSlackDirectMessageId(channelId)
+               && !slack.AllowDirectMessages
+               && channelId != _channelRules[ChannelType.Slack].DefaultChannelName
+            ? $"{channelId} (DMs are off)"
+            : channelId;
     }
 
     private string FormatDiscordChannelLabel(string channelId)
