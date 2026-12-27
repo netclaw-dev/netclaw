@@ -3983,6 +3983,24 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
             SessionId = _sessionId
         }, OutputFilter.Text);
 
+    // A click can match no open request while other requests stay open. The "expired" text is false then, and the
+    // person stops the search for the buttons that work. A click that does match an open request keeps that text.
+    private void EmitUnmatchedPromptNotice(ToolCallId callId)
+    {
+        var open = _toolWorkflow.OpenApprovals();
+        if (open.Count == 0 || open.Any(pending => pending.Request.CallId == callId.Value))
+        {
+            EmitExpiredPromptNotice();
+            return;
+        }
+
+        var count = open.Count == 1
+            ? "1 approval request of this session is still open"
+            : $"{open.Count} approval requests of this session are still open";
+        EmitApprovalNotice(
+            $"That button does not match an open approval request. {count}. Use a button of an open prompt.");
+    }
+
     private void EmitAlreadyAnsweredApprovalNotice()
         => EmitOutput(new TextOutput(
             "Approval response ignored: that approval prompt already has an answer.")
@@ -4015,7 +4033,7 @@ public sealed partial class LlmSessionActor : ReceivePersistentActor, IWithTimer
         switch (rejection.Notice)
         {
             case ApprovalNoticeKind.Expired:
-                EmitExpiredPromptNotice();
+                EmitUnmatchedPromptNotice(callId);
                 break;
             case ApprovalNoticeKind.AlreadyAnswered:
                 EmitAlreadyAnsweredApprovalNotice();

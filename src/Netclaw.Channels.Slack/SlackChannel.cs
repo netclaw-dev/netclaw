@@ -127,7 +127,17 @@ public sealed class SlackChannel : IChannel, IEventHandler<MessageEvent>, IEvent
         string? requesterSenderId,
         SlackEventTs? promptMessageTs = null)
     {
-        _gateway?.Tell(new SlackApprovalResponse(
+        if (_gateway is null)
+        {
+            _logger.LogWarning(
+                "Dropped a Slack approval click because the gateway is not registered channel={ChannelId} thread={ThreadTs} callId={CallId}",
+                channelId.Value,
+                threadTs.Value,
+                callId);
+            return;
+        }
+
+        _gateway.Tell(new SlackApprovalResponse(
             channelId,
             threadTs,
             new Netclaw.Tools.ToolCallId(callId),

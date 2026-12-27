@@ -313,7 +313,17 @@ public sealed class DiscordChannel : IChannel
 
     private Task HandleInteractionReceivedAsync(DiscordGatewayInteraction interaction)
     {
-        _gateway?.Tell(interaction);
+        if (_gateway is null)
+        {
+            _logger.LogWarning(
+                "Dropped a Discord approval click because the gateway is not registered channel={ChannelId} thread={ThreadId} callId={CallId}",
+                interaction.ChannelId.Value,
+                interaction.ThreadOrMessageId.Value,
+                interaction.CallId);
+            return Task.CompletedTask;
+        }
+
+        _gateway.Tell(interaction);
         return Task.CompletedTask;
     }
 }
