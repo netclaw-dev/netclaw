@@ -1224,9 +1224,10 @@ Child ownership (status and cancel):
 - Owner: `LlmSessionActor.ControlChild`. It answers `check_agent_run` for status and for cancel.
 - Check: `HasSameChildRequester`, which calls `TurnContext.CanControlChildRunOf`. The instance is the
   requesting turn. The argument is the turn that started the run.
-- Two turns that are not reminder turns must match on six facts: session, audience, boundary, channel type,
-  sender ID, and principal classification (`TurnContext.HasSameRequester`). See
-  [requester](../spec/GLOSSARY.md#requester).
+- Two turns must match on six facts: session, audience, boundary, channel type, sender ID, and principal
+  classification (`TurnContext.HasSameRequester`). See [requester](../spec/GLOSSARY.md#requester). The next
+  bullets state the three exceptions. Each exception still requires four facts: session, audience, boundary, and
+  channel type.
 - A reminder turn is a turn with principal `VerifiedAutomation`, source kind `reminder`, and transport authenticity
   `LocalProcess`. The reminder path sets all three in code. A webhook turn also has `VerifiedAutomation`, and the
   webhook sender sets its source kind through the event header or the route name. The webhook path sets the
@@ -1240,6 +1241,16 @@ Child ownership (status and cancel):
   and the notice digest covers all runs of the session. A cancel withdraws the open prompts of the run
   (`CancelledByParent`), and the pause lifts when no request stays open. The notice gets no other authority. A run
   that a notice turn started keeps the six-fact rule.
+- A run that the delivery turn of a background job started gets the same four-fact rule (owner decision of
+  27 December 2026). Thus any turn of the session can read its status and cancel it. No person has the sender
+  `background-job-system`, so the six-fact rule let no person stop such a run. While the run waited for consent, the
+  child consent pause also held each automated turn, and only an approval notice turn could cancel it.
+- A job delivery turn is a turn with principal `VerifiedAutomation`, source kind `background-job`, and transport
+  authenticity `LocalProcess`. `BackgroundJobManagerActor` sets all three in code. The sender ID is not a fact of this
+  check. A webhook sender can name its event type `background-job`, but the webhook path sets the authenticity
+  `Verified`, so a run of that webhook turn keeps the six-fact rule.
+- The rule for a job run is for the owner side only. A job delivery turn as the requester gets no right over a run that
+  a person started.
 - The check ignores the turn ID, provenance, delivery targets, adopted-context fields, and the
   interactive approval flag. These fields describe one message, and they change between turns of one person.
 - Data: the `OriginalContext` of the run is durable in the session journal. The context of the request is call-local.
@@ -1256,6 +1267,11 @@ Child ownership (status and cancel):
 | person (`local`, Operator), TUI session S | reminder fire in S, same audience, boundary, and channel type | allowed |
 | reminder fire in S | person turn in S, same audience, boundary, and channel type | allowed |
 | reminder fire in S | background-job delivery turn in S, same audience, boundary, and channel type | allowed |
+| background-job delivery turn in S | any person of S, same audience, boundary, and channel type | allowed |
+| background-job delivery turn in S | person turn with another session, audience, boundary, or channel type | denied |
+| background-job delivery turn in S | webhook turn (its channel type is always `Webhook`) | denied |
+| person | background-job delivery turn, same session | denied |
+| webhook turn with source kind `background-job` and authenticity `Verified` | person, same session | denied |
 | background-job delivery turn in S | reminder fire in S, same audience, boundary, and channel type | allowed |
 | reminder fire in a shared channel session S | Bob, any person of S | allowed |
 | reminder fire in S | later reminder fire in S | allowed |
@@ -1267,7 +1283,7 @@ Child ownership (status and cancel):
 | person | reminder fire with another audience, boundary, or channel type | denied |
 | reminder fire | person turn with another audience, boundary, or channel type | denied |
 | person | turn with `VerifiedAutomation` and another source kind (a webhook) | denied |
-| turn with `VerifiedAutomation` and another source kind | person of another sender | denied |
+| turn with `VerifiedAutomation` and another source kind (a webhook) | person of another sender | denied |
 | person | webhook turn with source kind `reminder` and authenticity `Verified` | denied |
 | webhook turn with source kind `reminder` and authenticity `Verified` | person, same session | denied |
 
@@ -1286,6 +1302,11 @@ An invalid example: a webhook sender sends the event header `reminder`. The turn
 source kind `reminder`, but its authenticity is `Verified`. The check denies status and cancel for the run of a person.
 A valid example: a background job finishes and its delivery turn runs in the session where a reminder fire started
 a child. The delivery turn asks for the status of the run. The call returns the status.
+A valid example: a background job of Alice's Slack thread ends. Its delivery turn starts two children, and both wait
+for consent. Bob, a person of the same thread with the same audience and boundary, asks the agent to cancel them. The
+session cancels both runs, withdraws both prompts, and ends the pause.
+An invalid example: a webhook sender sends the event type `background-job`, and the webhook turn starts a child. Alice
+asks for the status of that run. The check denies the request, because the authenticity of the run owner is `Verified`.
 A reminder turn that cancels a run grants no tool authority. A child result never grants authority.
 
 Limits of the reminder rule (the owner accepted them on 18 October 2026):
@@ -1299,12 +1320,18 @@ Limits of the reminder rule (the owner accepted them on 18 October 2026):
 - A reminder fire that delivers to a channel or to a new session runs in a session that has no relation to the
   run, so it owns no run of the person's session.
 
+Limit of the rule for a job run: any person of a shared channel session can cancel a run that a background job turn
+started, also when another person started the job. Any person of the session can already answer the consent prompts of
+such a run, because the requester is `VerifiedAutomation` (`ApprovalButtonValueCodec.CanApprove`).
+
 Two focused mutation gates guard the requester checks. `./scripts/run-mutation-gates.sh child-owner` covers
-`HasSameRequester`. `./scripts/run-mutation-gates.sh child-control` covers `CanControlChildRunOf` and the reminder turn test.
+`HasSameRequester`. `./scripts/run-mutation-gates.sh child-control` covers `CanControlChildRunOf`,
+the reminder turn test, and the job delivery turn test.
 The testable rules are the scenario "Status enforces run ownership" of the requirement "Child execution keeps the
-parent's authority", and the requirement
-"A reminder turn shares child runs with the other turns of its own session", in
-[background-subagent-runs](../../openspec/specs/background-subagent-runs/spec.md).
+parent's authority", and the requirement "Every turn of the session controls a child run that a background job started",
+in [background-subagent-runs](../../openspec/specs/background-subagent-runs/spec.md). The rule for a reminder turn is
+the requirement "A reminder turn shares child runs with the other turns of its own session" in the open change
+[reminder-turn-manages-own-children](../../openspec/changes/reminder-turn-manages-own-children/specs/background-subagent-runs/spec.md).
 
 ```mermaid
 sequenceDiagram

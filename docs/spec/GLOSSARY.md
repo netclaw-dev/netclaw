@@ -601,7 +601,10 @@ Alice asks for status in turn 2 (no quoted context)  -> same requester, allowed
 Bob asks for status in the same thread               -> other requester, denied
 ```
 
-One exception covers child status and cancel. A reminder turn (principal
+Three exceptions cover child status and cancel. Each one still requires the
+same session, audience, trust boundary, and channel type.
+
+The first exception is a reminder turn. A reminder turn (principal
 `VerifiedAutomation`, source kind `reminder`, transport authenticity
 `LocalProcess`) and any other turn of one session manage each other's child
 runs. The other turn can be a person turn or an automated turn, such as the
@@ -619,6 +622,21 @@ A background job delivery turn asks for that status  -> allowed
 A reminder fire in another session asks for status   -> denied
 A webhook with the event header "reminder" asks      -> denied
 Alice starts a child; Bob asks (both people)         -> denied
+```
+
+The second exception is an approval notice turn as the requester. It can check
+and cancel each child run of its session.
+
+The third exception is a run that the delivery turn of a background job started
+(principal `VerifiedAutomation`, source kind `background-job`, transport
+authenticity `LocalProcess`). Any turn of the session can check and cancel it.
+The exception covers the owner side only.
+
+```text
+A background job turn starts a child; Bob asks       -> allowed
+Alice starts a child; a background job turn asks     -> denied
+A webhook of event type "background-job" starts a
+child; Alice asks                                    -> denied
 ```
 
 **Code anchors:** `TurnContext.HasSameRequester`, `TurnContext.CanControlChildRunOf`,

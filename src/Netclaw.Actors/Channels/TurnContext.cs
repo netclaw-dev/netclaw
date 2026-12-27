@@ -3,6 +3,7 @@
 //      Copyright (C) 2026 - 2026 Petabridge, LLC <https://petabridge.com>
 // </copyright>
 // -----------------------------------------------------------------------
+using Netclaw.Actors.Jobs;
 using Netclaw.Actors.Protocol;
 using Netclaw.Actors.Reminders;
 using Netclaw.Actors.Sessions;
@@ -68,13 +69,17 @@ public sealed record TurnContext
     // If either turn is a reminder turn, the sender and the principal do not count, because a reminder fire
     // always has the sender "reminder-system" and the principal VerifiedAutomation. The session, the audience,
     // the boundary, and the channel type must still match, so a turn never reaches a run of another session.
-    // The session is the unit of trust for a reminder. All other pairs of turns keep the six-fact rule.
+    // The session is the unit of trust for a reminder.
+    // A run that a background job delivery turn started gets the same session rule. No person has the sender
+    // "background-job-system", so the six-fact rule lets no person stop such a run. This holds for the owner side
+    // only: a delivery turn as the requester gets no right over the run of a person.
+    // All other pairs of turns keep the six-fact rule.
     // An approval notice turn as the requester gets the same session rule, so the parent can stop a child that waits
     // for consent. A cancel only reduces what runs. The notice digest covers all runs of the session and names no
     // single owner. The notice gets no other authority, and a person turn never controls the run of another person.
     // HasSameRequester stays strict, because input batching also uses it.
     internal bool CanControlChildRunOf(TurnContext owner)
-        => IsReminderTurn || owner.IsReminderTurn || IsChildConsentNotice
+        => IsReminderTurn || IsChildConsentNotice || owner.IsReminderTurn || owner.IsBackgroundJobDelivery
             ? SessionId == owner.SessionId
               && Audience == owner.Audience
               && Boundary == owner.Boundary
@@ -89,6 +94,14 @@ public sealed record TurnContext
         => RequesterPrincipal == PrincipalClassification.VerifiedAutomation
            && Provenance.TransportAuthenticity == TransportAuthenticity.LocalProcess
            && Provenance.SourceKind?.Value == ReminderExecutionActor.ReminderSourceKind;
+
+    // Three facts make the delivery turn of a background job. BackgroundJobManagerActor sets all three in code. A
+    // webhook sender can name its event type "background-job", but the webhook path sets the authenticity Verified. The
+    // sender id is not a fact of this check: a turn that carries only "background-job-system" keeps the six-fact rule.
+    private bool IsBackgroundJobDelivery
+        => RequesterPrincipal == PrincipalClassification.VerifiedAutomation
+           && Provenance.TransportAuthenticity == TransportAuthenticity.LocalProcess
+           && Provenance.SourceKind?.Value == BackgroundJobManagerActor.SourceKind;
 
     // Three facts together make an approval notice turn: the source kind "child-consent", the sender
     // "child-consent", and the authenticity LocalProcess. A webhook can name its event type "child-consent", but
