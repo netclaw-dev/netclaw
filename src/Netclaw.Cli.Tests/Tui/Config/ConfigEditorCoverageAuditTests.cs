@@ -393,6 +393,7 @@ public sealed class ConfigEditorCoverageAuditTests : IDisposable
         {
             Assert.DoesNotContain("ConfigFileHelper.WriteConfigFile", source, StringComparison.Ordinal);
             Assert.DoesNotContain("WriteSecretsFile", source, StringComparison.Ordinal);
+            Assert.DoesNotContain("UpdateSecretsFile", source, StringComparison.Ordinal);
 
             // The page must not invoke the view models' own persistence writers either.
             Assert.DoesNotContain("SaveExternalConfig", source, StringComparison.Ordinal);

@@ -2,10 +2,9 @@
 
 ## Purpose
 
-Define how Netclaw serializes reads and writes to secrets.json so that
-concurrent callers within one process cannot lose each other's updates.
-Cross-process locking and migrating every legacy caller onto the transaction
-are out of scope for this capability and are tracked as follow-up work.
+Define how Netclaw serializes changes to secrets.json so that concurrent
+callers, in one process or in different processes, cannot lose each other's
+updates.
 
 ## Requirements
 

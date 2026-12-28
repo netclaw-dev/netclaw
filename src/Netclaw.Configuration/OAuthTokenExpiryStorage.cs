@@ -114,13 +114,13 @@ public static class OAuthTokenExpiryStorage
                     || date is not { } parsed
                     || FindKey(providers, key.Provider) is not { } providerKey
                     || providers[providerKey] is not JsonObject node
-                    || FindKey(node, ExpiryKey) is not null)
+                    || (FindKey(node, ExpiryKey) is { } stored && !SecretsFileWriter.IsUnreadable(node[stored])))
                 {
                     continue;
                 }
 
                 // Canonical form, as OAuthTokenPersistence writes it.
-                node[ExpiryKey] = parsed.ToString("o", CultureInfo.InvariantCulture);
+                node[FindKey(node, ExpiryKey) ?? ExpiryKey] = parsed.ToString("o", CultureInfo.InvariantCulture);
                 moved++;
             }
 

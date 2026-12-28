@@ -230,12 +230,11 @@ public sealed class McpCommandTests : IDisposable
         Assert.Equal(0, initialExitCode);
 
         var configBefore = File.ReadAllText(_paths.NetclawConfigPath);
-        const string unreadableSecrets = """
-            {
-              "broken": "ENC:not-valid-ciphertext"
-            }
-            """;
-        File.WriteAllText(_paths.SecretsPath, unreadableSecrets);
+        const string secretsBefore = """{ "Slack": { "BotToken": "ENC:stored" } }""";
+        File.WriteAllText(_paths.SecretsPath, secretsBefore);
+        // No process can lock a folder, so the write of the secrets fails.
+        File.Delete(_paths.SecretsPath + ".lock");
+        Directory.CreateDirectory(_paths.SecretsPath + ".lock");
         var linkTarget = Path.Combine(_dir.Path, "dotfiles-netclaw.json");
         if (!OperatingSystem.IsWindows())
         {
@@ -256,7 +255,7 @@ public sealed class McpCommandTests : IDisposable
 
         Assert.Contains("restored the prior configuration", exception.Message, StringComparison.Ordinal);
         Assert.Equal(configBefore, File.ReadAllText(_paths.NetclawConfigPath));
-        Assert.Equal(unreadableSecrets, File.ReadAllText(_paths.SecretsPath));
+        Assert.Equal(secretsBefore, File.ReadAllText(_paths.SecretsPath));
         if (!OperatingSystem.IsWindows())
         {
             Assert.Equal(linkTarget, new FileInfo(_paths.NetclawConfigPath).LinkTarget);

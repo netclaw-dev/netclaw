@@ -5,6 +5,7 @@
 // -----------------------------------------------------------------------
 using System.Collections.Concurrent;
 using System.Globalization;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -40,8 +41,13 @@ public static class SecretsFileWriter
 
     /// <summary>
     /// Read the latest secrets document and replace it while holding a path-scoped lock.
-    /// Returning a null updated root leaves the file unchanged.
+    /// Returning a null updated root leaves the file unchanged. A secret that cannot be decrypted, for example
+    /// after the key files are lost, keeps its <c>ENC:</c> text, so an operator can still save a new value.
     /// </summary>
+    /// <remarks>
+    /// Do not use this to read a secret: it needs a config folder that can take the lock file, and it does not
+    /// report an unreadable value. Use <see cref="DecryptJsonLeaves"/>.
+    /// </remarks>
     public static TResult Update<TResult>(
         string secretsPath,
         Func<JsonObject, bool, (JsonObject? UpdatedRoot, TResult Result)> update,
@@ -64,11 +70,25 @@ public static class SecretsFileWriter
         return outcome.Result;
     }
 
+    /// <summary>True for a value that <see cref="Update"/> could not decrypt. Nobody can use it.</summary>
+    internal static bool IsUnreadable(JsonNode? value)
+        => value is JsonValue text && text.TryGetValue<string>(out var stored) && ISecretsProtector.IsEncrypted(stored);
+
     private static JsonObject ReadUnlocked(string secretsPath, ISecretsProtector protector)
     {
         ArgumentNullException.ThrowIfNull(protector);
         var root = ConfigJson.ParseSecrets(File.ReadAllText(secretsPath));
-        DecryptNode(root, protector);
+        DecryptNode(root, secret =>
+        {
+            try
+            {
+                return protector.Unprotect(secret);
+            }
+            catch (CryptographicException)
+            {
+                return secret;
+            }
+        });
         return root;
     }
 
@@ -146,7 +166,7 @@ public static class SecretsFileWriter
     public static string DecryptJsonLeaves(string json, ISecretsProtector protector)
     {
         var node = ConfigJson.Parse(json);
-        DecryptNode(node, protector);
+        DecryptNode(node, protector.Unprotect);
         return node.ToJsonString(DefaultJsonOptions);
     }
 
@@ -205,7 +225,7 @@ public static class SecretsFileWriter
         }
     }
 
-    private static void DecryptNode(JsonNode node, ISecretsProtector protector)
+    private static void DecryptNode(JsonNode node, Func<string, string> decrypt)
     {
         switch (node)
         {
@@ -215,11 +235,11 @@ public static class SecretsFileWriter
                     if (child is JsonValue val && val.TryGetValue<string>(out var s))
                     {
                         if (ISecretsProtector.IsEncrypted(s))
-                            obj[key] = protector.Unprotect(s);
+                            obj[key] = decrypt(s);
                     }
                     else if (child is not null)
                     {
-                        DecryptNode(child, protector);
+                        DecryptNode(child, decrypt);
                     }
                 }
                 break;
@@ -231,11 +251,11 @@ public static class SecretsFileWriter
                     if (item is JsonValue val && val.TryGetValue<string>(out var s))
                     {
                         if (ISecretsProtector.IsEncrypted(s))
-                            arr[i] = protector.Unprotect(s);
+                            arr[i] = decrypt(s);
                     }
                     else if (item is not null)
                     {
-                        DecryptNode(item, protector);
+                        DecryptNode(item, decrypt);
                     }
                 }
                 break;
@@ -296,49 +316,40 @@ public static class SecretsFileWriter
     internal static void SetOwnerOnlyPermissions(string path) => AtomicFile.HardenOwnerOnly(path);
 
     /// <summary>
-    /// Serializes read-modify-write against one secrets file <em>within this process</em>.
-    ///
-    /// This does NOT serialize against another process. Nothing stops `netclaw secrets set`
-    /// or `netclaw provider add` from running while the daemon is live, and those paths still
-    /// write the file without taking this gate, so a CLI write can still lose against a
-    /// concurrent daemon token refresh. That hazard predates this type — every caller was an
-    /// unlocked read-modify-write before it existed — and closing it needs both a
-    /// cross-process lock and the remaining callers moved onto <see cref="Update"/>. Both are
-    /// deferred; do not read this gate as covering them.
+    /// Serializes read-modify-write against one secrets file. The gate is for the threads of this process,
+    /// and the lock file beside secrets.json is for the other processes, such as a CLI command during a token
+    /// refresh of the daemon. The lock covers a change only when the caller uses <see cref="Update"/>: a
+    /// <see cref="Write(string, string, ISecretsProtector)"/> of a copy that was read before can still lose data.
     /// </summary>
     private static IDisposable AcquireSecretsLock(string secretsPath, CancellationToken cancellationToken)
     {
-        var gate = Gates.GetOrAdd(GateKey(secretsPath), static _ => new SemaphoreSlim(1, 1));
+        // Two spellings of one folder, such as a link and its target, get two gates here but one lock file.
+        var path = Path.GetFullPath(secretsPath);
+        var gate = Gates.GetOrAdd(path, static _ => new SemaphoreSlim(1, 1));
         if (!gate.Wait(SecretsLockTimeout, cancellationToken))
             throw new TimeoutException($"Timed out waiting to update secrets file '{secretsPath}'.");
-        return new SecretsLock(gate);
+
+        try
+        {
+            return new SecretsLock(gate, ApprovalStoreFileAccess.Instance.AcquireLock(path + ".lock", SecretsLockTimeout));
+        }
+        catch (Exception ex)
+        {
+            gate.Release();
+            if (ex is ApprovalStoreException)
+                throw new IOException($"Cannot lock '{path}.lock' to update the secrets: {ex.InnerException?.Message ?? ex.Message}", ex);
+            throw;
+        }
     }
 
     private static readonly ConcurrentDictionary<string, SemaphoreSlim> Gates = new(StringComparer.Ordinal);
 
-    /// <summary>
-    /// Two spellings of the same file must share one gate, so a symlinked config directory
-    /// does not hand concurrent writers separate locks and lose an update. Only the
-    /// immediate parent is resolved; a symlink deeper in the path is not a shape
-    /// <see cref="NetclawPaths"/> produces.
-    /// </summary>
-    private static string GateKey(string secretsPath)
+    private sealed class SecretsLock(SemaphoreSlim gate, FileStream lockFile) : IDisposable
     {
-        var fullPath = Path.GetFullPath(secretsPath);
-        var directory = Path.GetDirectoryName(fullPath)
-            ?? throw new InvalidOperationException("Secrets path has no parent directory.");
-        if (Directory.Exists(directory))
+        public void Dispose()
         {
-            directory = new DirectoryInfo(directory).ResolveLinkTarget(returnFinalTarget: true)?.FullName
-                        ?? directory;
+            lockFile.Dispose();
+            gate.Release();
         }
-
-        var key = Path.Combine(directory, Path.GetFileName(fullPath));
-        return OperatingSystem.IsWindows() ? key.ToUpperInvariant() : key;
-    }
-
-    private sealed class SecretsLock(SemaphoreSlim gate) : IDisposable
-    {
-        public void Dispose() => gate.Release();
     }
 }

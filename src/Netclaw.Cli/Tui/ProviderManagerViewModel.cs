@@ -862,30 +862,37 @@ public sealed class ProviderManagerViewModel : ReactiveViewModel
         {
             if (NewAuthMethod == AuthMethod.ApiKey && !string.IsNullOrWhiteSpace(NewApiKey))
             {
-                var secretProviders = ConfigFileHelper.GetOrCreateSection(secrets, "Providers");
-                var secret = ConfigFileHelper.GetOrCreateSection(secretProviders, name);
-                secret[nameof(ProviderEntry.ApiKey)] = NewApiKey;
+                ConfigFileHelper.UpdateSecretsFile(_paths, (latest, _) =>
+                {
+                    var secretProviders = ConfigFileHelper.GetOrCreateSection(latest, "Providers");
+                    var secret = ConfigFileHelper.GetOrCreateSection(secretProviders, name);
+                    // "Keep current key" must not write the key that this screen read before.
+                    if (FixOptionalApiKeyUpdate != OptionalApiKeyUpdate.KeepCurrent)
+                        secret[nameof(ProviderEntry.ApiKey)] = NewApiKey;
 
-                // The key replaces a sign-in. The other secrets of the provider, such as VendorOptions, stay.
-                secret.Remove(nameof(ProviderEntry.OAuthAccessToken));
-                secret.Remove(nameof(ProviderEntry.OAuthRefreshToken));
-                secret.Remove(nameof(ProviderEntry.OAuthAccountId));
-                secret.Remove(nameof(ProviderEntry.OAuthTokenExpiry));
-                ConfigFileHelper.WriteSecretsFile(_paths, secrets);
+                    // The key replaces a sign-in. The other secrets of the provider, such as VendorOptions, stay.
+                    secret.Remove(nameof(ProviderEntry.OAuthAccessToken));
+                    secret.Remove(nameof(ProviderEntry.OAuthRefreshToken));
+                    secret.Remove(nameof(ProviderEntry.OAuthAccountId));
+                    secret.Remove(nameof(ProviderEntry.OAuthTokenExpiry));
+                    return true;
+                });
                 return;
             }
 
             if (NewAuthMethod == AuthMethod.None)
             {
-                var secretProviders = ConfigFileHelper.GetSectionOrNull(secrets, "Providers");
-                if (secretProviders is not null
-                    && ConfigFileHelper.GetSectionOrNull(secretProviders, name) is { } secret
-                    && secret.Remove("ApiKey"))
+                ConfigFileHelper.UpdateSecretsFile(_paths, (latest, _) =>
                 {
+                    if (ConfigFileHelper.GetSectionOrNull(latest, "Providers") is not { } secretProviders
+                        || ConfigFileHelper.GetSectionOrNull(secretProviders, name) is not { } secret
+                        || !secret.Remove("ApiKey"))
+                        return false;
+
                     if (secret.Count == 0)
                         secretProviders.Remove(name);
-                    ConfigFileHelper.WriteSecretsFile(_paths, secrets);
-                }
+                    return true;
+                });
             }
         }
         catch (Exception secretError)
@@ -991,12 +998,11 @@ public sealed class ProviderManagerViewModel : ReactiveViewModel
                 wrote = true;
             }
 
-            var secretProviders = ConfigFileHelper.GetSectionOrNull(secrets, "Providers");
-            if (secretProviders?.Remove(RemoveProviderName) == true)
+            wrote |= ConfigFileHelper.UpdateSecretsFile(_paths, (latest, _) =>
             {
-                ConfigFileHelper.WriteSecretsFile(_paths, secrets);
-                wrote = true;
-            }
+                var removed = ConfigFileHelper.GetSectionOrNull(latest, "Providers")?.Remove(RemoveProviderName) == true;
+                return (removed, removed);
+            });
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {

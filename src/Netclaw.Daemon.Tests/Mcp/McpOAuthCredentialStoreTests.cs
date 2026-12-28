@@ -621,6 +621,31 @@ public sealed class McpOAuthCredentialStoreTests : IDisposable
         Assert.Null(store.GetActiveForTests(ServerName));
     }
 
+    // A read-only config folder cannot hold a lock file, and a read does not need one.
+    [Fact]
+    public async Task TokensLoadWithoutALockFile()
+    {
+        var paths = Paths();
+        await PublishStaticAsync(CreateStore(paths), "access", "refresh");
+        File.Delete(paths.SecretsPath + ".lock");
+
+        Assert.Equal("access", CreateStore(paths).GetActiveForTests(ServerName)?.AccessToken.Value);
+        Assert.False(File.Exists(paths.SecretsPath + ".lock"));
+    }
+
+    // The encrypted text must never go to a server as the token.
+    [Fact]
+    public void ATokenThatCannotBeDecryptedIsNotUsed()
+    {
+        var paths = Paths();
+        File.WriteAllText(paths.SecretsPath, """{ "McpOAuthTokens": { "test-server": { "AccessToken": "ENC:lost" } } }""");
+
+        var store = new McpOAuthCredentialStore(
+            paths, _time, SecretsProtection.CreateProtector(paths), NullLogger<McpOAuthCredentialStore>.Instance);
+
+        Assert.Null(store.GetActiveForTests(ServerName));
+    }
+
     [Fact]
     public async Task ForgettingARejectedClientIdentityKeepsTokensAndForcesReregistration()
     {

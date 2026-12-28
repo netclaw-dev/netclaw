@@ -96,10 +96,9 @@ internal sealed class BootstrapDeviceSeeder
     {
         try
         {
-            return SecretsFileWriter.Update<bool>(
-                _paths.SecretsPath,
-                static (root, _) => (null, root["DeviceToken"]?.ToString() is { Length: > 0 }),
-                _protector);
+            return File.Exists(_paths.SecretsPath)
+                   && ConfigJson.Parse(SecretsFileWriter.DecryptJsonLeaves(File.ReadAllText(_paths.SecretsPath), _protector))
+                       ["DeviceToken"]?.ToString() is { Length: > 0 };
         }
         catch (JsonException ex)
         {

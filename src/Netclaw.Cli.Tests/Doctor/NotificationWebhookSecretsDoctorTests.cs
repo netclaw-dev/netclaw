@@ -233,6 +233,29 @@ public sealed class NotificationWebhookSecretsDoctorTests : IDisposable
         Assert.Empty(Directory.GetFiles(_paths.ConfigDirectory, "*.bak"));
     }
 
+    // The key files can be lost. Then the one value that anybody can read must win, wherever it is.
+    [Theory]
+    [InlineData(
+        $$"""{ "ops": { "Url": "{{OpsUrl}}", "Headers": { "Authorization": "Bearer readable" } } }""",
+        """{ "ops": { "url": "ENC:lost", "Headers": { "Authorization": "ENC:lost" } } }""")]
+    [InlineData(
+        """[ { "Name": "ops" } ]""",
+        $$"""{ "0": { "Url": "ENC:lost", "Headers": { "Authorization": "ENC:lost" } }, "ops": { "Url": "{{OpsUrl}}", "Headers": { "Authorization": "Bearer readable" } } }""")]
+    public async Task Fix_keeps_the_value_that_can_be_read(string webhooks, string secretWebhooks)
+    {
+        File.WriteAllText(_paths.NetclawConfigPath, $$"""{ "configVersion": 1, "Notifications": { "Webhooks": {{webhooks}} } }""");
+        WriteSecrets($$"""{ "Notifications": { "Webhooks": {{secretWebhooks}} } }""");
+        var service = ConfigOnlyService();
+
+        await service.ApplyAsync(await service.BuildPlanAsync(), TestContext.Current.CancellationToken);
+
+        using var secrets = JsonDocument.Parse(SecretsFileWriter.DecryptJsonLeaves(
+            File.ReadAllText(_paths.SecretsPath), SecretsProtection.CreateProtector(_paths)));
+        var ops = secrets.RootElement.GetProperty("Notifications").GetProperty("Webhooks").GetProperty("ops");
+        Assert.Equal(OpsUrl, ops.GetProperty("Url").GetString());
+        Assert.Equal("Bearer readable", ops.GetProperty("Headers").GetProperty("Authorization").GetString());
+    }
+
     private void WriteSecrets(string json)
         => SecretsFileWriter.Write(_paths.SecretsPath, json, SecretsProtection.CreateProtector(_paths));
 
