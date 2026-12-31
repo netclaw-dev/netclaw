@@ -15,7 +15,6 @@ using Netclaw.Configuration.Feeds;
 using Netclaw.Daemon.Services;
 using Netclaw.Security;
 using Netclaw.Security.Skills;
-using Netclaw.SkillClient;
 using Netclaw.Tests.Utilities;
 using Netclaw.Tools;
 using Xunit;
@@ -100,10 +99,7 @@ public sealed class ServerFeedSkillSyncToolIntegrationTests : IDisposable
             new NoOpSkillContentScanner(),
             NullLogger<ServerFeedSkillSyncService>.Instance,
             [],
-            feed => new SkillServerClient(new HttpClient(handler, disposeHandler: false)
-            {
-                BaseAddress = new Uri(feed.Url),
-            }));
+            () => handler);
     }
 
     private sealed class RevisionFeedHandler : HttpMessageHandler

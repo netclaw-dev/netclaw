@@ -5,7 +5,6 @@
 // -----------------------------------------------------------------------
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using Netclaw.Configuration.Feeds;
 
@@ -21,8 +20,6 @@ internal static class SkillSyncHelpers
 {
     // A directory is a skill iff it owns a SKILL.md — the same rule SkillScanner uses.
     private const string SkillFileName = "SKILL.md";
-
-    private static readonly JsonSerializerOptions IndentedJsonOptions = new() { WriteIndented = true };
 
     internal static string ComputeSha256(string content)
     {
@@ -135,13 +132,9 @@ internal static class SkillSyncHelpers
 
     internal static SkillSyncState ReadSyncState(string path, ILogger logger)
     {
-        if (!File.Exists(path))
-            return new SkillSyncState();
-
         try
         {
-            var json = File.ReadAllText(path);
-            return JsonSerializer.Deserialize<SkillSyncState>(json) ?? new SkillSyncState();
+            return SkillSyncState.Read(path);
         }
         catch (Exception ex)
         {
@@ -151,11 +144,7 @@ internal static class SkillSyncHelpers
     }
 
     internal static void WriteSyncState(string path, SkillSyncState state)
-    {
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        var json = JsonSerializer.Serialize(state, IndentedJsonOptions);
-        File.WriteAllText(path, json);
-    }
+        => state.Write(path);
 
     /// <summary>
     /// Removes skills that are no longer present in a server feed's index from

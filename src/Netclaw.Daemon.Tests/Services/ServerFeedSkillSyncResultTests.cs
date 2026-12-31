@@ -11,7 +11,6 @@ using Netclaw.Configuration;
 using Netclaw.Configuration.Feeds;
 using Netclaw.Daemon.Services;
 using Netclaw.Security.Skills;
-using Netclaw.SkillClient;
 using Netclaw.Tests.Utilities;
 using Xunit;
 using SkillScanResult = Netclaw.Security.Skills.SkillScanResult;
@@ -185,7 +184,7 @@ public sealed class ServerFeedSkillSyncResultTests : IDisposable
         scanner,
         NullLogger<ServerFeedSkillSyncService>.Instance,
         [],
-        feed => new SkillServerClient(new HttpClient(handler) { BaseAddress = new Uri(feed.Url) }));
+        () => handler);
 
     private static Task<SkillSyncResult.Response> RunAsync(ServerFeedSkillSyncService service)
         => service.SyncAsync(TestContext.Current.CancellationToken);
