@@ -5,7 +5,6 @@
 // -----------------------------------------------------------------------
 using System.IO.Compression;
 using System.Net;
-using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -16,14 +15,13 @@ using Netclaw.Configuration;
 using Netclaw.Configuration.Feeds;
 using Netclaw.Daemon.Services;
 using Netclaw.Security.Skills;
-using Netclaw.SkillClient;
 using Netclaw.Tests.Utilities;
 using Xunit;
 using SkillScanResult = Netclaw.Security.Skills.SkillScanResult;
 
 namespace Netclaw.Daemon.Tests.Services;
 
-public sealed class ServerFeedSkillSyncServiceTests : IDisposable
+public sealed partial class ServerFeedSkillSyncServiceTests : IDisposable
 {
     private const string BaseUrl = "https://skillserver.test/";
 
@@ -479,16 +477,7 @@ public sealed class ServerFeedSkillSyncServiceTests : IDisposable
             new NoOpSkillContentScanner(),
             NullLogger<ServerFeedSkillSyncService>.Instance,
             [],
-            feed =>
-            {
-                var client = new HttpClient(handler)
-                {
-                    BaseAddress = new Uri(feed.Url.TrimEnd('/') + "/")
-                };
-                if (feed.ApiKey is { Value: { Length: > 0 } apiKey })
-                    client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
-                return new SkillServerClient(client);
-            });
+            () => handler);
     }
 
     private ServerFeedSkillSyncService CreateControlledService(
@@ -512,10 +501,7 @@ public sealed class ServerFeedSkillSyncServiceTests : IDisposable
             new NoOpSkillContentScanner(),
             NullLogger<ServerFeedSkillSyncService>.Instance,
             [],
-            feed => new SkillServerClient(new HttpClient(handler)
-            {
-                BaseAddress = new Uri(feed.Url),
-            }));
+            () => handler);
     }
 
     private ServerFeedSkillSyncService CreateService(
@@ -531,10 +517,7 @@ public sealed class ServerFeedSkillSyncServiceTests : IDisposable
             scanner,
             NullLogger<ServerFeedSkillSyncService>.Instance,
             [],
-            feed => new SkillServerClient(new HttpClient(handler)
-            {
-                BaseAddress = new Uri(feed.Url),
-            }));
+            () => handler);
 
     private SkillSyncState ReadAgentSyncState()
     {
@@ -721,6 +704,7 @@ public sealed class ServerFeedSkillSyncServiceTests : IDisposable
             foreach (var (path, content, unixMode) in entries)
             {
                 var entry = archive.CreateEntry(path);
+                entry.LastWriteTime = DateTimeOffset.UnixEpoch.AddYears(30);
                 entry.ExternalAttributes = unixMode << 16;
                 using var entryStream = entry.Open();
                 entryStream.Write(content);

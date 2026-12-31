@@ -3,7 +3,7 @@ name: skill-authoring
 description: "How to create, edit, and manage Netclaw skills. Read this when you need to synthesize a new skill from a session, understand the skill file format, or use the skill_manage tool."
 metadata:
   author: netclaw
-  version: "1.12.0"
+  version: "1.13.0"
 ---
 
 # Skill Authoring
@@ -269,7 +269,13 @@ feed sync restores a changed feed skill to its published version. The feed
 `.sync-state.json` file is protected, so you cannot change it. Put a lasting
 change in a skill at the root.
 
-All skills — regardless of origin — are visible in the skill index and
-available to all sessions. The skill index is a compressed file listing
-injected into the system prompt that points the agent directly at SKILL.md
-files on disk for retrieval-led reasoning.
+The skill index lists skills by name for eligible sessions. For a plugin
+skill, use its published name or alias with `skill_load`, `skill_read_resource`,
+and eligible slash commands. For example, use `other-inspect` if the publisher
+gave that alias to `inspect`. The name in the published `SKILL.md` must match
+the feed name. Do not add the plugin ID to the command.
+
+Netclaw activates a complete plugin revision at once. If the download fails
+or the feed changes during sync, the previous revision stays active. A new
+revision can remove a member. An explicit withdrawal removes the whole group.
+Standalone skills update individually.

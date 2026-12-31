@@ -257,7 +257,11 @@ public sealed class ExternalSkillSource
 /// scanning. A single configured source (e.g. <c>claude-code</c>) may expand
 /// to multiple paths when its well-known alias covers more than one directory.
 /// </summary>
-public sealed record ResolvedExternalSource(string Name, IReadOnlyList<string> Paths, bool AllowSymlinks);
+public sealed record ResolvedExternalSource(string Name, IReadOnlyList<string> Paths, bool AllowSymlinks)
+{
+    // Only a managed plugin has a complete inventory in its receipt.
+    public IReadOnlySet<string>? ExpectedNames { get; init; }
+}
 
 /// <summary>
 /// Result of probing for a well-known external skill directory.

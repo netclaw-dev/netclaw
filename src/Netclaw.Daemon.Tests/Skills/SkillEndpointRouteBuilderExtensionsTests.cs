@@ -370,10 +370,7 @@ public sealed class SkillEndpointRouteBuilderExtensionsTests : IDisposable
             new NoOpSkillContentScanner(),
             Microsoft.Extensions.Logging.Abstractions.NullLogger<ServerFeedSkillSyncService>.Instance,
             [],
-            feed => new Netclaw.SkillClient.SkillServerClient(new HttpClient(handler)
-            {
-                BaseAddress = new Uri(feed.Url),
-            }));
+            () => handler);
     }
 
     private sealed class BlockingFeedHandler : HttpMessageHandler

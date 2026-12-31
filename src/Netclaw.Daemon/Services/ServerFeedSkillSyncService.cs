@@ -36,7 +36,7 @@ internal sealed class ServerFeedSkillSyncService : IServerFeedSkillSyncRunner
     private readonly TimeProvider _timeProvider;
     private readonly ISkillContentScanner _scanner;
     private readonly ILogger<ServerFeedSkillSyncService> _logger;
-    private readonly Func<SkillFeedSource, SkillServerClient> _clientFactory;
+    private readonly Func<HttpMessageHandler> _transportFactory;
 
     public ServerFeedSkillSyncService(
         SkillFeedsConfig feedsConfig,
@@ -52,7 +52,7 @@ internal sealed class ServerFeedSkillSyncService : IServerFeedSkillSyncRunner
             timeProvider,
             scanner,
             logger,
-            CreateSkillServerClient)
+            CreateTransport)
     {
     }
 
@@ -74,7 +74,7 @@ internal sealed class ServerFeedSkillSyncService : IServerFeedSkillSyncRunner
             scanner,
             logger,
             externalSources,
-            CreateSkillServerClient)
+            CreateTransport)
     {
     }
 
@@ -87,7 +87,7 @@ internal sealed class ServerFeedSkillSyncService : IServerFeedSkillSyncRunner
         ISkillContentScanner scanner,
         ILogger<ServerFeedSkillSyncService> logger,
         IReadOnlyList<ResolvedExternalSource> externalSources,
-        Func<SkillFeedSource, SkillServerClient> clientFactory)
+        Func<HttpMessageHandler> transportFactory)
         : this(
             feedsConfig,
             paths,
@@ -100,7 +100,7 @@ internal sealed class ServerFeedSkillSyncService : IServerFeedSkillSyncRunner
             timeProvider,
             scanner,
             logger,
-            clientFactory)
+            transportFactory)
     {
     }
 
@@ -111,7 +111,7 @@ internal sealed class ServerFeedSkillSyncService : IServerFeedSkillSyncRunner
         TimeProvider timeProvider,
         ISkillContentScanner scanner,
         ILogger<ServerFeedSkillSyncService> logger,
-        Func<SkillFeedSource, SkillServerClient> clientFactory)
+        Func<HttpMessageHandler> transportFactory)
     {
         _feedsConfig = feedsConfig;
         _paths = paths;
@@ -119,7 +119,7 @@ internal sealed class ServerFeedSkillSyncService : IServerFeedSkillSyncRunner
         _timeProvider = timeProvider;
         _scanner = scanner;
         _logger = logger;
-        _clientFactory = clientFactory;
+        _transportFactory = transportFactory;
     }
 
     /// <summary>
@@ -213,43 +213,58 @@ internal sealed class ServerFeedSkillSyncService : IServerFeedSkillSyncRunner
         var feedDir = _paths.ServerFeedDirectory(feed.Name);
         Directory.CreateDirectory(feedDir);
 
-        var syncState = SkillSyncHelpers.ReadSyncState(
-            _paths.ServerFeedSyncStatePath(feed.Name), _logger);
+        var syncState = SkillSyncState.Read(_paths.ServerFeedSyncStatePath(feed.Name));
         var now = _timeProvider.GetUtcNow();
         var changedCount = 0;
         var unchangedCount = 0;
         var rejectedCount = 0;
         var failedCount = 0;
 
-        RfcSkillIndex? index;
-        using var client = _clientFactory(feed);
-        using (var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
+        ServerFeedIndex index;
+        ILookup<string?, FeedSkill> members;
+        using var http = FeedRequestHandler.CreateClient(feed, _transportFactory());
+        using var client = new SkillServerClient(http);
+        try
         {
-            cts.CancelAfter(TimeSpan.FromSeconds(feed.TimeoutSeconds));
-            try
-            {
-                index = await client.GetRfcIndexAsync(cts.Token);
-            }
-            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-            {
-                _logger.LogWarning(
-                    "Server feed '{FeedName}' RFC index fetch timed out — using on-disk skills",
-                    feed.Name);
-                return SourceFailure(feed.Name, "not-run", "The RFC index request timed out.");
-            }
-            catch (HttpRequestException ex)
-            {
-                _logger.LogWarning(
-                    "Server feed '{FeedName}' RFC index fetch failed: {Message} — using on-disk skills",
-                    feed.Name, ex.Message);
-                return SourceFailure(feed.Name, "not-run", "The RFC index request failed.");
-            }
+            index = await ServerFeedIndex.ReadAsync(http, feed.TimeoutSeconds, cancellationToken);
+            members = index.ValidateAndGroup(syncState);
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidDataException)
+        {
+            _logger.LogWarning(ex, "Invalid RFC index from {FeedName}", feed.Name);
+            return SourceFailure(feed.Name, "not-run", "Invalid RFC inventory. Existing skills remain active.");
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            _logger.LogWarning(
+                "Server feed '{FeedName}' RFC index fetch timed out — using on-disk skills",
+                feed.Name);
+            return SourceFailure(feed.Name, "not-run", "The RFC index request timed out.");
+        }
+        catch (HttpRequestException ex)
+        {
+            _logger.LogWarning(
+                "Server feed '{FeedName}' RFC index fetch failed: {Message} — using on-disk skills",
+                feed.Name, ex.Message);
+            return SourceFailure(feed.Name, "not-run", "The RFC index request failed.");
         }
 
-        if (index is null)
+        // An older RFC receipt proves the bytes, but it cannot prove plugin ownership.
+        if (index.PluginGroups.Count > 0)
         {
-            _logger.LogDebug("Server feed '{FeedName}' returned no RFC index", feed.Name);
-            return SourceFailure(feed.Name, "not-run", "The RFC index response was unusable.");
+            var claimed = index.PluginGroups.SelectMany(group => group.Names)
+                .Concat(syncState.Plugins.Values.SelectMany(plugin => plugin.Members.Keys))
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var conflict = syncState.Skills.Keys
+                .Concat(Directory.EnumerateFileSystemEntries(feedDir).Select(path => Path.GetFileName(path)))
+                .Concat(SkillScanner.Scan(feedDir, strictNameMatch: false).AcceptedSkills.Select(skill => skill.Name))
+                .FirstOrDefault(claimed.Contains);
+            if (conflict is not null)
+            {
+                _logger.LogWarning("Plugin name {SkillName} conflicts with a local skill in {FeedName}", conflict, feed.Name);
+                return SourceFailure(feed.Name, "not-run",
+                    "A plugin name conflicts with a standalone skill or local path. Resolve ownership before sync.");
+            }
         }
 
         if (index.Skills.Count == 0)
@@ -265,7 +280,32 @@ internal sealed class ServerFeedSkillSyncService : IServerFeedSkillSyncRunner
 
         var updated = false;
 
-        foreach (var entry in index.Skills)
+        var pending = new Dictionary<string, SyncedPlugin>();
+        string? pluginError = null;
+        foreach (var group in index.PluginGroups)
+        {
+            syncState.Plugins.TryGetValue(group.PluginId, out var prior);
+            try
+            {
+                var next = await PreparePluginAsync(feed, client, group, members[group.PluginId], prior, now, cancellationToken);
+                if (ReferenceEquals(next, prior))
+                {
+                    unchangedCount += group.Names.Count;
+                    continue;
+                }
+
+                pending.Add(group.PluginId, next);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+            {
+                _logger.LogWarning(ex, "Failed to prepare plugin {PluginId} generation {Generation} from {FeedName}",
+                    group.PluginId, group.Generation, feed.Name);
+                pluginError = "A plugin update failed validation or download. Its previous revision remains active.";
+                failedCount++;
+            }
+        }
+
+        foreach (var entry in members[null])
         {
             var digestHex = NormalizeDigest(entry.Digest);
             var version = entry.Version ?? "unknown";
@@ -388,6 +428,12 @@ internal sealed class ServerFeedSkillSyncService : IServerFeedSkillSyncRunner
                     }
                 }
 
+                // Feed scans accept directory aliases. A standalone file must never claim another published name.
+                if ((index.PluginGroups.Count > 0 || syncState.Plugins.Count > 0)
+                    && SkillScanner.ExtractFrontmatter(StrictUtf8.GetString(downloadedFiles[0].Content))?.Name is { } declared
+                    && !string.Equals(declared, entry.Name, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException($"Published name mismatch for {entry.Name}.");
+
                 await SkillSyncHelpers.ReplaceSkillDirectoryAsync(
                     feedDir, entry.Name, downloadedFiles, cancellationToken);
 
@@ -414,12 +460,39 @@ internal sealed class ServerFeedSkillSyncService : IServerFeedSkillSyncRunner
             }
         }
 
-        if (index.Skills.Count > 0)
+        if (pending.Count > 0)
+        {
+            try
+            {
+                var confirmation = await ServerFeedIndex.ReadAsync(http, feed.TimeoutSeconds, cancellationToken);
+                confirmation.ValidateAndGroup(syncState);
+                if (!index.SameInventory(confirmation))
+                    throw new InvalidDataException("The RFC inventory changed during sync.");
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+            {
+                _logger.LogWarning(ex, "Could not confirm plugin inventory for {FeedName}", feed.Name);
+                pluginError = "Could not confirm the plugin inventory. Prior revisions remain active. Retry sync.";
+                failedCount++;
+                pending.Clear();
+            }
+
+            foreach (var (id, next) in pending)
+            {
+                syncState.Plugins.TryGetValue(id, out var prior);
+                changedCount += next.Members.Count + (prior?.Members.Keys.Except(next.Members.Keys).Count() ?? 0);
+                syncState.Plugins[id] = next;
+                updated = true;
+            }
+        }
+
+        var missingGroups = index.PluginGroups.Count == 0 && syncState.Plugins.Count > 0;
+        if (!missingGroups && members.Contains(null) && failedCount == 0 && rejectedCount == 0)
         {
             // Reverse pass: drop skills the server no longer advertises. This is
             // only reached with a confirmed, non-empty index, so a transient outage
             // or empty response never triggers a skill prune.
-            var serverSkillNames = index.Skills.Select(e => e.Name).ToList();
+            var serverSkillNames = members[null].Select(e => e.Name).ToList();
             var pruneResult = SkillSyncHelpers.PruneRemovedSkills(feedDir, serverSkillNames, syncState, _logger);
             if (pruneResult.Changed)
             {
@@ -432,6 +505,7 @@ internal sealed class ServerFeedSkillSyncService : IServerFeedSkillSyncRunner
 
         if (updated)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             syncState.LastSyncUtc = now;
             SkillSyncHelpers.WriteSyncState(
                 _paths.ServerFeedSyncStatePath(feed.Name), syncState);
@@ -449,8 +523,71 @@ internal sealed class ServerFeedSkillSyncService : IServerFeedSkillSyncRunner
             RejectedCount = rejectedCount,
             FailedCount = failedCount,
             Sidecar = sidecar,
-            Error = failedCount > 0 ? "One or more source items failed." : null,
+            Error = pluginError ?? (failedCount > 0 ? "One or more source items failed." : null),
         };
+    }
+
+    private async Task<SyncedPlugin> PreparePluginAsync(
+        SkillFeedSource feed, SkillServerClient client, PluginGroup group, IEnumerable<FeedSkill> members,
+        SyncedPlugin? prior, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        var feedDir = _paths.ServerFeedDirectory(feed.Name);
+        var expected = group.Names.ToHashSet(StringComparer.Ordinal);
+        if (prior?.Generation == group.Generation)
+        {
+            if (prior.Revision is null)
+                return prior;
+
+            var active = prior.Root(feedDir);
+            if (Directory.Exists(active) && !File.GetAttributes(active).HasFlag(FileAttributes.ReparsePoint)
+                && !SkillScanner.ScanPlugin(active, expected).HasIssues
+                && prior.Members.All(pair => pair.Value.Files is { } files
+                    && SkillSyncHelpers.InstalledFilesMatch(Path.Combine(active, pair.Key), files)))
+                return prior;
+        }
+
+        if (group.Revision is null)
+            return new SyncedPlugin(group.Generation, null, Guid.Empty, []);
+
+        // Only the atomic receipt exposes this root to a scan. Keep old paths valid for in-flight reads.
+        var next = new SyncedPlugin(group.Generation, group.Revision, Guid.NewGuid(), []);
+        var root = next.Root(feedDir);
+        Directory.CreateDirectory(root);
+        try
+        {
+            foreach (var entry in members)
+            {
+                if (Directory.Exists(Path.Combine(feedDir, entry.Name)))
+                    throw new InvalidDataException($"A local skill already owns {entry.Name}.");
+
+                var digest = NormalizeDigest(entry.Digest);
+                var bytes = await DownloadAndVerifyBytesAsync(
+                    client, entry.Url, digest, entry.Name, feed.TimeoutSeconds, cancellationToken)
+                    ?? throw new InvalidDataException($"Could not verify the download for {entry.Name}.");
+                var files = await ExtractArchiveAsync(entry.Name, feed.Name, bytes, cancellationToken)
+                    ?? throw new InvalidDataException($"Invalid archive for {entry.Name}.");
+                if (SkillScanner.ExtractFrontmatter(StrictUtf8.GetString(files[0].Content))?.Name != entry.Name)
+                    throw new InvalidDataException($"Published name mismatch for {entry.Name}.");
+
+                await SkillSyncHelpers.ReplaceSkillDirectoryAsync(root, entry.Name, files, cancellationToken);
+                next.Members.Add(entry.Name, new SyncedSkillState
+                {
+                    Version = entry.Version ?? "unknown",
+                    Sha256 = digest,
+                    SyncedAtUtc = now,
+                    Files = SkillSyncHelpers.HashInstalledFiles(files)
+                });
+            }
+
+            if (SkillScanner.ScanPlugin(root, expected).HasIssues)
+                throw new InvalidDataException("The scanner rejected the plugin inventory.");
+            return next;
+        }
+        catch
+        {
+            Directory.Delete(root, recursive: true);
+            throw;
+        }
     }
 
     private async Task<string> SyncNativeSubAgentsAsync(
@@ -698,8 +835,8 @@ internal sealed class ServerFeedSkillSyncService : IServerFeedSkillSyncRunner
             string.Equals(v.Version, latestVersion, StringComparison.Ordinal));
     }
 
-    private static SkillServerClient CreateSkillServerClient(SkillFeedSource feed)
-        => new(feed.Url, feed.ApiKey?.Value);
+    private static HttpMessageHandler CreateTransport()
+        => new HttpClientHandler { AllowAutoRedirect = false };
 
     private async Task<string?> DownloadAndVerifyAsync(
         SkillServerClient client, string url, string expectedSha256Hex, string label,
@@ -764,6 +901,9 @@ internal sealed class ServerFeedSkillSyncService : IServerFeedSkillSyncRunner
             var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var files = new List<DownloadedSkillFile>();
             var hasSkillFile = false;
+            long remaining = 64 * 1024 * 1024;
+            if (archive.Entries.Count > 4096)
+                throw new InvalidDataException("Too many archive entries.");
 
             foreach (var entry in archive.Entries)
             {
@@ -797,10 +937,14 @@ internal sealed class ServerFeedSkillSyncService : IServerFeedSkillSyncRunner
                     return null;
                 }
 
+                if (entry.Length > remaining)
+                    throw new InvalidDataException("Archive exceeds the expanded size limit.");
+                remaining -= entry.Length;
                 using var entryStream = entry.Open();
-                using var entryBytes = new MemoryStream();
-                await entryStream.CopyToAsync(entryBytes, cancellationToken);
-                var content = entryBytes.ToArray();
+                var content = new byte[entry.Length];
+                await entryStream.ReadExactlyAsync(content, cancellationToken);
+                if (entryStream.ReadByte() != -1)
+                    throw new InvalidDataException("Archive entry length mismatch.");
                 var unixMode = GetUnixMode(entry);
                 if (unixMode is { } mode && (mode & ~0x1FF) != 0)
                 {

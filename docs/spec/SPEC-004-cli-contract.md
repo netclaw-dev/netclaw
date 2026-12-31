@@ -205,6 +205,36 @@ CLI -> daemon authorization -> ServerFeedSkillSyncActor
 CLI -> print the result -> exit 0 or 1
 ```
 
+The daemon reads the RFC index for each Skill Server feed.
+If a plugin group changes, the daemon reads the index again before activation.
+An optional `pluginGroups` marker lists each plugin ID, generation, source revision, and complete set of published names.
+Each member carries the same ID, generation, and revision in `pluginId`, `generation`, and `pluginRevision`.
+Standalone entries keep their individual update rules. The native sub-agent pass stays separate.
+
+```text
+validate the marker against the entries and the previous receipt
+for each changed group:
+  verify each archive digest and scan its files in a private directory
+  require the published name in SKILL.md and the complete inventory in the scanner
+  on failure keep the prior group
+confirm the same group markers and member digests before activation
+if the inventory changed, keep the previous groups and retry on the next pass
+atomically replace the feed receipt before the inventory refresh
+```
+
+The receipt selects the active directories after restart, even when the server is offline.
+Older directories stay on disk for calls that still use them. An interrupted pass can leave an inactive directory.
+A rollback uses a higher generation with the old revision. A null revision with no names withdraws a plugin.
+A missing marker cannot withdraw a plugin. A partial inventory, stale generation, or name conflict fails the pass for that feed.
+A standalone skill and a plugin cannot take each other's names in one pass.
+For example, an alias `other-inspect` must have that name in the archive and index.
+An archive that still declares `inspect` fails the group update.
+
+Configure the feed URL at the same origin as its downloads. The daemon refuses redirects and cross-origin links.
+Each response has a 32 MiB limit. An archive can contain up to 4096 entries and 64 MiB of expanded data.
+If the update fails, correct the feed and run `netclaw skill sync` again.
+To roll back, activate the earlier revision on Skill Server and run the same command.
+
 The client has no fixed HTTP timeout for this operation. Existing source timeouts still apply.
 The CLI prints a wait notice before it sends the request. The notice explains Ctrl+C.
 Ctrl+C cancels the CLI wait. It does not cancel the shared pass.

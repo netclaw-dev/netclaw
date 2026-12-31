@@ -3,6 +3,7 @@
 //      Copyright (C) 2026 - 2026 Petabridge, LLC <https://petabridge.com>
 // </copyright>
 // -----------------------------------------------------------------------
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace Netclaw.Configuration.Feeds;
@@ -20,6 +21,31 @@ public sealed class SkillSyncState
 
     [JsonPropertyName("skills")]
     public Dictionary<string, SyncedSkillState> Skills { get; set; } = [];
+
+    [JsonPropertyName("plugins")]
+    public Dictionary<string, SyncedPlugin> Plugins { get; init; } = [];
+
+    public static SkillSyncState Read(string path)
+    {
+        if (!File.Exists(path))
+            return new SkillSyncState();
+
+        using var file = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+        return JsonSerializer.Deserialize(file, SkillSyncJsonContext.Default.SkillSyncState)
+            ?? throw new JsonException("Empty feed receipt.");
+    }
+
+    public void Write(string path)
+        => AtomicFile.WriteAllText(path, JsonSerializer.Serialize(this, SkillSyncJsonContext.Default.SkillSyncState));
+}
+
+/// <summary>
+/// The receipt selects one complete directory. A withdrawal retains the generation to reject stale indexes.
+/// </summary>
+public sealed record SyncedPlugin(
+    long Generation, string? Revision, Guid DirectoryId, Dictionary<string, SyncedSkillState> Members)
+{
+    public string Root(string feedDirectory) => Path.Combine(feedDirectory, $".plugin-{DirectoryId:N}");
 }
 
 /// <summary>
@@ -48,3 +74,8 @@ public sealed class SyncedSkillState
     [JsonPropertyName("files")]
     public Dictionary<string, string>? Files { get; set; }
 }
+
+[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, WriteIndented = true,
+    RespectNullableAnnotations = true, RespectRequiredConstructorParameters = true)]
+[JsonSerializable(typeof(SkillSyncState))]
+internal sealed partial class SkillSyncJsonContext : JsonSerializerContext;

@@ -3,6 +3,10 @@
 //      Copyright (C) 2026 - 2026 Petabridge, LLC <https://petabridge.com>
 // </copyright>
 // -----------------------------------------------------------------------
+using System.Diagnostics;
+using System.Text.Json;
+using Netclaw.Configuration.Feeds;
+
 namespace Netclaw.Configuration;
 
 /// <summary>
@@ -49,8 +53,30 @@ public sealed class SkillFeedsConfig
             if (!Directory.Exists(directory))
                 continue;
 
-            sources.Add(new ResolvedExternalSource(
-                $"server-feed:{feed.Name}", [directory], AllowSymlinks: false));
+            var source = new ResolvedExternalSource($"server-feed:{feed.Name}", [directory], AllowSymlinks: false);
+            sources.Add(source);
+            try
+            {
+                var state = SkillSyncState.Read(paths.ServerFeedSyncStatePath(feed.Name));
+                foreach (var plugin in state.Plugins.Values)
+                {
+                    var root = plugin.Root(directory);
+                    if (plugin.Revision is not null && Directory.Exists(root)
+                        && !File.GetAttributes(root).HasFlag(FileAttributes.ReparsePoint))
+                    {
+                        sources.Add(source with
+                        {
+                            Paths = [root],
+                            ExpectedNames = plugin.Members.Keys.ToHashSet(StringComparer.Ordinal)
+                        });
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+            {
+                // Never guess which revision is active. Standalone skills need no receipt.
+                Trace.TraceWarning("Cannot resolve plugin roots for feed {0}: {1}", feed.Name, ex.Message);
+            }
         }
 
         return sources;

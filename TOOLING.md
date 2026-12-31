@@ -1871,6 +1871,27 @@ The baseline at `2fe42f1b3` is 23,873 lines and 257 types in 67 files. The
 whole production tree at that revision is 192,146 lines and 2,410 types in 909
 files.
 
+## Skill Server plugin check
+
+Use an isolated Skill Server on loopback. Publish the synthetic skills with the server CLI.
+Keep the feed stable for each run. Supply a test key through `NETCLAW_PLUGIN_TEST_KEY` only if the server requires one.
+Set the names to the entire published inventory. The example uses revision A from Skill Server issue #173.
+
+```bash
+NETCLAW_PLUGIN_TEST_URL=http://127.0.0.1:8080 \
+NETCLAW_PLUGIN_TEST_NAMES=inspect,diagnose,standalone \
+NETCLAW_PLUGIN_TEST_RESOURCE=references/guide.md \
+NETCLAW_PLUGIN_TEST_TEXT="Revision A" \
+dotnet test src/Netclaw.Daemon.IntegrationTests -c Release -m:2 -p:AspireUseCliBundle=true \
+  --filter FullyQualifiedName~PluginFeedIntegrationTests --logger "console;verbosity=detailed"
+```
+
+The test compares two fresh homes with the RFC client and prints the revisions and digests.
+It calls `skill_read_resource` for `inspect` and compares the text without final line breaks.
+For B, replace `diagnose` with `explain` and set the expected text to the new reference.
+After rollback, repeat the A check. For withdrawal, set the names to `standalone`.
+The isolated `ServerFeedSkillSyncServiceTests` cover interruption and restart with retained homes.
+
 ## Interactive CLI Smoke Tests (Tape Harness)
 
 The native smoke harness exercises the interactive Termina TUI surface

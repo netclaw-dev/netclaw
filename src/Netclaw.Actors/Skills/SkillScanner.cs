@@ -233,6 +233,21 @@ public static partial class SkillScanner
         return new MergedSkillScanResult(allAccepted, allIssues);
     }
 
+    // A plugin member must occupy its published directory. Never discover an extra local skill
+    // or expose half a group if a member is missing. Any discrepancy triggers repair at sync.
+    public static SkillScanResult ScanPlugin(string root, IReadOnlySet<string> expectedNames)
+    {
+        var scan = Scan(root);
+        var members = scan.AcceptedSkills.Where(skill => !skill.IsFlatFile && skill.Category is null
+            && expectedNames.Contains(skill.Name) && Path.GetFileName(skill.SkillDirectory) == skill.Name).ToList();
+        var complete = members.Count == expectedNames.Count;
+        if (complete && members.Count == scan.AcceptedSkills.Count)
+            return scan;
+
+        return new SkillScanResult(complete ? members : [], [.. scan.Issues,
+            new SkillScanIssue(root, SkillScanIssueKind.InvalidPath, "The plugin inventory differs from its receipt.")]);
+    }
+
     private static void MergeSources(
         IReadOnlyList<ResolvedExternalSource> sources,
         List<SkillEntry> allAccepted,
@@ -244,11 +259,10 @@ public static partial class SkillScanner
         {
             foreach (var path in source.Paths)
             {
-                var externalScan = Scan(
-                    path,
-                    allowSymlinks: source.AllowSymlinks,
-                    strictNameMatch: false,
-                    allowFrontmatterlessFlatFiles: allowFrontmatterlessFlatFiles && IsClaudeCommandsDirectory(path));
+                var externalScan = source.ExpectedNames is { } names
+                    ? ScanPlugin(path, names)
+                    : Scan(path, allowSymlinks: source.AllowSymlinks, strictNameMatch: false,
+                        allowFrontmatterlessFlatFiles: allowFrontmatterlessFlatFiles && IsClaudeCommandsDirectory(path));
                 allIssues.AddRange(externalScan.Issues);
 
                 foreach (var skill in externalScan.AcceptedSkills)
