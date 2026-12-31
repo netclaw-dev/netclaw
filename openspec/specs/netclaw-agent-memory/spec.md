@@ -218,6 +218,13 @@ is a deliberate manual-control path.
 - **AND** can call `get_memories` to fetch full memory bodies only for the
   selected items
 
+#### Scenario: An explicit memory search finds no match
+
+- **GIVEN** the user asks only what Netclaw remembers
+- **WHEN** `find_memories` finds no match in the permitted scope
+- **THEN** the tool tells the model to report the miss and ask for context
+- **AND** the tool preserves the option to check another source at the user's request
+
 #### Scenario: Routine turn relies on automatic recall first
 
 - **GIVEN** a normal user-facing turn begins

@@ -61,7 +61,8 @@ public sealed partial class SqliteFindMemoriesTool : NetclawTool<SqliteFindMemor
             ct);
 
         if (results.Count == 0)
-            return "No memories found.";
+            return "No memories found. For a recall-only question, say you found no matching memory and ask for context. "
+                + "Use another source if the user requested it.";
 
         var sb = new StringBuilder();
         foreach (var result in results)
