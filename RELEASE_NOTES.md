@@ -1,5 +1,84 @@
 # NetClaw Release Notes
 
+## 0.29.0 (2026-12-31)
+
+This is the stable 0.29.0 release. It collects the changes since 0.28.5. A Slack or Discord approval click now checks the allow list. A background job result reaches Discord and Mattermost sessions. The daemon counts model requests and tool calls for each session turn. A Skill Server plugin now activates as one verified revision.
+
+**Upgrade impact:** none for the database. 0.29.0 uses the same database format as 0.28.5. The config format stays valid. Five behaviors change:
+
+- Slack and Discord drop an approval click from a user that `AllowedUserIds` does not list. An empty list still lets any user in a shared channel answer a prompt that automation raised.
+- A server name in `McpServerToolGrants` has no letter case. A grant list with a different spelling now applies. Up to 0.28.5, the audience got each tool of that server.
+- The channel editor deletes `DefaultChannelId` and an explicit `Slack.SocketMode: false` when it saves. A posture reset and an audience reset delete the stored profiles.
+- The CLI refuses an edit of a setting that the file holds in the colon form, such as `"Slack:Enabled"`. `netclaw doctor --fix` prints `Not applied:` for a repair that needs such a setting.
+- A Skill Server plugin revision activates as one group. A failed download or a feed change during sync keeps the previous revision.
+
+### Security
+
+- **A Slack or Discord approval click checks the allow list.** Before, a click on an approval button did not pass through the inbound message ACL. Mattermost checked the user of a click against `AllowedUserIds`, but Slack and Discord did not. A user outside the allow list could approve a prompt that automation raised in a shared channel. Now the Slack and Discord conversation actors drop the click before the session binding starts ([#2868](https://github.com/netclaw-dev/netclaw/pull/2868)).
+
+### Approvals
+
+- **An approval button keeps the full call id.** The button value codec cut the call id to fit the 100 characters of a Discord custom_id. A sub-agent prompt has a call id of 52 or more characters, so the cut id matched no open prompt and the click had no effect. Now the codec never cuts a field. Slack uses its own limit of 2000 characters, and Discord omits the requester sender id ([#2920](https://github.com/netclaw-dev/netclaw/pull/2920)).
+- **An approval notice states the true state of the open requests.** A click that matched no open request said that the prompt expired, also when the session still held open requests. Now the notice gives the count of the open requests. The pause text of `spawn_agent` now says what the turn can do with its own runs ([#2928](https://github.com/netclaw-dev/netclaw/pull/2928)).
+
+### Sub-agents
+
+- **A session can control a child run that a background job turn started.** A background job delivery turn can start a child run. No person has the sender of that turn, so the requester rule let no person check or cancel the run. When the run waited for consent, the session stayed paused. Now any turn of the same session, audience, boundary, and channel type can check and cancel such a run ([#2929](https://github.com/netclaw-dev/netclaw/pull/2929)).
+
+### Jobs
+
+- **A background job result reaches Discord and Mattermost sessions.** The background job manager had its own gateway switch with no arms for Discord and Mattermost, so it dropped the result of a job that those sessions started. The reminder path and the background job path now use one resolver ([#2926](https://github.com/netclaw-dev/netclaw/pull/2926), fixes [#2922](https://github.com/netclaw-dev/netclaw/issues/2922)).
+
+### Sessions
+
+- **A message that arrives while an idle actor stops stays.** An idle session, its channel binding, and its conversation actor each decided alone to stop. A message that arrived at that moment went to dead letters, and the user got no reply and no error. Now the child asks its parent before it stops, and the parent holds new messages for that child ([#2885](https://github.com/netclaw-dev/netclaw/pull/2885)).
+- **A child that fails while its parent holds its messages stops.** A restart kept the child but dropped the message that failed. When that message was `StopGranted`, the parent held each later message for that session or thread until the daemon restarted. Now a child with a pending stop does not restart, and its held messages go to a new child ([#2894](https://github.com/netclaw-dev/netclaw/pull/2894)).
+
+### Configuration
+
+- **A save of `secrets.json` takes a lock between processes.** The lock worked inside one process only, and several commands wrote back a copy of the whole file that they read earlier. A CLI command could delete a token that the daemon saved a moment before. Now an update takes a lock file beside `secrets.json` ([#2931](https://github.com/netclaw-dev/netclaw/pull/2931)).
+- **A save keeps a symbolic link to `secrets.json`.** Each save renamed a new file over the path. When the path was a symbolic link, the save replaced the link with a regular file, and the file that the operator keeps in another folder did not change. Now a save follows the link, as a save of `netclaw.json` does ([#2910](https://github.com/netclaw-dev/netclaw/pull/2910)).
+- **The daemon reloads a `netclaw.json` that is a symbolic link.** The daemon watches the config folder. When `netclaw.json` is a symbolic link, a save goes to the target in another folder, so the daemon saw no event and kept the old configuration until the next restart. Now the config watcher repeats its startup hash check every 5 seconds for a linked file ([#2913](https://github.com/netclaw-dev/netclaw/pull/2913)).
+- **The CLI reads config values as the daemon reads them.** The daemon reads each plain value in `netclaw.json` and `secrets.json` as text, so `"Enabled": "false"` and a channel ID that is a number both work. Several commands and the channel page used a strict JSON reader, and they stopped with an error on the same file. Now they use the configuration binder that the daemon uses ([#2912](https://github.com/netclaw-dev/netclaw/pull/2912)).
+- **A setting name is read and written without letter case.** The daemon reads `mcpServers` and `McpServers` as one section. The CLI did not. With a hand-written file, a command could miss a server or a provider, turn on a disabled MCP server, clear a channel list, or write a second spelling that stops the daemon. Now each command and editor reads and writes through one parser ([#2856](https://github.com/netclaw-dev/netclaw/pull/2856)).
+- **A config section with no settings accepts `[]` and `""`.** The daemon reads `null`, `{}`, `[]`, and `""` as a section with no settings. The code that edits the config files accepted only `null` and `{}`. With `"McpServerToolGrants": []` in the file, `netclaw mcp tools --snapshot`, `--grant`, and `--revoke` stopped with an unhandled `JsonException` ([#2893](https://github.com/netclaw-dev/netclaw/pull/2893)).
+- **A save no longer writes defaults and unset fields.** The setup wizard, the channel editor, the posture reset, and the MCP commands saved values that the operator did not choose. A saved default does not follow a later default, and a saved copy can keep access open. Now a save writes only the fields that differ from the loaded setup ([#2838](https://github.com/netclaw-dev/netclaw/pull/2838)).
+
+### Channels
+
+- **The channel editor keeps channel access and audiences true to the file.** Two saves in the channel editor gave a result that the screen did not show. An edit of a disabled channel type reported a save, but only `Enabled` reached the file. A file with no audience for a conversation showed and saved the posture default, so a direct message could go from Public to Personal. Now the editor uses the rule of the daemon and writes only what the operator changed ([#2845](https://github.com/netclaw-dev/netclaw/pull/2845)).
+- **The channel list marks a direct message that has no effect.** The channel page accepts the ID of one direct message, such as `D024BE91L`. While direct messages are off, the daemon refuses that conversation, but the page said only "Added ... and saved". Now the row shows a mark for as long as direct messages are off ([#2911](https://github.com/netclaw-dev/netclaw/pull/2911)).
+
+### MCP
+
+- **`netclaw mcp tools --snapshot` keeps the tool grants of other servers.** The snapshot replaced the whole `McpServerToolGrants` map of an audience with the entry of one server. The daemon permits each tool of an allowed server that has no entry, so the other servers of that audience got all of their tools. Now the snapshot changes the entry of the named server only ([#2854](https://github.com/netclaw-dev/netclaw/pull/2854)).
+
+### Reminders
+
+- **A rejected save keeps the schedule of a stored reminder.** A save of an existing reminder cancelled the old schedule before it scheduled the new definition. When the new schedule failed, the manager rejected the save and kept the old definition, but the old schedule was gone. The reminder stayed enabled on disk and did not fire again until the next daemon start ([#2883](https://github.com/netclaw-dev/netclaw/pull/2883)).
+- **The enable endpoint reports a failed schedule.** The manager keeps the earlier enabled flag when the schedule call fails. For a reminder that was already enabled, the reply had the enabled flag beside an error text, and the endpoint returned 200 with "enabled". Now the endpoint returns 400 with the reason for each reply that has an error text ([#2877](https://github.com/netclaw-dev/netclaw/pull/2877)).
+- **A refused repeat does not count as a sent notification.** The loop guard refused a third identical notification call. The refusal text does not start with "Error", so the run read it as a sent message and cleared the earlier failure. A run with required delivery settled as ok, and nothing was posted. Now the refusal carries the failure code `repeat_refused` ([#2902](https://github.com/netclaw-dev/netclaw/pull/2902)).
+
+### Providers
+
+- **The repair of one provider stays out of the next repair.** The provider manager selected the write of a repair from leftover fields. After an OAuth repair of provider X, an API key repair of provider Y wrote the type, endpoint, and key of Y to the entry of X. Y kept its old key, and the screen reported success. Now the repair in progress is a closed type that names its provider ([#2899](https://github.com/netclaw-dev/netclaw/pull/2899)).
+
+### Wizard
+
+- **A wizard run keeps the exposure settings.** `WizardConfigBuilder` preserves a non-stable `Daemon.UpdateChannel` from the existing config. It then replaced the whole `Daemon` section with a section that held only `UpdateChannel`. A wizard run on a beta install dropped `ExposureMode`, `Host`, and `TrustedProxies`, so the daemon went back to local mode and remote clients lost access. Now the builder merges `UpdateChannel` into the existing section ([#2869](https://github.com/netclaw-dev/netclaw/pull/2869)).
+
+### Skills
+
+- **A Skill Server plugin activates as one verified revision.** A plugin now activates as a group of skills from a verified feed. The daemon verifies each archive digest, scans its files in a private directory, and requires the published name in `SKILL.md` and the complete inventory in the scanner. On failure it keeps the prior group. The receipt selects the active directories after restart, even when the server is offline ([#2937](https://github.com/netclaw-dev/netclaw/pull/2937)).
+
+### Telemetry
+
+- **The daemon counts model requests and tool calls for each session turn.** With OpenTelemetry on, the `Netclaw.Prompts` meter exports two histograms: `netclaw.session.turn.model_requests` and `netclaw.session.turn.tool_calls`. The `origin` label distinguishes `automation` from `interactive`, and the `outcome` label distinguishes `completed` from `failed` ([#2874](https://github.com/netclaw-dev/netclaw/pull/2874)).
+
+### Dependency Updates
+
+- **Termina 0.17.2.** The package moves from 0.17.1 ([#2890](https://github.com/netclaw-dev/netclaw/pull/2890)).
+
 ## 0.28.5 (2026-12-24)
 
 This is a stable patch release for 0.28.4. The start of the prompt now stays the same between model calls, so the first follow-up turn can use the provider prefix cache. Automatic memory recall now applies its character budget to the first result. A restart no longer loses the adopted-context record of a session. YamlDotNet 18.1.2 fixes a security advisory.
